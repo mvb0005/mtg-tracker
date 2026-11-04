@@ -429,6 +429,8 @@ def test_a_replay_is_kept_and_its_host_can_download_it(client, forge, db_path):
     assert got.status_code == 200
     assert got.content == REPLAY
     assert client.get("/play/games/0123456789abcdef/replay/1").status_code == 404
+    assert 'href="/play/table/0123456789abcdef/replay/?seat=0"' in page.text
+    assert client.get("/play/games/0123456789abcdef/replay").content == REPLAY
 
 
 def test_replay_uploads_are_checked(client, forge, db_path):

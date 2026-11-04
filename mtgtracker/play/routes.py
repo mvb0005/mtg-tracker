@@ -704,6 +704,13 @@ async def play_replay_upload(match_id: str, seat: int, request: Request):
     return Response(status_code=204)
 
 
+@router.get("/play/games/{match_id}/replay")
+def play_replay_first(match_id: str, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
+    """The game's first seat with a replay: what the replay page (/play/table/<id>/replay/) shows without ?seat."""
+    seats = games.replay_seats(request.app.state.db_path, match_id)
+    return play_replay_download(match_id, seats[0] if seats else 0, request, conn)
+
+
 @router.get("/play/games/{match_id}/replay/{seat}")
 def play_replay_download(
     match_id: str, seat: int, request: Request, conn: sqlite3.Connection = Depends(get_conn)
