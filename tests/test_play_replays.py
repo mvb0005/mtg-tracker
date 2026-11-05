@@ -61,7 +61,7 @@ FILE = gzip.compress("".join(json.dumps(x) + "\n" for x in LINES).encode())
 
 def test_a_seat_sees_its_own_versions_and_messages():
     ann = replays.project(LINES, 0)
-    assert (ann[0]["replay"], ann[0]["seat"], ann[0]["who"]) == (1, 0, "Ann")
+    assert (ann[0]["replay"], ann[0]["seat"], ann[0]["who"], ann[0]["perspectives"]) == (1, 0, "Ann", True)
     assert ann[1]["m"]["game"]["localPlayerIds"] == [7]
     assert ann[1]["m"]["cards"][0] == {"id": 10, "zone": "hand", "hidden": False, "name": "Forest"}
     assert [x["m"]["t"] for x in ann[1:-1]] == ["state", "prompt", "gameOver"]

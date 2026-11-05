@@ -61,6 +61,7 @@ def project(lines: list[dict], seat: int | None) -> list[dict]:
             replay=1,
             seat=-1 if seat is None else seat,
             who=name or "Everyone",
+            perspectives=True,  # any seat, or everyone, may be asked for (the viewer offers them)
         )
     ]
     ids: dict[str, int] = {}
