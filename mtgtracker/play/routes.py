@@ -268,6 +268,35 @@ def _load_tracker_deck(conn: sqlite3.Connection, deck_id: int, who: str) -> tupl
     return deck, queries.deck_exports(detail)["decklist"]
 
 
+def _start_spec(conn: sqlite3.Connection, where: tables.OneServer | tables.Pods, spec: dict) -> dict:
+    """Starts a match from `spec` (forge-gui-web PROTOCOL.md "Control API"), with this tracker as where its
+    result and replay go. Raises ServiceError with a message for the people at the table."""
+    try:
+        _settle(conn, where)
+        # Where the game server reaches this tracker in-cluster (e.g. http://mtgtracker.mtgtracker.svc.cluster.local).
+        results_base = os.environ.get("PLAY_RESULTS_URL", "").strip()
+        if results_base:
+            base = results_base.rstrip("/")
+            spec = dict(spec, resultsUrl=base + RESULTS_PATH, replayUrl=base + REPLAYS_PATH)
+        return where.start(spec)
+    except Busy as exc:
+        conn.commit()
+        if where.capacity > 1:
+            raise ServiceError(
+                f"All {where.capacity} tables are in use. Try again when a game ends."
+            ) from exc
+        try:
+            who = ", ".join(_who(t) for t in where.running()) or "Someone"
+        except ServiceError:
+            who = "Someone"
+        raise ServiceError(
+            f"{who} is playing on the game server right now. It hosts one game at a time."
+        ) from exc
+    except ServiceError:
+        conn.commit()
+        raise
+
+
 def start_table(
     conn: sqlite3.Connection, host, seats: list[Seat], picked: list[str], *, return_url: str
 ) -> tuple[dict, dict[str, str]]:
@@ -349,34 +378,11 @@ def start_table(
                 ai_decks.append(roster[o]["deck"])
             else:
                 raise ServiceError(f"Unknown opponent {o}")
-        _settle(conn, where)
-        spec = {
-            "format": "commander",
-            "seats": human_specs + ai_specs,
-            "returnUrl": return_url,
-        }
-        # Where the game server reaches this tracker in-cluster (e.g. http://mtgtracker.mtgtracker.svc.cluster.local).
-        results_base = os.environ.get("PLAY_RESULTS_URL", "").strip()
-        if results_base:
-            spec["resultsUrl"] = results_base.rstrip("/") + RESULTS_PATH
-            spec["replayUrl"] = results_base.rstrip("/") + REPLAYS_PATH
-        started = where.start(spec)
-    except Busy as exc:
-        conn.commit()
-        if where.capacity > 1:
-            raise ServiceError(
-                f"All {where.capacity} tables are in use. Try again when a game ends."
-            ) from exc
-        try:
-            who = ", ".join(_who(t) for t in where.running()) or "Someone"
-        except ServiceError:
-            who = "Someone"
-        raise ServiceError(
-            f"{who} is playing on the game server right now. It hosts one game at a time."
-        ) from exc
     except ServiceError:
         conn.commit()
         raise
+    spec = {"format": "commander", "seats": human_specs + ai_specs, "returnUrl": return_url}
+    started = _start_spec(conn, where, spec)
     tickets = {s["person"]: s["ticket"] for s in started["seats"] if s.get("ticket") and s.get("person")}
     others = [s for s in started["seats"] if s["kind"] == "human"][1:]
     games.record_start(
