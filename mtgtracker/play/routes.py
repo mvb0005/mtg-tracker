@@ -788,10 +788,13 @@ async def play_from_here(match_id: str, request: Request, conn: sqlite3.Connecti
     board = next((b for b in replays.boards(lines) if b["turn"] == turn), None)
     if board is None:
         return _refused(404, f"No board saved at turn {turn}")
-    names = board["players"]
-    header_seats = {s["index"]: s for s in lines[0].get("seats") or []}
-    if not isinstance(seat, int) or not 0 <= seat < len(names):
-        seat = next((i for i, s in sorted(header_seats.items()) if s.get("kind") == "human"), 0)
+    names = board["players"]  # in the board's order, which a new game keeps
+    header_seats = lines[0].get("seats") or []
+    by_name = {s["name"]: s for s in header_seats}
+    watched = next((s["name"] for s in header_seats if s["index"] == seat), None)
+    if watched is None:  # everyone's view: the first human seat
+        watched = next((s["name"] for s in header_seats if s.get("kind") == "human"), names[0])
+    seat = names.index(watched) if watched in names else 0
     others = names[:seat] + names[seat + 1 :]
     mine = person.display_name if person.display_name not in others else names[seat]
     seats = [
@@ -807,7 +810,7 @@ async def play_from_here(match_id: str, request: Request, conn: sqlite3.Connecti
     except ServiceError as exc:
         return _refused(409, str(exc))
     ticket = next(s["ticket"] for s in started["seats"] if s.get("person") == str(person.id))
-    deck = (header_seats.get(seat) or {}).get("deck") or "A saved board"
+    deck = (by_name.get(names[seat]) or {}).get("deck") or "A saved board"
     games.record_start(
         conn,
         match_id=started["matchId"],
@@ -816,7 +819,7 @@ async def play_from_here(match_id: str, request: Request, conn: sqlite3.Connecti
         deck_id=None,
         deck_name=f"{deck}, from turn {turn}",
         opponents=[
-            {"name": s["name"], "deck": (header_seats.get(i) or {}).get("deck")}
+            {"name": s["name"], "deck": (by_name.get(names[i]) or {}).get("deck")}
             for i, s in enumerate(started["seats"])
             if i != seat
         ],
