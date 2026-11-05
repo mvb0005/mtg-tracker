@@ -100,7 +100,7 @@
       <td class="play-when">{{ g.started_at[:16] | replace("T", " ") }}</td>
       <td>{{ g.deck_name }}</td>
       <td>{{ g.opponents | map(attribute="name") | join(", ") }}</td>
-      <td>{% if g.status == "playing" %}<span class="tag ok">Playing</span>{% elif g.status == "abandoned" %}<span class="tag">Abandoned</span>{% elif g.status == "ended" %}<span class="tag">Ended</span>{% else %}{{ g.summary or "Finished" }}{% endif %}{% for seat in g.replays %} · <a href="/play/table/{{ g.match_id }}/replay/?seat={{ seat }}">watch{% if g.replays|length > 1 %} seat {{ seat + 1 }}{% endif %}</a> (<a href="/play/games/{{ g.match_id }}/replay/{{ seat }}" title="Download the replay file">file</a>){% endfor %}</td>
+      <td>{% if g.status == "playing" %}<span class="tag ok">Playing</span>{% elif g.status == "abandoned" %}<span class="tag">Abandoned</span>{% elif g.status == "ended" %}<span class="tag">Ended</span>{% else %}{{ g.summary or "Finished" }}{% endif %}{% if g.one_replay %} · <a href="/play/table/{{ g.match_id }}/replay/">watch</a>{% else %}{% for seat in g.replays %} · <a href="/play/table/{{ g.match_id }}/replay/?seat={{ seat }}">watch{% if g.replays|length > 1 %} seat {{ seat + 1 }}{% endif %}</a> (<a href="/play/games/{{ g.match_id }}/replay/{{ seat }}" title="Download the replay file">file</a>){% endfor %}{% endif %}</td>
     </tr>
   {% endfor %}
   </tbody>

@@ -3,6 +3,7 @@ completed by the game server's result, matched by match_id."""
 
 from __future__ import annotations
 
+import gzip
 import json
 import re
 import sqlite3
@@ -25,8 +26,21 @@ def replay_path(db_path: str | Path, match_id: str, seat: int) -> Path | None:
     return Path(db_path).parent / "replays" / f"{match_id}-{seat}.jsonl.gz"
 
 
-def save_replay(db_path: str | Path, match_id: str, seat: int, data: bytes) -> Path:
-    path = replay_path(db_path, match_id, seat)
+def table_replay_path(db_path: str | Path, match_id: str) -> Path | None:
+    """Where a game's one replay lives (forge-gui-web docs/REPLAYS.md D-R6): replays/<match>.jsonl.gz."""
+    if not MATCH_ID.fullmatch(match_id):
+        return None
+    return Path(db_path).parent / "replays" / f"{match_id}.jsonl.gz"
+
+
+def has_table_replay(db_path: str | Path, match_id: str) -> bool:
+    path = table_replay_path(db_path, match_id)
+    return path is not None and path.exists()
+
+
+def save_replay(db_path: str | Path, match_id: str, seat: int | None, data: bytes) -> Path:
+    """A seat's replay (the old per-seat files), or with seat None the game's one replay."""
+    path = table_replay_path(db_path, match_id) if seat is None else replay_path(db_path, match_id, seat)
     if path is None:
         raise ValueError("Not a match id and seat")
     if not data.startswith(GZIP_MAGIC):
@@ -41,7 +55,11 @@ def save_replay(db_path: str | Path, match_id: str, seat: int, data: bytes) -> P
 
 
 def replay_seats(db_path: str | Path, match_id: str) -> list[int]:
-    """The seats with a replay of this match."""
+    """The seats with a replay of this match: every seat when the game has one replay for all of them."""
+    table = table_replay_path(db_path, match_id)
+    if table is not None and table.exists():
+        with gzip.open(table) as f:
+            return [s["index"] for s in json.loads(f.readline()).get("seats", [])]
     return [s for s in range(8) if (p := replay_path(db_path, match_id, s)) is not None and p.exists()]
 
 

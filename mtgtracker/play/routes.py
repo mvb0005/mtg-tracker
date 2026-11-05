@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from mtgtracker import cardinfo, db
-from mtgtracker.play import games, lobbies, tables
+from mtgtracker.play import games, lobbies, replays, tables
 from mtgtracker.play.forge import Busy
 from mtgtracker.services import ServiceError, UpstreamError
 from mtgtracker.web import queries
@@ -231,7 +231,11 @@ def play_page(
         can_end_any=person.is_admin,
         table_link=where.table_link if where else None,
         recent=[
-            dict(g, replays=games.replay_seats(request.app.state.db_path, g["match_id"]))
+            dict(
+                g,
+                replays=games.replay_seats(request.app.state.db_path, g["match_id"]),
+                one_replay=games.has_table_replay(request.app.state.db_path, g["match_id"]),
+            )
             for g in games.recent(conn, person.id)
         ],
         notice=notice,
@@ -704,9 +708,36 @@ async def play_replay_upload(match_id: str, seat: int, request: Request):
     return Response(status_code=204)
 
 
+@router.post(REPLAYS_PATH + "/{match_id}")
+async def play_table_replay_upload(match_id: str, request: Request):
+    """A game's one replay (forge-gui-web docs/REPLAYS.md D-R6): every seat's view in one file, projected
+    for a perspective when served. A second upload replaces the first."""
+    refused = _not_the_game_server(request)
+    if refused:
+        return refused
+    try:
+        games.save_replay(request.app.state.db_path, match_id, None, await request.body())
+    except ValueError as exc:
+        return JSONResponse({"error": {"code": "bad_request", "message": str(exc)}}, status_code=400)
+    return Response(status_code=204)
+
+
+def _may_watch(match_id: str, request: Request, conn: sqlite3.Connection) -> None:
+    """The game's host or an admin (docs/REPLAYS.md Q-R2, Q-R9: any perspective)."""
+    person = me(request)
+    game = conn.execute("SELECT host_id FROM play_games WHERE match_id = ?", (match_id,)).fetchone()
+    if game is None or (game["host_id"] != person.id and not person.is_admin):
+        raise HTTPException(status_code=404, detail="No such game")
+
+
 @router.get("/play/games/{match_id}/replay")
 def play_replay_first(match_id: str, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
-    """The game's first seat with a replay: what the replay page (/play/table/<id>/replay/) shows without ?seat."""
+    """What the replay page (/play/table/<id>/replay/) shows without ?seat: everyone's view of a game with one
+    replay, or the first seat's file of an older game."""
+    table = games.table_replay_path(request.app.state.db_path, match_id)
+    if table is not None and table.exists():
+        _may_watch(match_id, request, conn)
+        return _projected(table, match_id, None)
     seats = games.replay_seats(request.app.state.db_path, match_id)
     return play_replay_download(match_id, seats[0] if seats else 0, request, conn)
 
@@ -715,14 +746,24 @@ def play_replay_first(match_id: str, request: Request, conn: sqlite3.Connection 
 def play_replay_download(
     match_id: str, seat: int, request: Request, conn: sqlite3.Connection = Depends(get_conn)
 ):
-    """A replay file, for the game's host or an admin."""
-    person = me(request)
-    game = conn.execute("SELECT host_id FROM play_games WHERE match_id = ?", (match_id,)).fetchone()
-    if game is None or (game["host_id"] != person.id and not person.is_admin):
-        raise HTTPException(status_code=404, detail="No such game")
+    """A seat's view of the game, as a per-seat replay file."""
+    _may_watch(match_id, request, conn)
+    table = games.table_replay_path(request.app.state.db_path, match_id)
+    if table is not None and table.exists():
+        return _projected(table, match_id, seat)
     path = games.replay_path(request.app.state.db_path, match_id, seat)
     if path is None or not path.exists():
         raise HTTPException(status_code=404, detail="No replay for that game")
     return FileResponse(
         path, media_type="application/gzip", filename=f"forge-replay-{match_id}-seat{seat}.jsonl.gz"
     )
+
+
+def _projected(path: Path, match_id: str, seat: int | None) -> Response:
+    try:
+        body = replays.write(replays.project(replays.read(path.read_bytes()), seat))
+    except ValueError:
+        raise HTTPException(status_code=404, detail="No such seat in that game") from None
+    name = f"forge-replay-{match_id}-{'everyone' if seat is None else f'seat{seat}'}.jsonl.gz"
+    disposition = f'attachment; filename="{name}"'
+    return Response(body, media_type="application/gzip", headers={"Content-Disposition": disposition})
