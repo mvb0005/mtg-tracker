@@ -80,6 +80,7 @@ def test_everyone_sees_every_card_and_no_seats_messages_and_boards_never_leave()
     assert [x["m"]["t"] for x in every[1:-1]] == ["state", "gameOver"]
     assert all("board" not in x for p in (0, 1, None) for x in replays.project(LINES, p))
     assert replays.boards(LINES)[0]["players"] == ["Ann", "Bot"]
+    assert every[0]["boards"] == [1]
 
 
 @pytest.mark.usefixtures("forge")
