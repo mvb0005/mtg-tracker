@@ -107,3 +107,40 @@ def test_the_one_replay_is_kept_and_served_per_perspective(client, db_path):
     assert bot[1]["m"]["cards"][0] == HIDDEN
     assert client.get(f"/play/games/{MATCH}/replay/5").status_code == 404
     assert _upload(client, f"/play/replays/{MATCH}", body=FILE, secret="wrong").status_code == 401
+
+
+@pytest.mark.usefixtures("forge")
+def test_play_from_here_starts_a_game_on_a_saved_board(client, db_path, forge):  # noqa: F811
+    conn = db.connect(db_path)
+    games.record_start(
+        conn,
+        match_id=MATCH,
+        host_id=1,
+        format="commander",
+        deck_id=None,
+        deck_name="A",
+        opponents=[{"name": "Bot", "deck": "B"}],
+        ticket=None,
+    )
+    conn.close()
+    assert _upload(client, f"/play/replays/{MATCH}", body=FILE).status_code == 204
+    assert client.post(f"/play/games/{MATCH}/replay/play", json={"turn": 2, "seat": 0}).status_code == 404
+    res = client.post(f"/play/games/{MATCH}/replay/play", json={"turn": 1, "seat": 1})
+    assert res.status_code == 200, res.text
+    assert res.json()["url"] == "/play/table/m1/?ticket=" + "t11" * 4
+    spec = forge.specs[-1]
+    assert spec["stateText"] == "turn=1"
+    assert [s["kind"] for s in spec["seats"]] == ["ai", "human"]
+    assert spec["seats"][0]["name"] == "Ann"
+    assert spec["seats"][1]["person"] == "1"
+    assert spec["replayUrl"] == "http://tracker.test/play/replays"
+    conn = db.connect(db_path)
+    sql = "SELECT deck_name, opponents, host_id FROM play_games WHERE match_id = 'm1'"
+    row = conn.execute(sql).fetchone()
+    conn.close()
+    assert (row["deck_name"], row["host_id"]) == ("B, from turn 1", 1)
+    assert json.loads(row["opponents"]) == [{"name": "Ann", "deck": "A"}]
+    # everyone's view: the first human seat
+    forge.match = None
+    client.post(f"/play/games/{MATCH}/replay/play", json={"turn": 1, "seat": -1})
+    assert [s["kind"] for s in forge.specs[-1]["seats"]] == ["human", "ai"]

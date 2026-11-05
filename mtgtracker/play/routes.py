@@ -765,6 +765,67 @@ def play_replay_download(
     )
 
 
+def _refused(status: int, message: str) -> JSONResponse:
+    return JSONResponse({"error": {"message": message}}, status_code=status)
+
+
+@router.post("/play/games/{match_id}/replay/play")
+async def play_from_here(match_id: str, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
+    """Play from here (forge-gui-web docs/REPLAYS.md D-R8): a new game on the board the game's replay saved at
+    a turn's first main phase. JSON {turn, seat}: the person takes that seat (the first human seat for
+    everyone's view) and AIs the others (Q-R10). Answers {url}, the new table."""
+    person = me(request)
+    _may_watch(match_id, request, conn)
+    try:
+        body = await request.json()
+        turn, seat = body.get("turn"), body.get("seat")
+    except (ValueError, AttributeError):
+        return _refused(400, "Say which turn")
+    path = games.table_replay_path(request.app.state.db_path, match_id)
+    if path is None or not path.exists():
+        return _refused(404, "That game's replay has no saved boards")
+    lines = replays.read(path.read_bytes())
+    board = next((b for b in replays.boards(lines) if b["turn"] == turn), None)
+    if board is None:
+        return _refused(404, f"No board saved at turn {turn}")
+    names = board["players"]
+    header_seats = {s["index"]: s for s in lines[0].get("seats") or []}
+    if not isinstance(seat, int) or not 0 <= seat < len(names):
+        seat = next((i for i, s in sorted(header_seats.items()) if s.get("kind") == "human"), 0)
+    others = names[:seat] + names[seat + 1 :]
+    mine = person.display_name if person.display_name not in others else names[seat]
+    seats = [
+        {"kind": "human", "name": mine, "person": str(person.id)} if i == seat else {"kind": "ai", "name": n}
+        for i, n in enumerate(names)
+    ]
+    where = tables.from_env()
+    if where is None:
+        return _refused(503, "No game server is set up for this tracker")
+    try:
+        spec = {"stateText": board["state"], "seats": seats, "returnUrl": "/play"}
+        started = _start_spec(conn, where, spec)
+    except ServiceError as exc:
+        return _refused(409, str(exc))
+    ticket = next(s["ticket"] for s in started["seats"] if s.get("person") == str(person.id))
+    deck = (header_seats.get(seat) or {}).get("deck") or "A saved board"
+    games.record_start(
+        conn,
+        match_id=started["matchId"],
+        host_id=person.id,
+        format=lines[0].get("format") or "commander",
+        deck_id=None,
+        deck_name=f"{deck}, from turn {turn}",
+        opponents=[
+            {"name": s["name"], "deck": (header_seats.get(i) or {}).get("deck")}
+            for i, s in enumerate(started["seats"])
+            if i != seat
+        ],
+        ticket=ticket,
+    )
+    request.state.audit_notice = f"Played on from turn {turn} of game {match_id}"
+    return {"url": where.table_link(started["matchId"], ticket)}
+
+
 def _projected(path: Path, match_id: str, seat: int | None) -> Response:
     try:
         body = replays.write(replays.project(replays.read(path.read_bytes()), seat))
