@@ -4,8 +4,9 @@ Pods (FORGE_TABLES=kube, how the cluster runs it): every game gets its own Forge
 namespace FORGE_TABLES_NAMESPACE (default forge) made from the forge-table template that forge-gui-web's
 deploy writes. Pod forge-table-<id> has hostname <id>, so its control API is
 http://<id>.tables.<namespace>.svc.cluster.local:7790 and players reach it at /play/table/<id>/ through
-the forge router; the match takes the same id. One spare is kept warm so a game starts at once, at most
-CAPACITY games run, and a pod ends itself after its game (deleted here once it has). A deploy only changes
+the forge router; the match takes the same id. SPARES spares are kept warm so games start at once, at most
+CAPACITY games run (FORGE_TABLES_SPARES, FORGE_TABLES_CAPACITY), and a pod ends itself after its game (deleted here
+once it has). A table is about 1.1 GiB (forge-gui-web docs/SCALING.md): 30 leaves the node room to spare. A deploy only changes
 the template: the spare is swapped for one on the new build, running games keep theirs.
 
 One server (FORGE_CONTROL_URL, local development and tests): a single game server hosting one game at a time.
@@ -26,7 +27,8 @@ import httpx
 from mtgtracker.play.forge import Busy, GameServer
 from mtgtracker.services import ServiceError, UpstreamError
 
-CAPACITY = 4
+CAPACITY = 30
+SPARES = 2
 SA_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 API = "https://kubernetes.default.svc"
 STATE = "forge/state"  # spare | playing | done (over, the pod closes itself soon)
@@ -130,11 +132,16 @@ def _image(pod: dict) -> str:
 class Pods:
     kube: Kube
     capacity: int = CAPACITY
+    spares: int = SPARES
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     @classmethod
     def from_env(cls) -> Pods:
-        return cls(Kube(os.environ.get("FORGE_TABLES_NAMESPACE", "").strip() or "forge"))
+        return cls(
+            Kube(os.environ.get("FORGE_TABLES_NAMESPACE", "").strip() or "forge"),
+            capacity=int(os.environ.get("FORGE_TABLES_CAPACITY", "").strip() or CAPACITY),
+            spares=int(os.environ.get("FORGE_TABLES_SPARES", "").strip() or SPARES),
+        )
 
     def server_at(self, table_id: str) -> GameServer:
         host = f"{table_id}.tables.{self.kube.namespace}.svc.cluster.local"
@@ -184,7 +191,7 @@ class Pods:
 
     def sweep(self) -> list[dict]:
         """Put the tables right: delete the closed ones and spares on an old build, mark games that are over,
-        and keep one spare while there is room. Returns the pods left."""
+        and keep `spares` spares while there is room. Returns the pods left."""
         with self._lock:
             template = self._template()
             image = _image(template)
@@ -203,10 +210,11 @@ class Pods:
             spares = [p for p in live if p["metadata"]["labels"].get(STATE) == "spare"]
             playing = [p for p in live if p["metadata"]["labels"].get(STATE) == "playing"]
             spares.sort(key=lambda p: not _ready(p))
-            for extra in spares[1:]:
+            for extra in spares[self.spares:]:
                 self._delete(extra)
                 live.remove(extra)
-            if not spares and len(playing) < self.capacity:
+            # Spares count toward the cap only as games: a full house keeps none.
+            for _ in range(max(0, min(self.spares - len(spares), self.capacity - len(playing)))):
                 live.append(self._create_spare(template))
             return live
 

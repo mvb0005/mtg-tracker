@@ -120,6 +120,8 @@ def cluster(monkeypatch, cache_dir, tmp_path):
     monkeypatch.delenv("FORGE_CONTROL_URL", raising=False)
     monkeypatch.setenv("FORGE_CONTROL_SECRET", SECRET)
     monkeypatch.setenv("PLAY_RESULTS_URL", "http://tracker.test")
+    monkeypatch.setenv("FORGE_TABLES_SPARES", "1")
+    monkeypatch.setenv("FORGE_TABLES_CAPACITY", "4")
     sa = tmp_path / "sa"
     sa.mkdir()
     (sa / "token").write_text("kube-token\n")
@@ -248,3 +250,21 @@ def test_the_sweeper_sweeps_at_once_when_a_deploy_changes_the_template(cluster):
     assert spare["spec"]["containers"][0]["image"] == "forge-web:two"
     assert not tables.sweep_tick(where, state, 9.0)
     assert tables.sweep_tick(where, state, 6.0 + tables.SWEEP_EVERY)  # and still every SWEEP_EVERY
+
+
+def test_two_spares_are_kept_warm_but_never_past_the_cap(cluster, monkeypatch):
+    monkeypatch.setenv("FORGE_TABLES_SPARES", "2")
+    monkeypatch.setenv("FORGE_TABLES_CAPACITY", "3")
+    where = tables.Pods.from_env()
+    where.sweep()
+    assert len(cluster.by_state("spare")) == 2
+    where.sweep()
+    assert len(cluster.pods) == 2, "a second sweep adds none"
+    for pod in cluster.by_state("spare"):
+        pod["metadata"]["labels"]["forge/state"] = "playing"
+    where.sweep()
+    assert len(cluster.by_state("spare")) == 1, "two playing, a cap of three: room for one spare"
+
+
+def test_the_defaults_fit_the_node():
+    assert (tables.CAPACITY, tables.SPARES) == (30, 2)
