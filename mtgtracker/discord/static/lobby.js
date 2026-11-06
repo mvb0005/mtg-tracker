@@ -103,6 +103,14 @@ export function createLobby(opts) {
     return room.roster.find((o) => o.id === key) || null;
   }
 
+  // A precon no seat at the table is playing yet, while there is one.
+  function randomPrecon() {
+    const taken = new Set([...room.opponents, ...room.members.map((m) => m.deck?.id)].map(String));
+    const free = room.roster.filter((o) => !taken.has(String(o.id)));
+    const pool = free.length ? free : room.roster;
+    return pool[Math.floor(Math.random() * pool.length)].id;
+  }
+
   function render() {
     const r = room;
     if (!r) return;
@@ -161,7 +169,13 @@ export function createLobby(opts) {
           el('span', { class: 'lb-mini open' }),
           el('div', { class: 'lb-text' },
             el('span', { class: 'lb-name' }, 'Open seat'),
-            el('span', { class: 'lb-meta' }, 'Pick a deck below, or hit + to add an AI')))),
+            el('span', { class: 'lb-meta' }, 'Pick a deck below, hit + to add an AI, or take a random one')),
+          r.roster.length ? el('button', {
+            type: 'button',
+            class: 'lb-random',
+            title: 'Add an AI playing a random precon',
+            onclick: () => change({ opponents: [...r.opponents, randomPrecon()] }),
+          }, 'Random') : null)),
     );
 
     const deckRow = (item, pickId, aiKey, deckName) => {

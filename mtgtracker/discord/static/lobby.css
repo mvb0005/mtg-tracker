@@ -18,7 +18,8 @@
   display: grid; place-items: center; font-size: 0.7rem; color: var(--muted); cursor: default;
 }
 .lb-mini.open { border-style: dashed; cursor: default; }
-.lb-add:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.lb-add:hover:not(:disabled), .lb-random:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.lb-random { flex: none; }
 .lb-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 14px 0 4px; }
 .lb-import { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-bottom: 6px; }
 .lb-import-input {
