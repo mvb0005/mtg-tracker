@@ -17,26 +17,26 @@
    ],
    "from": "2026-11-06",
    "to": "2026-11-07",
-   "commits": 14,
+   "commits": 18,
    "byRepo": {
     "forge": 10,
-    "tracker": 4
+    "tracker": 8
    },
-   "added": 5447,
-   "removed": 384,
-   "files": 100,
+   "added": 6567,
+   "removed": 387,
+   "files": 109,
    "ai": {
-    "claudeCommits": 1,
+    "claudeCommits": 5,
     "cursorCommits": 13,
-    "sessions": 2,
+    "sessions": 3,
     "models": [
      "Opus 5.5"
     ],
     "transcript": {
-     "messages": 149,
-     "inputTokens": 45119757,
-     "outputTokens": 100777,
-     "activeHours": 1.4
+     "messages": 186,
+     "inputTokens": 50667009,
+     "outputTokens": 117695,
+     "activeHours": 1.8
     }
    }
   },
@@ -67,15 +67,15 @@
    "ai": {
     "claudeCommits": 15,
     "cursorCommits": 0,
-    "sessions": 3,
+    "sessions": 4,
     "models": [
      "Opus 5.5"
     ],
     "transcript": {
-     "messages": 305,
-     "inputTokens": 141384669,
-     "outputTokens": 180111,
-     "activeHours": 2.4
+     "messages": 320,
+     "inputTokens": 143096741,
+     "outputTokens": 188731,
+     "activeHours": 2.5
     }
    }
   },
@@ -106,15 +106,16 @@
    "ai": {
     "claudeCommits": 6,
     "cursorCommits": 0,
-    "sessions": 2,
+    "sessions": 3,
     "models": [
+     "Haiku 5.5",
      "Opus 5.5"
     ],
     "transcript": {
-     "messages": 403,
-     "inputTokens": 127588085,
-     "outputTokens": 250255,
-     "activeHours": 2.6
+     "messages": 474,
+     "inputTokens": 136780239,
+     "outputTokens": 308834,
+     "activeHours": 3.5
     }
    }
   },
@@ -183,15 +184,15 @@
    "ai": {
     "claudeCommits": 61,
     "cursorCommits": 0,
-    "sessions": 3,
+    "sessions": 4,
     "models": [
      "Opus 5.5"
     ],
     "transcript": {
-     "messages": 1111,
-     "inputTokens": 199322920,
-     "outputTokens": 666853,
-     "activeHours": 6.1
+     "messages": 1150,
+     "inputTokens": 202941452,
+     "outputTokens": 689811,
+     "activeHours": 6.3
     }
    }
   },
@@ -224,16 +225,16 @@
    "ai": {
     "claudeCommits": 48,
     "cursorCommits": 3,
-    "sessions": 3,
+    "sessions": 4,
     "models": [
      "Haiku 5.5",
      "Opus 5.5"
     ],
     "transcript": {
-     "messages": 731,
-     "inputTokens": 258179796,
-     "outputTokens": 560835,
-     "activeHours": 6.2
+     "messages": 802,
+     "inputTokens": 267213231,
+     "outputTokens": 613118,
+     "activeHours": 6.5
     }
    }
   },
@@ -265,15 +266,15 @@
    "ai": {
     "claudeCommits": 30,
     "cursorCommits": 0,
-    "sessions": 3,
+    "sessions": 4,
     "models": [
      "Opus 5.5"
     ],
     "transcript": {
-     "messages": 652,
-     "inputTokens": 259669562,
-     "outputTokens": 528685,
-     "activeHours": 4.3
+     "messages": 666,
+     "inputTokens": 264397956,
+     "outputTokens": 536920,
+     "activeHours": 4.5
     }
    }
   },
@@ -375,11 +376,17 @@
    "ai": {
     "claudeCommits": 3,
     "cursorCommits": 0,
-    "sessions": 0,
+    "sessions": 3,
     "models": [
+     "Haiku 5.5",
      "Opus 5.5"
     ],
-    "transcript": null
+    "transcript": {
+     "messages": 289,
+     "inputTokens": 60673438,
+     "outputTokens": 267792,
+     "activeHours": 2.2
+    }
    }
   },
   {
@@ -408,11 +415,17 @@
    "ai": {
     "claudeCommits": 14,
     "cursorCommits": 0,
-    "sessions": 0,
+    "sessions": 2,
     "models": [
-     "Opus 5.5"
+     "Opus 5.5",
+     "Sonnet 5.5"
     ],
-    "transcript": null
+    "transcript": {
+     "messages": 767,
+     "inputTokens": 199624242,
+     "outputTokens": 398427,
+     "activeHours": 6.1
+    }
    }
   },
   {
@@ -441,11 +454,16 @@
    "ai": {
     "claudeCommits": 13,
     "cursorCommits": 0,
-    "sessions": 0,
+    "sessions": 1,
     "models": [
      "Opus 5.5"
     ],
-    "transcript": null
+    "transcript": {
+     "messages": 379,
+     "inputTokens": 192172319,
+     "outputTokens": 450945,
+     "activeHours": 3.5
+    }
    }
   },
   {
@@ -473,20 +491,25 @@
    "ai": {
     "claudeCommits": 5,
     "cursorCommits": 0,
-    "sessions": 0,
+    "sessions": 1,
     "models": [
      "Opus 5.5"
     ],
-    "transcript": null
+    "transcript": {
+     "messages": 381,
+     "inputTokens": 115330636,
+     "outputTokens": 409058,
+     "activeHours": 3.2
+    }
    }
   }
  ],
  "total": {
-  "commits": 292,
-  "claudeCommits": 247,
-  "added": 80391,
-  "outputTokens": 4204316,
-  "inputTokens": 1761000494,
+  "commits": 296,
+  "claudeCommits": 251,
+  "added": 81511,
+  "outputTokens": 5898131,
+  "inputTokens": 2362632968,
   "from": "2026-09-27",
   "to": "2026-11-07"
  }

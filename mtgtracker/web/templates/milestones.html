@@ -14,8 +14,9 @@ Forge game table that grew out of it. Each release lists what it added and how m
   <div class="stat"><div class="label">Tokens written</div><div class="value">{{ total.output_short }}</div></div>
 </div>
 <p class="footnote">"With Claude": commits co-authored by Claude. Tokens are what Claude wrote (its output), from the
-Claude Code transcripts on this machine, which go back to {{ total.transcripts_from }};
-earlier releases count commits only. Claude read {{ total.input_short }} tokens of context along the way.</p>
+Claude Code transcripts (Windows and WSL){% if total.transcripts_from and total.transcripts_from > total.from %}, which go back
+to {{ total.transcripts_from }}; earlier releases count commits only{% endif %}. Claude read {{ total.input_short }} tokens of
+context along the way.</p>
 
 <ol class="milestones">
   {% for r in releases %}

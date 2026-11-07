@@ -1,7 +1,9 @@
 """Build mtgtracker/web/milestones.json: the pseudo releases on /milestones, from both repos' git history
 and the local Claude Code transcripts.
 
-    python scripts/milestones.py [--forge C:/code/forge] [--tracker .] [--transcripts ~/.claude/projects]
+    python scripts/milestones.py [--forge C:/code/forge] [--tracker .] [--transcripts DIR ...]
+
+Transcripts default to this machine's ~/.claude/projects plus every WSL home's (the tracker's sessions ran there).
 
 Each release below is curated text plus rules that claim commits: a commit goes to the first release whose
 repo, date window and subject pattern match it, and every commit must be claimed. AI usage per release:
@@ -310,6 +312,19 @@ def claim(commits: dict[str, list[dict]]) -> dict[str, dict[str, list[dict]]]:
     return claimed
 
 
+WSL_HOMES = Path(r"\\wsl.localhost\Ubuntu\home")
+
+
+def transcript_roots() -> list[Path]:
+    """This machine's Claude Code projects, and each WSL home's."""
+    roots = [Path.home() / ".claude" / "projects"]
+    try:
+        roots += [p for h in WSL_HOMES.iterdir() if (p := h / ".claude" / "projects").is_dir()]
+    except OSError:
+        pass
+    return roots
+
+
 def transcripts(root: Path) -> list[dict]:
     """Assistant messages with usage, once per message id: when, which repo (from the cwd), tokens, model."""
     seen = set()
@@ -368,7 +383,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--forge", default="C:/code/forge")
     ap.add_argument("--tracker", default=str(ROOT))
-    ap.add_argument("--transcripts", default=str(Path.home() / ".claude" / "projects"))
+    ap.add_argument("--transcripts", nargs="*", default=None)
     args = ap.parse_args()
 
     forge = [
@@ -388,7 +403,8 @@ def main() -> None:
     timeline = {repo: sorted(cs, key=lambda c: c["when"]) for repo, cs in commits.items()}
     keys = {repo: [c["when"] for c in cs] for repo, cs in timeline.items()}
     usage: dict[str, list[dict]] = defaultdict(list)
-    for m in transcripts(Path(args.transcripts)):
+    roots = [Path(t) for t in args.transcripts] if args.transcripts is not None else transcript_roots()
+    for m in (m for root in roots for m in transcripts(root)):
         i = bisect_left(keys[m["repo"]], m["when"])
         if i < len(keys[m["repo"]]):
             usage[release_of[timeline[m["repo"]][i]["sha"]]].append(m)
