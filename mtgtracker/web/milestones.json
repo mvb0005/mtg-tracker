@@ -1,0 +1,493 @@
+{
+ "releases": [
+  {
+   "version": "1.8",
+   "name": "Eternals",
+   "tagline": "Every card keeps score.",
+   "highlights": [
+    "Lifetime stats per card: damage dealt, life gained, kills, casts, games and wins",
+    "Built from an event log the tracker folds, so stats can be recomputed",
+    "Your totals on the card in game, plus this game's",
+    "Milestone banners when a card crosses a tier",
+    "A top-cards page, and bot decks that keep their own stats"
+   ],
+   "repos": [
+    "forge",
+    "tracker"
+   ],
+   "from": "2026-11-06",
+   "to": "2026-11-07",
+   "commits": 14,
+   "byRepo": {
+    "forge": 10,
+    "tracker": 4
+   },
+   "added": 5447,
+   "removed": 384,
+   "files": 100,
+   "ai": {
+    "claudeCommits": 1,
+    "cursorCommits": 13,
+    "sessions": 2,
+    "models": [
+     "Opus 5.5"
+    ],
+    "transcript": {
+     "messages": 149,
+     "inputTokens": 45119757,
+     "outputTokens": 100777,
+     "activeHours": 1.4
+    }
+   }
+  },
+  {
+   "version": "1.7",
+   "name": "Room to grow",
+   "tagline": "More tables, leaner tables, and cards that show their numbers.",
+   "highlights": [
+    "Up to 30 games at once, two warm spares, and tables on a smaller memory budget",
+    "Card counts: Heliod's 'for each card your opponents have drawn this turn' shows its number",
+    "Face-down cards you may look at show their face to you",
+    "Searches and reveals that don't repeat themselves"
+   ],
+   "repos": [
+    "forge",
+    "tracker"
+   ],
+   "from": "2026-11-06",
+   "to": "2026-11-06",
+   "commits": 18,
+   "byRepo": {
+    "forge": 17,
+    "tracker": 1
+   },
+   "added": 889,
+   "removed": 41,
+   "files": 35,
+   "ai": {
+    "claudeCommits": 15,
+    "cursorCommits": 0,
+    "sessions": 3,
+    "models": [
+     "Opus 5.5"
+    ],
+    "transcript": {
+     "messages": 305,
+     "inputTokens": 141384669,
+     "outputTokens": 180111,
+     "activeHours": 2.4
+    }
+   }
+  },
+  {
+   "version": "1.6",
+   "name": "Dev pods and the combat strip",
+   "tagline": "Every branch gets a server; every fight gets a story.",
+   "highlights": [
+    "Dev pods: a branch runs in its own pod that follows each commit",
+    "A combat strip that narrates each step of combat",
+    "Reveals fan out at the revealer's seat, and every one is in the timeline",
+    "An open lobby seat can take an AI with a random precon"
+   ],
+   "repos": [
+    "forge",
+    "tracker"
+   ],
+   "from": "2026-11-05",
+   "to": "2026-11-05",
+   "commits": 15,
+   "byRepo": {
+    "forge": 14,
+    "tracker": 1
+   },
+   "added": 1241,
+   "removed": 47,
+   "files": 31,
+   "ai": {
+    "claudeCommits": 6,
+    "cursorCommits": 0,
+    "sessions": 2,
+    "models": [
+     "Opus 5.5"
+    ],
+    "transcript": {
+     "messages": 403,
+     "inputTokens": 127588085,
+     "outputTokens": 250255,
+     "activeHours": 2.6
+    }
+   }
+  },
+  {
+   "version": "1.5",
+   "name": "Pass until\u2026",
+   "tagline": "Stop clicking OK.",
+   "highlights": [
+    "Pass until end of turn, your next turn or an opponent's end step",
+    "Stops on others' turns that depend on the combat",
+    "Hold priority after your own spells; Cancel stops a yield",
+    "The headline says what you're passing until, and why it stopped"
+   ],
+   "repos": [
+    "forge"
+   ],
+   "from": "2026-11-03",
+   "to": "2026-11-04",
+   "commits": 13,
+   "byRepo": {
+    "forge": 13
+   },
+   "added": 1509,
+   "removed": 88,
+   "files": 28,
+   "ai": {
+    "claudeCommits": 13,
+    "cursorCommits": 0,
+    "sessions": 2,
+    "models": [
+     "Opus 5.5"
+    ],
+    "transcript": {
+     "messages": 135,
+     "inputTokens": 37682094,
+     "outputTokens": 102804,
+     "activeHours": 0.7
+    }
+   }
+  },
+  {
+   "version": "1.4",
+   "name": "Instant replay",
+   "tagline": "Watch any game back, and play on from any turn.",
+   "highlights": [
+    "A replay viewer that seeks, skips quiet steps, and shows everyone's view or any one seat's",
+    "One server-side recording per game, served from the tracker",
+    "Play on from the turn you're watching",
+    "A stack-order dialog with card art, ability text and targets",
+    "One lobby for the web and Discord, with commander art"
+   ],
+   "repos": [
+    "forge",
+    "tracker"
+   ],
+   "from": "2026-11-03",
+   "to": "2026-11-04",
+   "commits": 61,
+   "byRepo": {
+    "forge": 45,
+    "tracker": 16
+   },
+   "added": 3385,
+   "removed": 1221,
+   "files": 121,
+   "ai": {
+    "claudeCommits": 61,
+    "cursorCommits": 0,
+    "sessions": 3,
+    "models": [
+     "Opus 5.5"
+    ],
+    "transcript": {
+     "messages": 1111,
+     "inputTokens": 199322920,
+     "outputTokens": 666853,
+     "activeHours": 6.1
+    }
+   }
+  },
+  {
+   "version": "1.3",
+   "name": "Game night on Discord",
+   "tagline": "Launch it in a voice channel and play together.",
+   "highlights": [
+    "A Discord Activity: one shared lobby per channel, voice and faces at the table, guests welcome",
+    "Shareable lobbies for signed-in friends; decks from a URL",
+    "Spectate a game, or take over an AI seat",
+    "A turn timeline, board callouts and a land shelf",
+    "Pass ahead, coordinated across the table",
+    "ship.sh: test, deploy and verify in one step, with a rollback"
+   ],
+   "repos": [
+    "forge",
+    "tracker"
+   ],
+   "from": "2026-10-31",
+   "to": "2026-11-02",
+   "commits": 58,
+   "byRepo": {
+    "forge": 30,
+    "tracker": 28
+   },
+   "added": 7276,
+   "removed": 1509,
+   "files": 207,
+   "ai": {
+    "claudeCommits": 48,
+    "cursorCommits": 3,
+    "sessions": 3,
+    "models": [
+     "Haiku 5.5",
+     "Opus 5.5"
+    ],
+    "transcript": {
+     "messages": 731,
+     "inputTokens": 258179796,
+     "outputTokens": 560835,
+     "activeHours": 6.2
+    }
+   }
+  },
+  {
+   "version": "1.2",
+   "name": "One table per game",
+   "tagline": "Every game gets its own server.",
+   "highlights": [
+    "A control API: the tracker starts and ends matches and gets their results",
+    "A game server pod per game on minikube, behind a router, with a warm spare",
+    "The tracker's Play page: goldfish a deck against AI commanders",
+    "Every game's replay recorded and kept",
+    "Skip priority you can't use; a timer when you respond"
+   ],
+   "repos": [
+    "forge",
+    "tracker"
+   ],
+   "from": "2026-10-31",
+   "to": "2026-10-31",
+   "commits": 30,
+   "byRepo": {
+    "forge": 16,
+    "tracker": 14
+   },
+   "added": 4708,
+   "removed": 2470,
+   "files": 140,
+   "ai": {
+    "claudeCommits": 30,
+    "cursorCommits": 0,
+    "sessions": 3,
+    "models": [
+     "Opus 5.5"
+    ],
+    "transcript": {
+     "messages": 652,
+     "inputTokens": 259669562,
+     "outputTokens": 528685,
+     "activeHours": 4.3
+    }
+   }
+  },
+  {
+   "version": "1.1",
+   "name": "Commander night",
+   "tagline": "Bring your tracker deck to a Commander game.",
+   "highlights": [
+    "Commander games, the command zone on every seat",
+    "Play a tracker deck against curated AI commanders",
+    "A play log of finished games"
+   ],
+   "repos": [
+    "forge"
+   ],
+   "from": "2026-10-29",
+   "to": "2026-10-30",
+   "commits": 11,
+   "byRepo": {
+    "forge": 11
+   },
+   "added": 3519,
+   "removed": 867,
+   "files": 91,
+   "ai": {
+    "claudeCommits": 11,
+    "cursorCommits": 0,
+    "sessions": 2,
+    "models": [
+     "Opus 5.5"
+    ],
+    "transcript": {
+     "messages": 465,
+     "inputTokens": 102931300,
+     "outputTokens": 286345,
+     "activeHours": 2.2
+    }
+   }
+  },
+  {
+   "version": "1.0",
+   "name": "A table of our own",
+   "tagline": "Forge's rules engine, played in the browser.",
+   "highlights": [
+    "A WebSocket server over Forge's GUI interface, projecting the game into a wire protocol",
+    "A React table: seats, battlefield, hand, combat lanes and arrows",
+    "Its own look: card frames, life shields, keyword rails, phase gems and mana symbols",
+    "Hover peeks, and engine-computed help for combat and blockers",
+    "A performance bench, and a smoke test that plays a whole game over the wire"
+   ],
+   "repos": [
+    "forge"
+   ],
+   "from": "2026-10-25",
+   "to": "2026-10-25",
+   "commits": 34,
+   "byRepo": {
+    "forge": 34
+   },
+   "added": 19602,
+   "removed": 1839,
+   "files": 221,
+   "ai": {
+    "claudeCommits": 27,
+    "cursorCommits": 7,
+    "sessions": 4,
+    "models": [
+     "Opus 5.5"
+    ],
+    "transcript": {
+     "messages": 2379,
+     "inputTokens": 589122311,
+     "outputTokens": 1527651,
+     "activeHours": 18.0
+    }
+   }
+  },
+  {
+   "version": "0.4",
+   "name": "Second opinions",
+   "tagline": "Propose a change, then swipe on it.",
+   "highlights": [
+    "Deck suggestions to compare before changing a deck",
+    "Swipe to like or pass on a suggestion, with a note",
+    "Scryfall's rate limits honoured; prices from the daily bulk file"
+   ],
+   "repos": [
+    "tracker"
+   ],
+   "from": "2026-10-23",
+   "to": "2026-10-29",
+   "commits": 3,
+   "byRepo": {
+    "tracker": 3
+   },
+   "added": 1871,
+   "removed": 162,
+   "files": 50,
+   "ai": {
+    "claudeCommits": 3,
+    "cursorCommits": 0,
+    "sessions": 0,
+    "models": [
+     "Opus 5.5"
+    ],
+    "transcript": null
+   }
+  },
+  {
+   "version": "0.3",
+   "name": "Built to last",
+   "tagline": "The overhaul: a safety net under every change.",
+   "highlights": [
+    "A write log, restore points, recovery and one-click batch undo",
+    "A JSON API under /api/v1 and a Claude Code deckbuilding skill on top of it",
+    "An audit log, system users and confirmed dry runs",
+    "Record singles bought in person; turn a deck's list into a physical deck",
+    "Deck notes, and a cleaner deck page"
+   ],
+   "repos": [
+    "tracker"
+   ],
+   "from": "2026-10-09",
+   "to": "2026-10-18",
+   "commits": 14,
+   "byRepo": {
+    "tracker": 14
+   },
+   "added": 12320,
+   "removed": 1320,
+   "files": 183,
+   "ai": {
+    "claudeCommits": 14,
+    "cursorCommits": 0,
+    "sessions": 0,
+    "models": [
+     "Opus 5.5"
+    ],
+    "transcript": null
+   }
+  },
+  {
+   "version": "0.2",
+   "name": "Friends at the table",
+   "tagline": "Everyone brings their own collection.",
+   "highlights": [
+    "Multi-user: Cloudflare Access sign-in, ownership and read-only friend views",
+    "Import a collection from ManaBox, Moxfield or Archidekt",
+    "See which friends own the cards a deck still needs",
+    "Deck colour themes, double-faced cards that flip, and text exports for lists and borrowing",
+    "Zero-downtime deploys"
+   ],
+   "repos": [
+    "tracker"
+   ],
+   "from": "2026-10-02",
+   "to": "2026-10-05",
+   "commits": 13,
+   "byRepo": {
+    "tracker": 13
+   },
+   "added": 4382,
+   "removed": 599,
+   "files": 101,
+   "ai": {
+    "claudeCommits": 13,
+    "cursorCommits": 0,
+    "sessions": 0,
+    "models": [
+     "Opus 5.5"
+    ],
+    "transcript": null
+   }
+  },
+  {
+   "version": "0.1",
+   "name": "The ledger",
+   "tagline": "A collection tracker that knows what every card cost.",
+   "highlights": [
+    "Import Apple Wallet orders; tax and shipping split into each card's cost, to the cent",
+    "Precon decklists resolved against Scryfall, one lot per physical card",
+    "A web UI with card image grids, a printings picker and a hover panel",
+    "Deck breakdowns, shop-style filters, deck versions and decklist import"
+   ],
+   "repos": [
+    "tracker"
+   ],
+   "from": "2026-09-27",
+   "to": "2026-09-28",
+   "commits": 8,
+   "byRepo": {
+    "tracker": 8
+   },
+   "added": 14242,
+   "removed": 301,
+   "files": 157,
+   "ai": {
+    "claudeCommits": 5,
+    "cursorCommits": 0,
+    "sessions": 0,
+    "models": [
+     "Opus 5.5"
+    ],
+    "transcript": null
+   }
+  }
+ ],
+ "total": {
+  "commits": 292,
+  "claudeCommits": 247,
+  "added": 80391,
+  "outputTokens": 4204316,
+  "inputTokens": 1761000494,
+  "from": "2026-09-27",
+  "to": "2026-11-07"
+ }
+}
