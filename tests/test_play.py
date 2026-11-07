@@ -194,6 +194,21 @@ def test_play_page_without_a_game_server(client, cache_dir, monkeypatch):
     )
 
 
+def test_a_deck_sends_only_its_own_lifetime_stats(client, forge, db_path):
+    conn = db.connect(db_path)
+    db.migrate(conn)
+    conn.execute(
+        "INSERT INTO card_stats (person, card_name, damage, kills) VALUES"
+        " ('1', 'Lathliss, Dragon Queen', 12, 2), ('1', 'Black Lotus', 9, 0)"
+    )
+    conn.commit()
+    conn.close()
+    _start(client, _deck(db_path)["id"], "neyali")
+    stats = forge.specs[-1]["seats"][0]["cardStats"]
+    assert stats == {"Lathliss, Dragon Queen": {"damage": 12, "kills": 2}}
+    assert "Black Lotus" not in stats
+
+
 def test_start_hands_the_game_server_your_decklist_and_sends_you_to_the_table(client, forge, db_path):
     deck = _deck(db_path)
     res = _start(client, deck["id"], "neyali", "jeleva")

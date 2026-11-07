@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import sqlite3
 
+from mtgtracker.importers.decklist_text import parse as parse_decklist
+
 KEYS = ("damage", "life", "kills", "casts", "games", "wins")
 _DAMAGE, _LIFE, _KILLS, _CASTS, _GAMES, _WINS = range(6)
 _LEFT = ("graveyard", "exile", "command")
@@ -53,6 +55,26 @@ def payload(result: dict) -> str | None:
         if isinstance(who, str) and who and isinstance(index, int) and not isinstance(index, bool):
             seats.append({"index": index, "person": who})
     return json.dumps({"seats": seats, "events": events}, separators=(",", ":"))
+
+
+def for_deck(conn: sqlite3.Connection, person: str, decklist: str) -> dict[str, dict[str, int]]:
+    """That person's lifetime totals for names in this deck. Other cards they've played stay out: the
+    spec would otherwise be a list of them. A double-faced list name matches its front face."""
+    names: set[str] = set()
+    for entry in parse_decklist(decklist or "").entries:
+        names.add(entry.name)
+        names.add(entry.name.split(" // ", 1)[0])
+    names.discard("")
+    if not person or not names:
+        return {}
+    out: dict[str, dict[str, int]] = {}
+    for row in conn.execute("SELECT * FROM card_stats WHERE person = ?", (person,)):
+        if row["card_name"] not in names:
+            continue
+        stats = {key: row[key] for key in KEYS if row[key]}
+        if stats:
+            out[row["card_name"]] = stats
+    return out
 
 
 def apply(conn: sqlite3.Connection, seats, events) -> None:

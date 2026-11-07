@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from mtgtracker import cardinfo, db
-from mtgtracker.play import games, lobbies, replays, tables
+from mtgtracker.play import card_stats, games, lobbies, replays, tables
 from mtgtracker.play.forge import Busy
 from mtgtracker.services import ServiceError, UpstreamError
 from mtgtracker.web import queries
@@ -297,6 +297,21 @@ def _start_spec(conn: sqlite3.Connection, where: tables.OneServer | tables.Pods,
         raise
 
 
+def _seat_spec(conn: sqlite3.Connection, seat: Seat, deck_name: str, decklist: str) -> dict:
+    """A human seat whose deck we have as a list, with that person's lifetime stats for its cards."""
+    spec = {
+        "kind": "human",
+        "name": seat.name,
+        "person": seat.person,
+        "deck": {"name": deck_name, "list": decklist},
+        **({"avatar": seat.avatar} if seat.avatar else {}),
+    }
+    found = card_stats.for_deck(conn, seat.person, decklist)
+    if found:
+        spec["cardStats"] = found
+    return spec
+
+
 def start_table(
     conn: sqlite3.Connection, host, seats: list[Seat], picked: list[str], *, return_url: str
 ) -> tuple[dict, dict[str, str]]:
@@ -324,23 +339,11 @@ def start_table(
         for seat in seats:
             if isinstance(seat.deck_id, int):
                 deck, decklist = preloaded[seat.deck_id]
-                human_specs.append({
-                    "kind": "human",
-                    "name": seat.name,
-                    "person": seat.person,
-                    "deck": {"name": deck["name"], "list": decklist},
-                    **({"avatar": seat.avatar} if seat.avatar else {}),
-                })
+                human_specs.append(_seat_spec(conn, seat, deck["name"], decklist))
                 human_meta.append((deck["id"], deck["name"]))
             elif str(seat.deck_id) in url_decks:
                 imp = url_decks[str(seat.deck_id)]
-                human_specs.append({
-                    "kind": "human",
-                    "name": seat.name,
-                    "person": seat.person,
-                    "deck": {"name": imp["name"], "list": imp["list"]},
-                    **({"avatar": seat.avatar} if seat.avatar else {}),
-                })
+                human_specs.append(_seat_spec(conn, seat, imp["name"], imp["list"]))
                 human_meta.append((None, imp["name"]))
             else:
                 pid = str(seat.deck_id).removeprefix("precon:")
