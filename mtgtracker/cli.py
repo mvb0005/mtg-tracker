@@ -11,6 +11,7 @@ import typer
 from mtgtracker import db, users
 from mtgtracker.importers.order_wallet import import_order_file
 from mtgtracker.importers.precon_decklist import seed_precon_deck_for_product
+from mtgtracker.play import card_stats
 from mtgtracker.play import games as play_games
 
 app = typer.Typer(help="Personal MTG collection and spending tracker.")
@@ -314,6 +315,14 @@ def import_play_history(
 
     imported, skipped = play_games.import_history(conn, data, owner_by_email=owner)
     typer.echo(f"Imported {imported} games; skipped {skipped}.")
+
+
+@app.command("rebuild-card-stats")
+def rebuild_card_stats(db_path: Path = typer.Option(DEFAULT_DB_PATH, "--db", help="SQLite database path")):
+    """Fold every stored match log into card stats again, after a counting fix."""
+    conn = _connect(db_path)
+    folded = card_stats.rebuild(conn)
+    typer.echo(f"Rebuilt card stats from {folded} games.")
 
 
 @app.command("list-decks")

@@ -10,6 +10,8 @@ import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
+from mtgtracker.play import card_stats
+
 STATUSES = ("finished", "ended", "abandoned")
 
 
@@ -91,14 +93,16 @@ def record_start(
 
 def record_result(conn: sqlite3.Connection, result: dict, *, commit: bool = True) -> bool:
     """Complete a playing game from the game server's result. Idempotent: a game already completed, or a
-    match this tracker never started, changes nothing (False). The ticket is dropped: the seat is gone."""
+    match this tracker never started, changes nothing (False). The ticket is dropped: the seat is gone.
+    Card stats are folded here, in this same transaction, and only when the update matches."""
     status = result.get("status")
     if status not in STATUSES:
         status = "abandoned"
     log = result.get("log")
+    events = card_stats.payload(result)
     cur = conn.execute(
         "UPDATE play_games SET status = ?, winner = ?, turn = ?, summary = ?, ended_at = ?, log = ?,"
-        " ticket = NULL WHERE match_id = ? AND status = 'playing'",
+        " events = ?, ticket = NULL WHERE match_id = ? AND status = 'playing'",
         (
             status,
             result.get("winner"),
@@ -106,18 +110,24 @@ def record_result(conn: sqlite3.Connection, result: dict, *, commit: bool = True
             result.get("summary"),
             result.get("endedAt") or _now(),
             json.dumps(log) if isinstance(log, list) else None,
+            events,
             str(result.get("matchId", "")),
         ),
     )
+    changed = cur.rowcount > 0
+    if changed and events is not None:
+        body = json.loads(events)
+        card_stats.apply(conn, body["seats"], body["events"])
     if commit:
         conn.commit()
-    return cur.rowcount > 0
+    return changed
 
 
 def _game(row: sqlite3.Row) -> dict:
     g = dict(row)
     g["opponents"] = json.loads(g["opponents"])
     g.pop("log", None)
+    g.pop("events", None)  # every card in the deck; the page doesn't show it
     return g
 
 
