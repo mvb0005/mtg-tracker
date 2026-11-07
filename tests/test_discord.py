@@ -192,7 +192,8 @@ def test_starting_seats_everyone_with_a_deck(client, discord, db_path):
     spec = discord.forge.specs[-1]
     assert spec["returnUrl"] == "/", "back from the table is the Activity's lobby"
     assert [(s["kind"], s.get("name"), s.get("person")) for s in spec["seats"]] == [
-        ("human", "Matt", "discord:111"), ("human", "Alex", "discord:222"), ("ai", None, None)
+        ("human", "Matt", "discord:111"), ("human", "Alex", "discord:222"),
+        ("ai", None, "deck:Rebellion Rising"),
     ]
     # No picture of their own: Discord's default one for their id, on Discord's CDN.
     assert spec["seats"][0]["avatar"] == f"https://cdn.discordapp.com/embed/avatars/{(111 >> 22) % 6}.png"

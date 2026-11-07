@@ -245,12 +245,13 @@ def play_page(
 
 @router.get("/play/stats", response_class=HTMLResponse)
 def play_stats(request: Request, conn: sqlite3.Connection = Depends(get_conn)):
-    """This person's lifetime card totals, the top of each stat."""
+    """This person's lifetime card totals, then each bot commander's deck on its own."""
     person = me(request)
     boards = card_stats.leaders(conn, str(person.id))
+    decks = card_stats.deck_boards(conn)
     return render(
-        request, "play_stats.html", active="play", leaders=boards,
-        any_stats=any(rows for _, _, rows in boards),
+        request, "play_stats.html", active="play", leaders=boards, decks=decks,
+        any_stats=any(rows for _, _, rows in boards) or bool(decks),
     )
 
 
@@ -323,6 +324,16 @@ def _seat_spec(conn: sqlite3.Connection, seat: Seat, deck_name: str, decklist: s
     return spec
 
 
+def _bot_spec(conn: sqlite3.Connection, spec: dict, deck_name: str) -> dict:
+    """An AI seat. Its totals belong to the deck it is playing, not to anyone at the table."""
+    person = card_stats.deck_person(deck_name)
+    spec = {**spec, "person": person}
+    found = card_stats.for_person(conn, person)
+    if found:
+        spec["cardStats"] = found
+    return spec
+
+
 def start_table(
     conn: sqlite3.Connection, host, seats: list[Seat], picked: list[str], *, return_url: str
 ) -> tuple[dict, dict[str, str]]:
@@ -374,21 +385,27 @@ def start_table(
             if o.startswith("deck:") and o.removeprefix("deck:") in url_decks:
                 imp = url_decks[o.removeprefix("deck:")]
                 cmd = (imp["commander"] or imp["name"]).split(",")[0]
-                ai_specs.append({"kind": "ai", "name": cmd, "deck": {"name": imp["name"], "list": imp["list"]}})
+                ai_specs.append(_bot_spec(conn, {
+                    "kind": "ai", "name": cmd, "deck": {"name": imp["name"], "list": imp["list"]},
+                }, imp["name"]))
                 ai_decks.append(imp["name"])
             elif o in url_decks:
                 imp = url_decks[o]
                 cmd = (imp["commander"] or imp["name"]).split(",")[0]
-                ai_specs.append({"kind": "ai", "name": cmd, "deck": {"name": imp["name"], "list": imp["list"]}})
+                ai_specs.append(_bot_spec(conn, {
+                    "kind": "ai", "name": cmd, "deck": {"name": imp["name"], "list": imp["list"]},
+                }, imp["name"]))
                 ai_decks.append(imp["name"])
             elif o.startswith("deck:") and o.removeprefix("deck:").isdigit():
                 did = int(o.removeprefix("deck:"))
                 deck, decklist = preloaded.get(did) or _load_tracker_deck(conn, did, "AI")
                 cmd = (deck["commander"] or deck["name"]).split(",")[0]
-                ai_specs.append({"kind": "ai", "name": cmd, "deck": {"name": deck["name"], "list": decklist}})
+                ai_specs.append(_bot_spec(conn, {
+                    "kind": "ai", "name": cmd, "deck": {"name": deck["name"], "list": decklist},
+                }, deck["name"]))
                 ai_decks.append(deck["name"])
             elif o in roster:
-                ai_specs.append({"kind": "ai", "opponent": o})
+                ai_specs.append(_bot_spec(conn, {"kind": "ai", "opponent": o}, roster[o]["deck"]))
                 ai_decks.append(roster[o]["deck"])
             else:
                 raise ServiceError(f"Unknown opponent {o}")

@@ -103,9 +103,8 @@ class FakeGameServer:
                     "index": i,
                     "kind": s["kind"],
                     "name": s.get("name") or s.get("opponent", "AI").title(),
-                    **(
-                        {"person": s["person"], "ticket": f"t{self.n}{i}" * 4} if s["kind"] == "human" else {}
-                    ),
+                    **({"person": s["person"]} if s.get("person") else {}),
+                    **({"ticket": f"t{self.n}{i}" * 4} if s["kind"] == "human" else {}),
                 }
                 for i, s in enumerate(spec["seats"])
             ]
@@ -209,6 +208,27 @@ def test_a_deck_sends_only_its_own_lifetime_stats(client, forge, db_path):
     assert "Black Lotus" not in stats
 
 
+def test_a_bot_deck_sends_its_own_stats_and_not_yours(client, forge, db_path):
+    conn = db.connect(db_path)
+    db.migrate(conn)
+    conn.execute(
+        "INSERT INTO card_stats (person, card_name, damage, kills) VALUES"
+        " ('deck:Rebellion Rising', 'Sol Ring', 7, 0),"
+        " ('1', 'Sol Ring', 50, 0),"
+        " ('deck:Mind Seize', 'Black Lotus', 3, 0)"
+    )
+    conn.commit()
+    conn.close()
+    _start(client, _deck(db_path)["id"], "neyali")
+    human, ai = forge.specs[-1]["seats"]
+    assert ai["person"] == "deck:Rebellion Rising"
+    assert ai["opponent"] == "neyali"
+    assert ai["cardStats"] == {"Sol Ring": {"damage": 7}}
+    assert "Black Lotus" not in ai["cardStats"]
+    ring = human.get("cardStats", {}).get("Sol Ring")
+    assert ring is None or ring == {"damage": 50}
+
+
 def test_start_hands_the_game_server_your_decklist_and_sends_you_to_the_table(client, forge, db_path):
     deck = _deck(db_path)
     res = _start(client, deck["id"], "neyali", "jeleva")
@@ -222,7 +242,10 @@ def test_start_hands_the_game_server_your_decklist_and_sends_you_to_the_table(cl
     assert human["name"] == "Owner"
     assert human["deck"]["name"] == "Reign of Dragons"
     assert human["deck"]["list"].startswith("Commander\n1 Lathliss, Dragon Queen")
-    assert ais == [{"kind": "ai", "opponent": "neyali"}, {"kind": "ai", "opponent": "jeleva"}]
+    assert ais == [
+        {"kind": "ai", "opponent": "neyali", "person": "deck:Rebellion Rising"},
+        {"kind": "ai", "opponent": "jeleva", "person": "deck:Mind Seize"},
+    ]
     assert spec["returnUrl"] == "/play"
     assert spec["resultsUrl"] == "http://tracker.test/play/results"
     assert spec["replayUrl"] == "http://tracker.test/play/replays"
@@ -541,7 +564,7 @@ def test_open_a_lobby_and_play_with_a_friend(client, forge, db_path):
     assert [(s["kind"], s.get("name"), s.get("person")) for s in spec["seats"]] == [
         ("human", "Owner", "1"),
         ("human", "Alex", str(friend.id)),
-        ("ai", None, None),
+        ("ai", None, "deck:Rebellion Rising"),
     ]
     matt_view = _lobby(client, code).json()
     assert matt_view["started"]["ticket"] == "t10" * 4

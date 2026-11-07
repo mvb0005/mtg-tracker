@@ -91,11 +91,18 @@ def test_a_result_folds_once_and_can_be_rebuilt(db_path):
     }
     conn.execute("UPDATE card_stats SET damage = 0")
     conn.commit()
-    assert card_stats.rebuild(conn, commit=False) == 1
+    assert card_stats.rebuild(conn, commit=False) == card_stats.Rebuild(1, 0, 0)
     conn.rollback()
     assert conn.execute("SELECT damage FROM card_stats WHERE card_name = 'Lightning Bolt'").fetchone()[0] == 0
-    assert card_stats.rebuild(conn) == 1
+    assert card_stats.rebuild(conn) == card_stats.Rebuild(1, 0, 0)
     assert _rows(conn)["1", "Lightning Bolt"]["damage"] == 5
+    conn.execute(
+        "UPDATE play_games SET log = ? WHERE events IS NOT NULL",
+        (json.dumps(["Turn: Turn 1 (Owner)", "Add To Stack: Owner cast Black Lotus"]),),
+    )
+    conn.commit()
+    assert card_stats.rebuild(conn) == card_stats.Rebuild(1, 0, 0)
+    assert "Black Lotus" not in {name for (_who, name) in _rows(conn)}
     assert "events" not in games.get(conn, 1)
     conn.close()
 
@@ -128,7 +135,8 @@ def test_leaders_and_a_card_carries_only_its_own_record(db_path):
         " ('1', 'Lathliss, Dragon Queen', 12, 2, 3),"
         " ('1', 'Lightning Bolt', 4, 0, 1),"
         " ('1', 'Black Lotus', 40, 0, 1),"
-        " ('9', 'Lathliss, Dragon Queen', 99, 9, 9)"
+        " ('9', 'Lathliss, Dragon Queen', 99, 9, 9),"
+        " ('deck:Rebellion Rising', 'Sol Ring', 77, 0, 1)"
     )
     deck_id = conn.execute("SELECT id FROM decks WHERE name = 'Reign of Dragons'").fetchone()[0]
     friend = users.create(conn, "Alex", "alex-stats@example.com")
@@ -141,6 +149,8 @@ def test_leaders_and_a_card_carries_only_its_own_record(db_path):
     assert text.index("Black Lotus") < text.index("Lathliss, Dragon Queen")
     assert "Lightning Bolt" in text
     assert "99" not in text
+    assert "Rebellion Rising" in text
+    assert text.index("Black Lotus") < text.index("Rebellion Rising")
     own = {"damage": 12, "kills": 2, "games": 3}
     deck = client.get(f"/decks/{deck_id}")
     assert deck.status_code == 200
@@ -157,7 +167,10 @@ def test_leaders_and_a_card_carries_only_its_own_record(db_path):
     hidden = _panel_records(theirs.text, "Lathliss, Dragon Queen")
     assert hidden
     assert all(record is None for record in hidden)
-    assert "Black Lotus" not in other.get("/play/stats").text
+    friend_stats = other.get("/play/stats").text
+    assert "Black Lotus" not in friend_stats
+    assert "Rebellion Rising" in friend_stats
+    assert "99" not in friend_stats
     friend_cards = other.get("/people/1/cards")
     assert friend_cards.status_code == 200
     assert all(record is None for record in _panel_records(friend_cards.text, "Lathliss, Dragon Queen"))
@@ -186,4 +199,116 @@ def test_the_results_post_folds_the_events(db_path, monkeypatch):
     )
     assert again.status_code == 204
     assert _rows(conn)["1", "Lightning Bolt"]["kills"] == 1
+    conn.close()
+
+
+def test_a_text_log_counts_only_what_a_line_can_name():
+    """Casts, damage and a same-turn graveyard kill. Not life, not an exile, not a shared name,
+    not your own creature, and not a kill whose damage was on an earlier turn."""
+    lines = [
+        "Turn: Turn 1 (Owner)",
+        "Add To Stack: Owner cast Lightning Bolt",
+        "Add To Stack: Owner cast Swords to Plowshares targeting Elvish Mystic (30)",
+        "Add To Stack: Owner cast Llanowar Elves",
+        "Add To Stack: Owner cast Sacred Cat",
+        "Turn: Turn 2 (Neyali)",
+        "Add To Stack: Neyali cast Shock",
+        "Add To Stack: Neyali cast Grizzly Bears",
+        "Add To Stack: Neyali cast Llanowar Elves",
+        "Add To Stack: Neyali cast Elvish Mystic",
+        "Damage: Lightning Bolt (10) deals 3 damage to Grizzly Bears (20).",
+        "Zone Change: Grizzly Bears (20) was put into Graveyard from Battlefield.",
+        "Damage: Lightning Bolt (10) deals 3 damage to Sacred Cat (40).",
+        "Zone Change: Sacred Cat (40) was put into Graveyard from Battlefield.",
+        "Damage: Shock (11) deals 2 combat damage to Owner.",
+        "Damage: Shock (12) deals 1 (Deathtouch) damage to Elvish Mystic (30).",
+        "Damage: Shock (16) deals 1 damage (Deathtouch) to Elvish Mystic (31).",
+        "Zone Change: Elvish Mystic (30) was put into Exile from Battlefield.",
+        "Damage: Llanowar Elves (13) deals 1 damage to Grizzly Bears (21).",
+        "Zone Change: Grizzly Bears (21) was put into Graveyard from Battlefield.",
+        "Damage: Shock (15) deals 2 damage to Sacred Cat (41).",
+        "Turn: Turn 3 (Owner)",
+        "Zone Change: Sacred Cat (41) was put into Graveyard from Battlefield.",
+        "Life: Life: Owner 40 > 43",
+    ]
+    assert card_stats.parse_text_log(lines) == {
+        "Owner": {
+            "Lightning Bolt": {"damage": 6, "casts": 1, "kills": 1},
+            "Swords to Plowshares": {"casts": 1},
+            "Llanowar Elves": {"casts": 1},
+            "Sacred Cat": {"casts": 1},
+        },
+        "Neyali": {
+            "Shock": {"damage": 6, "casts": 1},
+            "Grizzly Bears": {"casts": 1},
+            "Llanowar Elves": {"casts": 1},
+            "Elvish Mystic": {"casts": 1},
+        },
+    }
+
+
+def test_an_old_game_credits_the_host_and_a_bot_deck_not_a_friend(db_path):
+    conn = db.connect(db_path)
+    db.migrate(conn)
+    friend = users.create(conn, "Alex", "alex-log@example.com")
+    games.record_start(
+        conn, match_id="m-log", host_id=1, format="commander", deck_id=None, deck_name="Stats",
+        opponents=[
+            {"name": "Neyali", "deck": "Rebellion Rising"},
+            {"name": "Alex", "deck": "Cool Deck"},
+        ],
+        ticket="ticket",
+    )
+    lines = [
+        "Turn: Turn 1 (Owner)",
+        "Add To Stack: Owner cast Lightning Bolt",
+        "Turn: Turn 2 (Neyali)",
+        "Add To Stack: Neyali cast Grizzly Bears",
+        "Damage: Lightning Bolt (1) deals 3 damage to Grizzly Bears (2).",
+        "Zone Change: Grizzly Bears (2) was put into Graveyard from Battlefield.",
+        "Turn: Turn 3 (Alex)",
+        "Add To Stack: Alex cast Sol Ring",
+    ]
+    assert games.record_result(conn, {"matchId": "m-log", "status": "finished", "log": lines})
+    assert card_stats.rebuild(conn) == card_stats.Rebuild(0, 1, 0)
+    rows = _rows(conn)
+    assert rows["1", "Lightning Bolt"] == {"damage": 3, "kills": 1, "casts": 1}
+    assert rows["deck:Rebellion Rising", "Grizzly Bears"] == {"casts": 1}
+    assert rows[str(friend.id), "Sol Ring"] == {"casts": 1}
+    assert "deck:Cool Deck" not in {person for person, _name in rows}
+    games.record_start(
+        conn, match_id="m-live", host_id=1, format="commander", deck_id=None, deck_name="Stats",
+        opponents=[{"name": "Neyali", "deck": "Rebellion Rising"}], ticket="ticket",
+    )
+    conn.execute(
+        "UPDATE play_games SET log = ? WHERE match_id = 'm-live'",
+        (json.dumps(["Turn: Turn 1 (Owner)", "Add To Stack: Owner cast Black Lotus"]),),
+    )
+    conn.commit()
+    assert card_stats.rebuild(conn) == card_stats.Rebuild(0, 1, 0)
+    assert "Black Lotus" not in {name for _who, name in _rows(conn)}
+    conn.close()
+
+
+def test_an_old_log_names_the_commander_and_the_host_by_an_old_name(db_path):
+    conn = db.connect(db_path)
+    db.migrate(conn)
+    friend = users.create(conn, "Alex", "alex-old@example.com")
+    opponents = [
+        {"name": "Neyali (go-wide aggro)", "deck": None},
+        {"name": "Awex", "deck": "Nine Lives"},
+    ]
+    people = card_stats._log_people(conn, 1, opponents, ["mtg", "Neyali", "Awex"])
+    assert people["mtg"] == "1"
+    assert people["Neyali"] == "deck:Rebellion Rising"
+    assert "Awex" not in people
+    people = card_stats._log_people(
+        conn, 1, [{"name": "Zombies Unleashed", "deck": None}], ["mtg", "AI 1"]
+    )
+    assert people == {"mtg": "1"}
+    people = card_stats._log_people(
+        conn, 1, [{"name": "Alex", "deck": "Peace Offering"}], ["Matt", "Alex"]
+    )
+    assert people["Alex"] == str(friend.id)
+    assert people["Matt"] == "1"
     conn.close()

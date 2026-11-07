@@ -321,8 +321,11 @@ def import_play_history(
 def rebuild_card_stats(db_path: Path = typer.Option(DEFAULT_DB_PATH, "--db", help="SQLite database path")):
     """Fold every stored match log into card stats again, after a counting fix."""
     conn = _connect(db_path)
-    folded = card_stats.rebuild(conn)
-    typer.echo(f"Rebuilt card stats from {folded} games.")
+    done = card_stats.rebuild(conn)
+    typer.echo(
+        f"Rebuilt card stats from {done.events} games with an event log"
+        f" and {done.logs} older games. {done.skipped} had nothing to count."
+    )
 
 
 @app.command("list-decks")

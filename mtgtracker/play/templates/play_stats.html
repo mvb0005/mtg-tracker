@@ -3,7 +3,7 @@
 {% block title %}Card stats{% endblock %}
 {% block content %}
 <h1>Card stats</h1>
-<p class="subtle">Lifetime totals from games played here. <a href="/play">Back to play</a></p>
+<p class="subtle">Lifetime totals from games played here. Each commander deck the AI plays keeps its own. <a href="/play">Back to play</a></p>
 {% if not any_stats %}
 <p class="empty">No card stats yet. They start with the next game.</p>
 {% else %}
@@ -20,6 +20,23 @@
 </table>
 </div>
 {% endif %}
+{% endfor %}
+{% for deck_name, boards in decks %}
+<h2>{{ deck_name }}</h2>
+{% for key, label, rows in boards %}
+{% if rows %}
+<h3>{{ label }}</h3>
+<div class="table-wrap">
+<table>
+  <tbody>
+  {% for name, n in rows %}
+    <tr><td>{{ name }}</td><td class="num">{{ n }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% endfor %}
 {% endfor %}
 {% endif %}
 {% endblock %}
