@@ -17,16 +17,16 @@
    ],
    "from": "2026-11-06",
    "to": "2026-11-07",
-   "commits": 18,
+   "commits": 19,
    "byRepo": {
     "forge": 10,
-    "tracker": 8
+    "tracker": 9
    },
-   "added": 6567,
-   "removed": 387,
-   "files": 109,
+   "added": 6662,
+   "removed": 442,
+   "files": 112,
    "ai": {
-    "claudeCommits": 5,
+    "claudeCommits": 6,
     "cursorCommits": 13,
     "sessions": 3,
     "models": [
@@ -505,9 +505,9 @@
   }
  ],
  "total": {
-  "commits": 296,
-  "claudeCommits": 251,
-  "added": 81511,
+  "commits": 297,
+  "claudeCommits": 252,
+  "added": 81606,
   "outputTokens": 5898131,
   "inputTokens": 2362632968,
   "from": "2026-09-27",

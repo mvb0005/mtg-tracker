@@ -3,7 +3,8 @@ and the local Claude Code transcripts.
 
     python scripts/milestones.py [--forge C:/code/forge] [--tracker .] [--transcripts DIR ...]
 
-Transcripts default to this machine's ~/.claude/projects plus every WSL home's (the tracker's sessions ran there).
+Transcripts default to this machine's ~/.claude/projects plus every WSL home's (where the tracker's
+sessions ran).
 
 Each release below is curated text plus rules that claim commits: a commit goes to the first release whose
 repo, date window and subject pattern match it, and every commit must be claimed. AI usage per release:
@@ -15,6 +16,7 @@ commit made in the same repo after it (the work it led to).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import re
 import subprocess
@@ -318,10 +320,8 @@ WSL_HOMES = Path(r"\\wsl.localhost\Ubuntu\home")
 def transcript_roots() -> list[Path]:
     """This machine's Claude Code projects, and each WSL home's."""
     roots = [Path.home() / ".claude" / "projects"]
-    try:
+    with contextlib.suppress(OSError):
         roots += [p for h in WSL_HOMES.iterdir() if (p := h / ".claude" / "projects").is_dir()]
-    except OSError:
-        pass
     return roots
 
 
