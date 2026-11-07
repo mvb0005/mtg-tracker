@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse
 
 from mtgtracker import users
 from mtgtracker.play import card_stats
-from mtgtracker.web import filters, queries
+from mtgtracker.web import filters, milestones, queries
 from mtgtracker.web.deps import get_conn, me, render
 
 router = APIRouter()
@@ -25,6 +25,12 @@ def dashboard(request: Request, conn: sqlite3.Connection = Depends(get_conn)):
         decks=queries.list_decks(conn, user.id),
         needs_input=queries.needs_input(conn, user.id),
     )
+
+
+@router.get("/milestones", response_class=HTMLResponse)
+def milestones_page(request: Request):
+    me(request)
+    return render(request, "milestones.html", **milestones.load())
 
 
 @router.get("/transactions", response_class=HTMLResponse)

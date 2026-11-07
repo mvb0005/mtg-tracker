@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% set active = "milestones" %}
+{% block title %}Milestones{% endblock %}
+{% block content %}
+<h1>Milestones</h1>
+<p class="subtle milestones-lede">Everything built so far, as releases: the collection tracker since {{ total.from }}, and the
+Forge game table that grew out of it. Each release lists what it added and how much of it was written with AI.</p>
+
+<div class="stats">
+  <div class="stat"><div class="label">Releases</div><div class="value">{{ total.releases }}</div></div>
+  <div class="stat"><div class="label">Commits</div><div class="value">{{ total.commits }}</div></div>
+  <div class="stat"><div class="label">Lines added</div><div class="value">{{ "{:,}".format(total.added) }}</div></div>
+  <div class="stat"><div class="label">With Claude</div><div class="value">{{ total.claude_share }}%</div></div>
+  <div class="stat"><div class="label">Tokens written</div><div class="value">{{ total.output_short }}</div></div>
+</div>
+<p class="footnote">"With Claude": commits co-authored by Claude. Tokens are what Claude wrote (its output), from the
+Claude Code transcripts on this machine, which go back to {{ total.transcripts_from }};
+earlier releases count commits only. Claude read {{ total.input_short }} tokens of context along the way.</p>
+
+<ol class="milestones">
+  {% for r in releases %}
+  <li class="milestone">
+    <div class="milestone-head">
+      <span class="milestone-version">v{{ r.version }}</span>
+      <h2>{{ r.name }}</h2>
+      <span class="milestone-dates subtle">{{ r.from }}{% if r.to != r.from %} – {{ r.to }}{% endif %}</span>
+    </div>
+    <p class="milestone-tagline">{{ r.tagline }}</p>
+    <ul class="milestone-highlights">
+      {% for h in r.highlights %}<li>{{ h }}</li>{% endfor %}
+    </ul>
+    <div class="milestone-facts">
+      <span><b>{{ r.commits }}</b> commits</span>
+      <span><b>+{{ "{:,}".format(r.added) }}</b> / −{{ "{:,}".format(r.removed) }} lines</span>
+      {% for name, n in r.repo_counts %}<span class="tag">{{ name }} {{ n }}</span>{% endfor %}
+    </div>
+    <div class="milestone-ai">
+      <div class="milestone-bar" role="img" aria-label="{{ r.claude_share }}% of commits co-authored by Claude{% if r.cursor_share %}, {{ r.cursor_share }}% by Cursor{% endif %}">
+        <span style="width: {{ r.claude_share }}%"></span><span class="cursor" style="width: {{ r.cursor_share }}%"></span>
+      </div>
+      <span><b>{{ r.ai.claudeCommits }}</b> of {{ r.commits }} commits with Claude</span>
+      {% if r.ai.cursorCommits %}<span><b>{{ r.ai.cursorCommits }}</b> with Cursor</span>{% endif %}
+      {% if r.ai.sessions %}<span><b>{{ r.ai.sessions }}</b> session{{ "s" if r.ai.sessions != 1 }}</span>{% endif %}
+      {% if r.ai.transcript %}
+        <span><b>{{ r.ai.transcript.output_short }}</b> tokens written</span>
+        <span><b>{{ r.ai.transcript.activeHours }}</b> h active</span>
+      {% endif %}
+      {% if r.ai.models %}<span class="subtle">{{ r.ai.models | join(", ") }}</span>{% endif %}
+    </div>
+  </li>
+  {% endfor %}
+</ol>
+{% endblock %}
