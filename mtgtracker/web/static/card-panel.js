@@ -42,6 +42,19 @@
     return node;
   };
 
+  const RECORD = [
+    ["damage", "damage", "damage"],
+    ["life", "life", "life"],
+    ["kills", "kill", "kills"],
+    ["casts", "cast", "casts"],
+    ["games", "game", "games"],
+    ["wins", "win", "wins"],
+  ];
+  const recordLine = (record) => RECORD.flatMap(([key, one, many]) => {
+    const n = record[key];
+    return n > 0 ? [`${n} ${n === 1 ? one : many}`] : [];
+  }).join(" · ");
+
   const row = (label, value) => {
     if (!value) return null;
     const wrap = el("div", "card-panel-row");
@@ -183,6 +196,7 @@
       card.wanted
         ? row("You need", `${card.qty}×`)
         : row("You have", /\d/.test(card.finish) ? `${card.qty} (${card.finish})` : `${card.qty}× ${card.finish}`),
+      card.record ? row("Played", recordLine(card.record)) : null,
       row("Printing", printing),
       card.decks && card.decks.length
         ? row(card.decks.length > 1 ? "Decks" : "Deck", deckList(card.decks))

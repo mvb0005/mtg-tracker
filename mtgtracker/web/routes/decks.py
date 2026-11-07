@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
 from mtgtracker import assembly, commanders, deckmods, suggestions, users
+from mtgtracker.play import card_stats
 from mtgtracker.services import ServiceError
 from mtgtracker.services import decks as deck_service
 from mtgtracker.web import filters, queries
@@ -52,6 +53,8 @@ def deck_detail(
     if detail is None:
         raise HTTPException(status_code=404, detail="No such deck")
     can_edit = detail["deck"]["owner_id"] == user.id
+    if can_edit:
+        card_stats.attach(detail["groups"], card_stats.for_person(conn, str(user.id)))
     commander_options = (
         commanders.eligible(conn, deck_id) if can_edit and detail["deck"]["format"] == "Commander" else []
     )

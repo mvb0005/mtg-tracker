@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% set active = "play" %}
+{% block title %}Card stats{% endblock %}
+{% block content %}
+<h1>Card stats</h1>
+<p class="subtle">Lifetime totals from games played here. <a href="/play">Back to play</a></p>
+{% if not any_stats %}
+<p class="empty">No card stats yet. They start with the next game.</p>
+{% else %}
+{% for key, label, rows in leaders %}
+{% if rows %}
+<h2>{{ label }}</h2>
+<div class="table-wrap">
+<table>
+  <tbody>
+  {% for name, n in rows %}
+    <tr><td>{{ name }}</td><td class="num">{{ n }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% endfor %}
+{% endif %}
+{% endblock %}

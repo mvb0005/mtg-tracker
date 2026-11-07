@@ -26,6 +26,7 @@
   "decks": c.decks if c.decks is defined else [],
   "cost": c.cost_cents | money,
   "friends": c.friends if c.friends is defined else [],
+  "record": c.record if c.record is defined and c.record else none,
 } | tojson }}
 {%- endmacro %}
 

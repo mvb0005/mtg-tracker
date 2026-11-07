@@ -243,6 +243,17 @@ def play_page(
     )
 
 
+@router.get("/play/stats", response_class=HTMLResponse)
+def play_stats(request: Request, conn: sqlite3.Connection = Depends(get_conn)):
+    """This person's lifetime card totals, the top of each stat."""
+    person = me(request)
+    boards = card_stats.leaders(conn, str(person.id))
+    return render(
+        request, "play_stats.html", active="play", leaders=boards,
+        any_stats=any(rows for _, _, rows in boards),
+    )
+
+
 MAX_SEATS = 4
 
 

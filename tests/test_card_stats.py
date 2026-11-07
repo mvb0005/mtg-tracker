@@ -1,13 +1,15 @@
 """Card stats: the fold matches the Forge fixture, and a result writes them once, in its own transaction."""
 
 import json
+import re
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from mtgtracker import db
+from mtgtracker import db, users
 from mtgtracker.play import card_stats, games
 from mtgtracker.web.app import create_app
+from mtgtracker.web.auth import DEV_COOKIE, AuthConfig
 
 FIXTURE = (
     Path(__file__).resolve().parents[2] / "forge" / "forge-gui-web" / "tools" / "card-stats-fixture.json"
@@ -107,6 +109,58 @@ def test_a_result_without_events_changes_no_stats(db_path):
     assert (row["status"], row["events"]) == ("ended", None)
     assert _rows(conn) == {}
     conn.close()
+
+
+def _panel_records(html: str, name: str) -> list:
+    found = []
+    for raw in re.findall(r"data-card='([^']*)'", html):
+        data = json.loads(raw)
+        if data.get("name") == name:
+            found.append(data.get("record"))
+    return found
+
+
+def test_leaders_and_a_card_carries_only_its_own_record(db_path):
+    conn = db.connect(db_path)
+    db.migrate(conn)
+    conn.execute(
+        "INSERT INTO card_stats (person, card_name, damage, kills, games) VALUES"
+        " ('1', 'Lathliss, Dragon Queen', 12, 2, 3),"
+        " ('1', 'Lightning Bolt', 4, 0, 1),"
+        " ('1', 'Black Lotus', 40, 0, 1),"
+        " ('9', 'Lathliss, Dragon Queen', 99, 9, 9)"
+    )
+    deck_id = conn.execute("SELECT id FROM decks WHERE name = 'Reign of Dragons'").fetchone()[0]
+    friend = users.create(conn, "Alex", "alex-stats@example.com")
+    conn.commit()
+    conn.close()
+    client = TestClient(create_app(db_path))
+    page = client.get("/play/stats")
+    assert page.status_code == 200
+    text = page.text
+    assert text.index("Black Lotus") < text.index("Lathliss, Dragon Queen")
+    assert "Lightning Bolt" in text
+    assert "99" not in text
+    own = {"damage": 12, "kills": 2, "games": 3}
+    deck = client.get(f"/decks/{deck_id}")
+    assert deck.status_code == 200
+    shown = _panel_records(deck.text, "Lathliss, Dragon Queen")
+    assert shown
+    assert all(record == own for record in shown)
+    assert "Black Lotus" not in deck.text
+    cards = client.get("/cards")
+    assert own in _panel_records(cards.text, "Lathliss, Dragon Queen")
+    other = TestClient(create_app(db_path, auth=AuthConfig(mode="dev")))
+    other.cookies.set(DEV_COOKIE, str(friend.id))
+    theirs = other.get(f"/decks/{deck_id}")
+    assert theirs.status_code == 200
+    hidden = _panel_records(theirs.text, "Lathliss, Dragon Queen")
+    assert hidden
+    assert all(record is None for record in hidden)
+    assert "Black Lotus" not in other.get("/play/stats").text
+    friend_cards = other.get("/people/1/cards")
+    assert friend_cards.status_code == 200
+    assert all(record is None for record in _panel_records(friend_cards.text, "Lathliss, Dragon Queen"))
 
 
 def test_the_results_post_folds_the_events(db_path, monkeypatch):

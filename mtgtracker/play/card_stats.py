@@ -57,6 +57,60 @@ def payload(result: dict) -> str | None:
     return json.dumps({"seats": seats, "events": events}, separators=(",", ":"))
 
 
+LABELS = (
+    ("damage", "Damage"),
+    ("life", "Life"),
+    ("kills", "Kills"),
+    ("casts", "Casts"),
+    ("games", "Games"),
+    ("wins", "Wins"),
+)
+
+
+def for_person(conn: sqlite3.Connection, person: str) -> dict[str, dict[str, int]]:
+    """Every card this person has a total for. Zeros are left out."""
+    out: dict[str, dict[str, int]] = {}
+    if not person:
+        return out
+    for row in conn.execute("SELECT * FROM card_stats WHERE person = ?", (person,)):
+        stats = {key: row[key] for key in KEYS if row[key]}
+        if stats:
+            out[row["card_name"]] = stats
+    return out
+
+
+def attach(rows, records: dict[str, dict[str, int]]) -> None:
+    """Set `record` on rows this person has totals for. A double-faced name matches its front face."""
+    if not records:
+        return
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        name = row.get("card_name")
+        if not isinstance(name, str) or not name:
+            continue
+        found = records.get(name) or records.get(name.split(" // ", 1)[0])
+        if found:
+            row["record"] = found
+
+
+def leaders(
+    conn: sqlite3.Connection, person: str, limit: int = 8
+) -> list[tuple[str, str, list[tuple[str, int]]]]:
+    """Top cards for each stat: (key, label, [(name, total)]). An empty stat is an empty list."""
+    if limit < 1:
+        limit = 1
+    out = []
+    for key, label in LABELS:
+        rows = conn.execute(
+            f"SELECT card_name, {key} AS n FROM card_stats WHERE person = ? AND {key} > 0"
+            f" ORDER BY {key} DESC, card_name COLLATE NOCASE LIMIT ?",
+            (person, limit),
+        ).fetchall()
+        out.append((key, label, [(row["card_name"], row["n"]) for row in rows]))
+    return out
+
+
 def for_deck(conn: sqlite3.Connection, person: str, decklist: str) -> dict[str, dict[str, int]]:
     """That person's lifetime totals for names in this deck. Other cards they've played stay out: the
     spec would otherwise be a list of them. A double-faced list name matches its front face."""

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 
 from mtgtracker import users
+from mtgtracker.play import card_stats
 from mtgtracker.web import filters, queries
 from mtgtracker.web.deps import get_conn, me, render
 
@@ -63,6 +64,8 @@ def collection_page(
         copies = [{**row, "cost_cents": None} for row in copies]
     matching = [row for row in copies if card_filters.matches(row)]
     card_rows = sorted(queries.collapse_by_name(matching), key=card_filters.sort_key)
+    if mine:
+        card_stats.attach(card_rows, card_stats.for_person(conn, str(owner.id)))
     return render(
         request, "cards.html", card_rows=card_rows, sections=queries.sections_by_type(card_rows),
         q=q, view=view, filters=card_filters, decks=decks,
