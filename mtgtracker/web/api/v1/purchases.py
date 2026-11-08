@@ -122,6 +122,42 @@ def get_purchase(purchase_id: int, request: Request, conn: sqlite3.Connection = 
     }
 
 
+class PinIn(BaseModel):
+    lot_id: int
+    set: str = Field(description="the Scryfall set code, e.g. fdc")
+    collector_number: str
+    finish: str | None = Field(None, description="defaults to the lot's own")
+
+
+class PrintingsIn(BaseModel):
+    cart: str | None = Field(None, description="the cart again, with sets: pins each line's unpinned copies")
+    pins: list[PinIn] = Field(default_factory=list, description="exact printings for single lots")
+
+
+@router.post("/purchases/{purchase_id}/printings")
+def pin_printings(
+    purchase_id: int, body: PrintingsIn, request: Request, conn: sqlite3.Connection = Depends(get_conn),
+):
+    """Pin the printings of a recorded purchase's cards that have none.
+    `pins` set single lots exactly (all are checked first; one that doesn't
+    check out refuses the call, 422). `cart` is the store's list again with
+    sets: each line pins that card's unpinned copies when its set holds
+    exactly one printing of it (a set that isn't cached is searched for the
+    card), and `lines` says why any line stayed unpinned. Lots that already
+    have a printing are never changed. `?dry_run=1` previews."""
+    _owned(conn, request, purchase_id)
+
+    def run() -> dict:
+        result = service.pin_printings(
+            conn, purchase_id, cart=body.cart, pins=[p.model_dump() for p in body.pins], commit=False)
+        verb = "Would pin" if deps.is_dry_run(request) else "Pinned"
+        notice = (f"{verb} {result['pinned']} card{'s' if result['pinned'] != 1 else ''}; "
+                  f"{result['unpinned']} still need{'s' if result['unpinned'] == 1 else ''} a printing.")
+        return {"purchase_id": purchase_id, **result, "notice": notice}
+
+    return write(request, conn, run)
+
+
 @router.delete("/purchases/{purchase_id}")
 @risky
 def delete_purchase(

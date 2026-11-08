@@ -171,6 +171,23 @@ def fetch_named_card(name: str) -> dict:
     return card
 
 
+def fetch_prints_in_set(name: str, set_code: str) -> list[dict]:
+    """Every printing of the card named `name` in one set, with one search
+    (exact name, unique=prints), so counting them doesn't need the whole set
+    cached. Each card found is cached as a single."""
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    params = {"q": f'!"{name}" e:{set_code}', "unique": "prints"}
+    with httpx.Client(timeout=15) as client:
+        resp = _send(client, "GET", "https://api.scryfall.com/cards/search", params=params, headers=headers)
+    if resp.status_code == 404:  # a search with no results
+        return []
+    resp.raise_for_status()
+    cards = resp.json().get("data", [])
+    for card in cards:
+        _cache_single(card)
+    return cards
+
+
 def _cache_single(card: dict) -> None:
     cards_dir = CACHE_DIR / "cards"
     cards_dir.mkdir(parents=True, exist_ok=True)

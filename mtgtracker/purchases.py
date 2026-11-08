@@ -155,9 +155,10 @@ def _numbers(hint: str) -> list[str]:
 
 
 def _pin(
-    line: cart_text.CartLine, code: str | None, card: dict, set_unknown: bool,
+    line: cart_text.CartLine, code: str | None, card: dict, set_unknown: bool, search: bool = False,
 ) -> tuple[dict | None, str | None]:
-    """The one printing this line is, or (None, why not)."""
+    """The one printing this line is, or (None, why not). With `search`, a
+    set that isn't cached is asked about this one card instead."""
     if not line.set_name:
         return None, "the cart gave no set"
     if code is None:
@@ -173,9 +174,11 @@ def _pin(
         if found is None:
             return None, f"{card['name']} #{line.collector_number} isn't in {code.upper()}"
     else:
-        if not (scryfall.CACHE_DIR / f"{code}.json").exists():
+        cached = (scryfall.CACHE_DIR / f"{code}.json").exists()
+        if not cached and not search:
             return None, f"set {code.upper()} isn't cached, so its printings can't be counted"
-        printings = {c["id"]: c for c in scryfall.fetch_set_cards(code) if scryfall._names(c) & names}
+        pool = scryfall.fetch_set_cards(code) if cached else scryfall.fetch_prints_in_set(card["name"], code)
+        printings = {c["id"]: c for c in pool if scryfall._names(c) & names}
         if len(printings) != 1:
             return None, (f"{len(printings)} printings in {code.upper()}" if printings
                           else f"{card['name']} isn't in {code.upper()}")
@@ -186,7 +189,9 @@ def _pin(
     return found, None
 
 
-def _resolve(lines: list[cart_text.CartLine]) -> list[tuple[dict, dict | None, str | None]]:
+def _resolve(
+    lines: list[cart_text.CartLine], *, search: bool = False,
+) -> list[tuple[dict, dict | None, str | None]]:
     """(card by name, pinned printing or None, why unpinned) per line.
     Raises CardsNotFoundError listing every name Scryfall doesn't know."""
     index: SetIndex | None = None
@@ -222,7 +227,7 @@ def _resolve(lines: list[cart_text.CartLine]) -> list[tuple[dict, dict | None, s
     out = []
     for line, (set_name, _name, code, _), card in zip(lines, chosen, cards, strict=True):
         probe = line if set_name == line.set_name else _with_set(line, set_name)
-        pinned, reason = _pin(probe, code, card, set_unknown=bool(set_name) and code is None)
+        pinned, reason = _pin(probe, code, card, set_unknown=bool(set_name) and code is None, search=search)
         out.append((card, pinned, reason))
     return out
 
@@ -388,3 +393,83 @@ def record(conn: sqlite3.Connection, plan_: PurchasePlan, *, commit: bool = True
             conn.rollback()
         raise
     return summarize(plan_, transaction_id, lot_ids)
+
+
+# --- pinning a recorded purchase later ------------------------------------------------------
+
+def _unpinned_lots(conn: sqlite3.Connection, transaction_id: int) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT id, card_name, finish FROM lots WHERE transaction_id = ? AND scryfall_id IS NULL ORDER BY id",
+        (transaction_id,),
+    ).fetchall()
+
+
+def _set_printing(conn: sqlite3.Connection, lot_ids: list[int], card: dict, finish: str) -> None:
+    for lot_id in lot_ids:
+        conn.execute(
+            "UPDATE lots SET scryfall_id = ?, set_code = ?, collector_number = ?, finish = ?"
+            " WHERE id = ? AND scryfall_id IS NULL",
+            (card["id"], card["set"], card["collector_number"], finish, lot_id),
+        )
+
+
+def pin_lots(conn: sqlite3.Connection, transaction_id: int, pins: list[dict]) -> list[dict]:
+    """Pin named lots of this purchase: each pin is {lot_id, set, collector_number,
+    finish (optional: the lot's own)}. Every pin is checked before anything is
+    written -- the lot is this purchase's and still unpinned, the printing exists
+    under the lot's card name and comes in the finish -- and PurchaseError names
+    the first one that fails."""
+    free = {row["id"]: row for row in _unpinned_lots(conn, transaction_id)}
+    checked = []
+    for pin in pins:
+        lot = free.get(pin["lot_id"])
+        if lot is None:
+            raise PurchaseError(f"lot {pin['lot_id']} isn't an unpinned card of this purchase")
+        code, number = pin["set"].strip().lower(), pin["collector_number"].strip()
+        found = None
+        for n in _numbers(number):
+            [hit] = scryfall.fetch_collection([{"set": code, "collector_number": n}])
+            if hit is not None:
+                found = hit
+                break
+        if found is None or not scryfall._names(found) & scryfall.name_keys(lot["card_name"]):
+            raise PurchaseError(f"{code.upper()} #{number} isn't {lot['card_name']}")
+        finish = pin.get("finish") or lot["finish"]
+        if found.get("finishes") and finish not in found["finishes"]:
+            raise PurchaseError(f"{code.upper()} #{number} doesn't come in {finish}")
+        checked.append((lot, found, finish))
+        del free[lot["id"]]
+    for lot, found, finish in checked:
+        _set_printing(conn, [lot["id"]], found, finish)
+    return [{"lot_id": lot["id"], "card": lot["card_name"], "set_code": found["set"],
+             "collector_number": found["collector_number"], "finish": finish}
+            for lot, found, finish in checked]
+
+
+def pin_from_cart(conn: sqlite3.Connection, transaction_id: int, cart: str) -> list[dict]:
+    """Pin this purchase's unpinned lots from a cart that names sets (the store's
+    list again, say, now with sets): each line resolves the way a new purchase's
+    does, except that a set that isn't cached is searched for that card, and
+    pins up to its qty of the purchase's unpinned copies of that card, oldest
+    lot first. Money isn't checked; lines are matched to lots by card name only.
+    Raises CardsNotFoundError or cart_text.CartParseError like plan()."""
+    parsed = cart_text.parse(cart)
+    free: dict[str, list[int]] = {}
+    for row in _unpinned_lots(conn, transaction_id):
+        free.setdefault(row["card_name"], []).append(row["id"])
+    out = []
+    for line, (card, printing, reason) in zip(parsed.lines, _resolve(parsed.lines, search=True), strict=True):
+        ids = free.get(card["name"], [])
+        take, free[card["name"]] = ids[:line.qty], ids[line.qty:]
+        if not take:
+            reason = "no unpinned copy of it in this purchase"
+        elif printing is not None:
+            _set_printing(conn, take, printing, line.finish)
+        pinned = printing is not None and bool(take)
+        out.append({
+            "line": line.line, "text": line.raw, "card": card["name"], "lot_ids": take, "pinned": pinned,
+            "set_code": printing["set"] if pinned else None,
+            "collector_number": printing["collector_number"] if pinned else None,
+            "needs_printing_because": None if pinned else reason,
+        })
+    return out

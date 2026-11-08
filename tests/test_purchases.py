@@ -58,6 +58,11 @@ def shop(monkeypatch, cache_dir):
     asked = []
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/cards/search":  # !"Name" e:set, one card's printings in a set
+            name, code = re.fullmatch(r'!"(.+)" e:(\w+)', request.url.params["q"]).groups()
+            asked.append({"search": name, "set": code})
+            hits = [c for c in NAMED.values() if c["name"] == name and c["set"] == code]
+            return httpx.Response(200, json={"data": hits}) if hits else httpx.Response(404, json={})
         assert request.url.path == "/cards/collection", f"unexpected request {request.url}"
         found = []
         for ident in json.loads(request.content)["identifiers"]:
@@ -627,3 +632,55 @@ def test_dry_run_notice_says_would_record():
     dry = summary.message(dry_run=True)
     assert dry.startswith("Would record 2 cards")
     assert "nothing would be added" in dry
+
+
+# --- pinning a recorded purchase's printings later ---------------------------------------
+
+def test_api_the_cart_again_with_sets_pins_a_recorded_purchase(world, shop):
+    client = person(world)
+    pid = client.post(f"{API}/purchases", json=body(cart="2 Island, $0.10\n1 Rhystic Study, $1.00")).json()[
+        "transaction_id"]
+    again = {"cart": "1 Rhystic Study (Prophecy), $1.00\n1 Truce (Homelands), $1.00"}
+    before = snapshot(world)
+    dry = client.post(f"{API}/purchases/{pid}/printings?dry_run=1", json=again)
+    assert dry.status_code == 200, dry.text
+    assert dry.json()["notice"] == "Would pin 1 card; 2 still need a printing."
+    assert snapshot(world) == before
+    done = client.post(f"{API}/purchases/{pid}/printings", json=again).json()
+    assert (done["pinned"], done["unpinned"]) == (1, 2)
+    rhystic, truce = done["lines"]
+    assert (rhystic["pinned"], rhystic["set_code"], rhystic["collector_number"]) == (True, "pcy", "45")
+    assert {"search": "Rhystic Study", "set": "pcy"} in shop  # PCY isn't cached, so the card was searched
+    assert not truce["pinned"]
+    assert truce["needs_printing_because"] == "no unpinned copy of it in this purchase"
+    assert rows(world, "SELECT card_name, set_code, collector_number FROM lots"
+                       " WHERE transaction_id = ? ORDER BY id", pid) == [
+        ("Island", None, None), ("Island", None, None), ("Rhystic Study", "pcy", "45")]
+    assert rows(world, "SELECT action FROM audit_log ORDER BY id DESC LIMIT 1") == [("pin_printings",)]
+
+
+def test_api_pins_set_single_lots_and_one_bad_pin_refuses_them_all(world, shop):
+    client = person(world)
+    pid = client.post(f"{API}/purchases", json=body()).json()["transaction_id"]
+    lots = rows(world, "SELECT id FROM lots WHERE transaction_id = ? ORDER BY id", pid)
+    island, _, rhystic = (r[0] for r in lots)
+    good = {"lot_id": rhystic, "set": "PCY", "collector_number": "045"}
+    bad = {"lot_id": island, "set": "pcy", "collector_number": "45"}
+    before = snapshot(world, restore_dir=False)
+    wrong_card = client.post(f"{API}/purchases/{pid}/printings", json={"pins": [good, bad]})
+    assert wrong_card.status_code == 422
+    assert error(wrong_card)["message"] == "PCY #45 isn't Island"
+    assert snapshot(world, restore_dir=False) == before
+    done = client.post(f"{API}/purchases/{pid}/printings", json={"pins": [good]}).json()
+    assert done["pins"] == [{"lot_id": rhystic, "card": "Rhystic Study", "set_code": "pcy",
+                             "collector_number": "45", "finish": "nonfoil"}]
+    again = client.post(f"{API}/purchases/{pid}/printings", json={"pins": [good]})
+    assert "isn't an unpinned card of this purchase" in error(again)["message"]
+    empty = client.post(f"{API}/purchases/{pid}/printings", json={})
+    assert error(empty)["message"] == "Send a cart, pins, or both"
+
+
+def test_api_only_the_owner_pins_a_purchase(world, shop):
+    pid = person(world).post(f"{API}/purchases", json=body()).json()["transaction_id"]
+    friend = person(world, world["friend"].id)
+    assert friend.post(f"{API}/purchases/{pid}/printings", json={"cart": CART}).status_code == 404
