@@ -172,29 +172,73 @@ def fetch_named_card(name: str) -> dict:
     return card
 
 
-def fetch_prints_in_set(name: str, set_code: str) -> list[dict]:
-    """Every printing of the card named `name` in one set, with one search
-    (exact name, unique=prints), so counting them doesn't need the whole set
-    cached. The answer is cached too (CACHE_DIR/prints/), so a dry run and
-    the real run after it search once."""
+MAX_QUERY = 900  # characters per search query, well inside what Scryfall accepts
+
+
+def _prints_path(name: str, set_code: str) -> Path:
     key = hashlib.sha1(_normalize(name).encode()).hexdigest()[:16]
-    path = CACHE_DIR / "prints" / f"{set_code}-{key}.json"
-    if path.exists():
-        return json.loads(path.read_text())
+    return CACHE_DIR / "prints" / f"{set_code}-{key}.json"
+
+
+def fetch_prints_in_sets(pairs: list[tuple[str, str]]) -> dict[tuple[str, str], list[dict]]:
+    """Every printing of each (card name, set code) pair, so counting a card's
+    printings in a set doesn't need the whole set cached. Pairs not already
+    answered (CACHE_DIR/prints/) are asked in as few searches as fit
+    MAX_QUERY: `(e:soc (!"A" or !"B")) or (e:fic !"C")`, unique=prints, every
+    page. Each answer is cached, so a dry run and the real run after it ask
+    once. Keyed by (normalized name, set code); every card found is cached as
+    a single."""
+    out: dict[tuple[str, str], list[dict]] = {}
+    todo: dict[str, set[str]] = {}
+    for name, code in pairs:
+        key = (_normalize(name), code)
+        path = _prints_path(name, code)
+        if path.exists():
+            out[key] = json.loads(path.read_text())
+        else:
+            todo.setdefault(code, set()).add(name)
+    clauses = []
+    for code, names in sorted(todo.items()):
+        quoted = [f'!"{n}"' for n in sorted(names)]
+        while quoted:  # one set's names split over clauses if they'd overflow a query
+            take = 1
+            while take < len(quoted) and len(" or ".join(quoted[:take + 1])) + 20 < MAX_QUERY:
+                take += 1
+            group, quoted = quoted[:take], quoted[take:]
+            clauses.append((code, group, f"(e:{code} ({' or '.join(group)}))"))
+    queries, current = [], []
+    for clause in clauses:
+        if current and len(" or ".join(c[2] for c in [*current, clause])) > MAX_QUERY:
+            queries.append(current)
+            current = []
+        current.append(clause)
+    if current:
+        queries.append(current)
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
-    params = {"q": f'!"{name}" e:{set_code}', "unique": "prints"}
     with httpx.Client(timeout=15) as client:
-        resp = _send(client, "GET", "https://api.scryfall.com/cards/search", params=params, headers=headers)
-    if resp.status_code == 404:  # a search with no results
-        cards = []
-    else:
-        resp.raise_for_status()
-        cards = resp.json().get("data", [])
-    for card in cards:
-        _cache_single(card)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(cards))
-    return cards
+        for query in queries:
+            found: list[dict] = []
+            url = "https://api.scryfall.com/cards/search"
+            params: dict | None = {"q": " or ".join(c[2] for c in query), "unique": "prints"}
+            while url:
+                resp = _send(client, "GET", url, params=params, headers=headers)
+                if resp.status_code == 404:  # a search with no results
+                    break
+                resp.raise_for_status()
+                data = resp.json()
+                found.extend(data.get("data", []))
+                url, params = (data.get("next_page"), None) if data.get("has_more") else (None, None)
+            for card in found:
+                _cache_single(card)
+            for code, group, _ in query:
+                for quoted in group:
+                    name = quoted[2:-1]
+                    key = (_normalize(name), code)
+                    out[key] = [c for c in found if c["set"] == code and key[0] in _names(c)]
+                    path = _prints_path(name, code)
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(json.dumps(out[key]))
+    return out
 
 
 def _cache_single(card: dict) -> None:

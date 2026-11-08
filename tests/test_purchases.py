@@ -51,22 +51,25 @@ NUMBERED = {(c["set"], c["collector_number"]): c for c in NAMED.values()}
 @pytest.fixture
 def shop(monkeypatch, cache_dir):
     """Scryfall for the purchase tests: the sets list on disk (as fetch_sets
-    caches it) and /cards/collection answering for NAMED / NUMBERED. Returns
-    the list of identifiers the app asked the network for."""
+    caches it), /cards/collection answering for NAMED / NUMBERED and
+    /cards/search for `(e:set (!"A" or !"B")) or ...`. Returns the requests
+    the app sent, one entry each: {"collection": [identifiers]} or
+    {"search": [(set, name), ...]}."""
     (cache_dir / "meta").mkdir()
     (cache_dir / "meta" / "sets.json").write_text(json.dumps(SETS))
     asked = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/cards/search":  # !"Name" e:set, one card's printings in a set
-            name, code = re.fullmatch(r'!"(.+)" e:(\w+)', request.url.params["q"]).groups()
-            asked.append({"search": name, "set": code})
-            hits = [c for c in NAMED.values() if c["name"] == name and c["set"] == code]
+        if request.url.path == "/cards/search":
+            clauses = re.findall(r"\(e:(\w+) \(([^()]*)\)\)", request.url.params["q"])
+            pairs = [(code, name) for code, names in clauses for name in re.findall(r'!"([^"]+)"', names)]
+            asked.append({"search": pairs})
+            hits = [c for c in NAMED.values() if (c["set"], c["name"]) in pairs]
             return httpx.Response(200, json={"data": hits}) if hits else httpx.Response(404, json={})
         assert request.url.path == "/cards/collection", f"unexpected request {request.url}"
         found = []
+        asked.append({"collection": json.loads(request.content)["identifiers"]})
         for ident in json.loads(request.content)["identifiers"]:
-            asked.append(ident)
             hit = (NUMBERED.get((ident["set"], ident["collector_number"])) if "set" in ident
                    else NAMED.get(ident.get("name", "").lower()))
             if hit:
@@ -650,8 +653,8 @@ def test_api_the_cart_again_with_sets_pins_a_recorded_purchase(world, shop):
     assert (done["pinned"], done["unpinned"]) == (1, 2)
     rhystic, truce = done["lines"]
     assert (rhystic["pinned"], rhystic["set_code"], rhystic["collector_number"]) == (True, "pcy", "45")
-    # PCY isn't cached, so the card was searched: once, for the dry run and the real run both
-    assert shop.count({"search": "Rhystic Study", "set": "pcy"}) == 1
+    # neither set is cached: both cards in one search, once for the dry run and the real run both
+    assert [a for a in shop if "search" in a] == [{"search": [("hml", "Truce"), ("pcy", "Rhystic Study")]}]
     assert not truce["pinned"]
     assert truce["needs_printing_because"] == "no unpinned copy of it in this purchase"
     assert rows(world, "SELECT card_name, set_code, collector_number FROM lots"
@@ -685,3 +688,35 @@ def test_api_only_the_owner_pins_a_purchase(world, shop):
     pid = person(world).post(f"{API}/purchases", json=body()).json()["transaction_id"]
     friend = person(world, world["friend"].id)
     assert friend.post(f"{API}/purchases/{pid}/printings", json={"cart": CART}).status_code == 404
+
+
+def test_api_pins_are_looked_up_in_one_collection_request(world, shop, cache_dir):
+    client = person(world)
+    cart = "1 Truce, $0.60\n1 Adarkar Wastes, $0.30\n1 Windborn Muse, $0.30"  # $1.20 + $0.10 tax
+    pid = client.post(f"{API}/purchases", json=body(cart=cart)).json()["transaction_id"]
+    shutil.rmtree(cache_dir / "cards")  # recording cached these by name; make the pins ask the network
+    scryfall.invalidate_cache()
+    lots = rows(world, "SELECT id FROM lots WHERE transaction_id = ? ORDER BY id", pid)
+    truce, wastes, muse = (r[0] for r in lots)
+    del shop[:]
+    pins = [{"lot_id": truce, "set": "hml", "collector_number": "9"},
+            {"lot_id": wastes, "set": "mh3", "collector_number": "300"},
+            {"lot_id": muse, "set": "voc", "collector_number": "040"}]
+    done = client.post(f"{API}/purchases/{pid}/printings", json={"pins": pins}).json()
+    assert done["pinned"] == 3, done
+    assert [len(a["collection"]) for a in shop] == [3]  # "040" is asked as "40" first, and found
+
+
+def test_long_searches_split_over_several_queries(shop, monkeypatch):
+    monkeypatch.setattr(scryfall, "MAX_QUERY", 60)
+    pairs = [("Truce", "hml"), ("Rhystic Study", "pcy"), ("Windborn Muse", "voc"),
+             ("Delver of Secrets", "inn")]
+    found = scryfall.fetch_prints_in_sets(pairs)
+    assert {k: [c["id"] for c in v] for k, v in found.items()} == {
+        ("truce", "hml"): ["hml-9"], ("rhystic study", "pcy"): ["pcy-45"],
+        ("windborn muse", "voc"): ["voc-40"], ("delver of secrets", "inn"): ["inn-51"]}
+    assert len(shop) > 1  # split over several queries
+    assert all(a["search"] for a in shop)
+    del shop[:]
+    assert scryfall.fetch_prints_in_sets(pairs) == found  # answered from the cache
+    assert shop == []

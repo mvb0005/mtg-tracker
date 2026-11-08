@@ -155,10 +155,11 @@ def _numbers(hint: str) -> list[str]:
 
 
 def _pin(
-    line: cart_text.CartLine, code: str | None, card: dict, set_unknown: bool, search: bool = False,
+    line: cart_text.CartLine, code: str | None, card: dict, set_unknown: bool,
+    prints: dict[tuple[str, str], list[dict]] | None = None,
 ) -> tuple[dict | None, str | None]:
-    """The one printing this line is, or (None, why not). With `search`, a
-    set that isn't cached is asked about this one card instead."""
+    """The one printing this line is, or (None, why not). `prints` answers a
+    set that isn't cached (scryfall.fetch_prints_in_sets), by card and set."""
     if not line.set_name:
         return None, "the cart gave no set"
     if code is None:
@@ -175,9 +176,10 @@ def _pin(
             return None, f"{card['name']} #{line.collector_number} isn't in {code.upper()}"
     else:
         cached = (scryfall.CACHE_DIR / f"{code}.json").exists()
-        if not cached and not search:
+        asked = (prints or {}).get((scryfall._normalize(card["name"]), code))
+        if not cached and asked is None:
             return None, f"set {code.upper()} isn't cached, so its printings can't be counted"
-        pool = scryfall.fetch_set_cards(code) if cached else scryfall.fetch_prints_in_set(card["name"], code)
+        pool = scryfall.fetch_set_cards(code) if cached else asked
         printings = {c["id"]: c for c in pool if scryfall._names(c) & names}
         if len(printings) != 1:
             return None, (f"{len(printings)} printings in {code.upper()}" if printings
@@ -224,10 +226,16 @@ def _resolve(
     if missing:
         raise CardsNotFoundError(sorted(set(missing), key=str.casefold))
 
+    prints = None
+    if search:  # one batch of searches for every card whose set isn't cached
+        prints = scryfall.fetch_prints_in_sets(sorted({
+            (card["name"], code) for line, (_, _, code, _), card in zip(lines, chosen, cards, strict=True)
+            if code and not line.collector_number and not (scryfall.CACHE_DIR / f"{code}.json").exists()
+        }))
     out = []
     for line, (set_name, _name, code, _), card in zip(lines, chosen, cards, strict=True):
         probe = line if set_name == line.set_name else _with_set(line, set_name)
-        pinned, reason = _pin(probe, code, card, set_unknown=bool(set_name) and code is None, search=search)
+        pinned, reason = _pin(probe, code, card, set_unknown=bool(set_name) and code is None, prints=prints)
         out.append((card, pinned, reason))
     return out
 
@@ -420,25 +428,29 @@ def pin_lots(conn: sqlite3.Connection, transaction_id: int, pins: list[dict]) ->
     under the lot's card name and comes in the finish -- and PurchaseError names
     the first one that fails."""
     free = {row["id"]: row for row in _unpinned_lots(conn, transaction_id)}
-    checked = []
+    wanted = []
     for pin in pins:
-        lot = free.get(pin["lot_id"])
+        lot = free.pop(pin["lot_id"], None)
         if lot is None:
             raise PurchaseError(f"lot {pin['lot_id']} isn't an unpinned card of this purchase")
-        code, number = pin["set"].strip().lower(), pin["collector_number"].strip()
-        found = None
-        for n in _numbers(number):
-            [hit] = scryfall.fetch_collection([{"set": code, "collector_number": n}])
-            if hit is not None:
-                found = hit
-                break
+        wanted.append((pin, lot, pin["set"].strip().lower(), pin["collector_number"].strip()))
+    # One collection lookup for them all, then one more for the misses as the store padded them.
+    found_by: list[dict | None] = scryfall.fetch_collection(
+        [{"set": code, "collector_number": _numbers(n)[0]} for _, _, code, n in wanted]) if wanted else []
+    retry = [i for i, (_, _, _, n) in enumerate(wanted) if found_by[i] is None and len(_numbers(n)) > 1]
+    if retry:
+        hits = scryfall.fetch_collection(
+            [{"set": wanted[i][2], "collector_number": _numbers(wanted[i][3])[1]} for i in retry])
+        for i, hit in zip(retry, hits, strict=True):
+            found_by[i] = hit
+    checked = []
+    for (pin, lot, code, number), found in zip(wanted, found_by, strict=True):
         if found is None or not scryfall._names(found) & scryfall.name_keys(lot["card_name"]):
             raise PurchaseError(f"{code.upper()} #{number} isn't {lot['card_name']}")
         finish = pin.get("finish") or lot["finish"]
         if found.get("finishes") and finish not in found["finishes"]:
             raise PurchaseError(f"{code.upper()} #{number} doesn't come in {finish}")
         checked.append((lot, found, finish))
-        del free[lot["id"]]
     for lot, found, finish in checked:
         _set_printing(conn, [lot["id"]], found, finish)
     return [{"lot_id": lot["id"], "card": lot["card_name"], "set_code": found["set"],
