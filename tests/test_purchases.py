@@ -650,7 +650,8 @@ def test_api_the_cart_again_with_sets_pins_a_recorded_purchase(world, shop):
     assert (done["pinned"], done["unpinned"]) == (1, 2)
     rhystic, truce = done["lines"]
     assert (rhystic["pinned"], rhystic["set_code"], rhystic["collector_number"]) == (True, "pcy", "45")
-    assert {"search": "Rhystic Study", "set": "pcy"} in shop  # PCY isn't cached, so the card was searched
+    # PCY isn't cached, so the card was searched: once, for the dry run and the real run both
+    assert shop.count({"search": "Rhystic Study", "set": "pcy"}) == 1
     assert not truce["pinned"]
     assert truce["needs_printing_because"] == "no unpinned copy of it in this purchase"
     assert rows(world, "SELECT card_name, set_code, collector_number FROM lots"

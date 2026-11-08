@@ -10,6 +10,7 @@ published rate limits, and a 429 stops all requests for the cooldown (_send).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -174,17 +175,25 @@ def fetch_named_card(name: str) -> dict:
 def fetch_prints_in_set(name: str, set_code: str) -> list[dict]:
     """Every printing of the card named `name` in one set, with one search
     (exact name, unique=prints), so counting them doesn't need the whole set
-    cached. Each card found is cached as a single."""
+    cached. The answer is cached too (CACHE_DIR/prints/), so a dry run and
+    the real run after it search once."""
+    key = hashlib.sha1(_normalize(name).encode()).hexdigest()[:16]
+    path = CACHE_DIR / "prints" / f"{set_code}-{key}.json"
+    if path.exists():
+        return json.loads(path.read_text())
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     params = {"q": f'!"{name}" e:{set_code}', "unique": "prints"}
     with httpx.Client(timeout=15) as client:
         resp = _send(client, "GET", "https://api.scryfall.com/cards/search", params=params, headers=headers)
     if resp.status_code == 404:  # a search with no results
-        return []
-    resp.raise_for_status()
-    cards = resp.json().get("data", [])
+        cards = []
+    else:
+        resp.raise_for_status()
+        cards = resp.json().get("data", [])
     for card in cards:
         _cache_single(card)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(cards))
     return cards
 
 
