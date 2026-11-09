@@ -97,7 +97,7 @@ export function createLobby(opts) {
   function aiDeck(key) {
     if (String(key).startsWith('deck:')) {
       const raw = String(key).slice(5);
-      const d = room.decks.find((x) => String(x.id) === raw);
+      const d = [...room.decks, ...(room.shared || [])].find((x) => String(x.id) === raw);
       return d ? { ...d, deck: d.name } : null;
     }
     return room.roster.find((o) => o.id === key) || null;
@@ -265,6 +265,10 @@ export function createLobby(opts) {
       r.decks.length
         ? el('ul', { class: 'lb-decks' }, r.decks.map((d) => deckRow(d, d.id, `deck:${d.id}`, d.name)))
         : el('p', { class: opts.note }, opts.noDecks),
+      r.shared?.length ? [
+        el('h2', {}, 'Shared decks ', r.sharedBy ? el('span', { class: opts.note }, `${r.sharedBy}’s`) : null),
+        el('ul', { class: 'lb-decks' }, r.shared.map((d) => deckRow(d, d.id, `deck:${d.id}`, d.name))),
+      ] : null,
       el('h2', {}, 'Bracket 2 precons ', el('span', { class: opts.note }, `${r.roster.length} decks`)),
       el('ul', { class: 'lb-decks' }, r.roster.map((o) => deckRow(o, o.id, o.id, o.deck))),
       modal,
