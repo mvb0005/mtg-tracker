@@ -8,7 +8,8 @@ import httpx
 import pytest
 
 from mtgtracker import db
-from mtgtracker.play import games, tables
+from mtgtracker.play import games, lobbies, tables
+from mtgtracker.play import routes as play
 
 from .conftest import install_transport
 from .test_play import ROSTER, SECRET, _deck, _start
@@ -127,6 +128,8 @@ def cluster(monkeypatch, cache_dir, tmp_path):
     (sa / "token").write_text("kube-token\n")
     monkeypatch.setattr(tables, "SA_DIR", sa)
     monkeypatch.setattr(tables, "READY_WAIT", 0.0)
+    monkeypatch.setattr(play, "_roster", (0.0, []))
+    lobbies.clear()
     fake = FakeCluster()
     install_transport(monkeypatch, httpx.MockTransport(fake))
     return fake
@@ -139,7 +142,8 @@ def _location(response):
 def test_the_play_page_warms_a_spare(client, cluster):
     page = client.get("/play")
     assert page.status_code == 200
-    assert "Neyali" in page.text
+    roster = client.post(page.url.path, json={}).json()["roster"]
+    assert "neyali" in [o["id"] for o in roster]
     assert len(cluster.by_state("spare")) == 1
     client.get("/play")
     assert len(cluster.pods) == 1, "one spare, not one per visit"
@@ -150,8 +154,7 @@ def test_a_game_takes_the_spare_and_a_new_spare_warms(client, cluster, db_path):
     (spare,) = cluster.by_state("spare")
     table = spare["metadata"]["labels"]["forge/table"]
     res = _start(client, _deck(db_path)["id"], "neyali", "jeleva")
-    assert res.status_code == 303
-    assert res.headers["location"] == f"/play/table/{table}/?ticket={table * 2}"
+    assert res["started"]["tableUrl"] == f"/play/table/{table}/?ticket={table * 2}"
     assert spare["metadata"]["labels"][tables.STATE] == "playing"
     assert len(cluster.by_state("spare")) == 1
     conn = db.connect(db_path)
@@ -165,12 +168,12 @@ def test_a_game_takes_the_spare_and_a_new_spare_warms(client, cluster, db_path):
 
 def test_two_games_run_at_once_and_the_fifth_is_refused(client, cluster, db_path):
     deck = _deck(db_path)["id"]
-    links = {_location(_start(client, deck, "neyali")).path for _ in range(4)}
+    links = {_start(client, deck, "neyali")["started"]["tableUrl"] for _ in range(4)}
     assert len(links) == 4, "each game at its own table"
     assert len(cluster.by_state("playing")) == 4
     assert cluster.by_state("spare") == [], "no spare while every table is taken"
     res = _start(client, deck, "neyali")
-    assert parse_qs(_location(res).query)["error"] == ["All 4 tables are in use. Try again when a game ends."]
+    assert res["error"] == "All 4 tables are in use. Try again when a game ends."
     page = client.get("/play")
     assert "All 4 tables are in use" in page.text
     assert page.text.count("End this game") == 4
@@ -196,7 +199,7 @@ def test_a_game_that_is_over_frees_its_table_at_once(client, cluster, db_path):
     client.get("/play")
     assert [p["metadata"]["labels"]["forge/table"] for p in cluster.by_state("done")] == [first]
     assert len(cluster.by_state("spare")) == 1, "the ended game no longer counts against the cap"
-    assert _start(client, deck, "neyali").headers["location"].startswith("/play/table/")
+    assert _start(client, deck, "neyali")["started"]["tableUrl"].startswith("/play/table/")
 
 
 def test_a_finished_table_is_cleared_and_its_game_settled(client, cluster, db_path):
@@ -225,9 +228,9 @@ def test_ending_a_game_reaches_its_own_table(client, cluster, db_path):
 def test_no_ready_table_says_so(client, cluster, db_path):
     cluster.ready = False
     page = client.get("/play")
-    assert "The game server is warming up" in page.text
+    assert "The game server is warming up" in client.post(page.url.path, json={}).json()["problem"]
     res = _start(client, _deck(db_path)["id"], "neyali")
-    assert "warming up" in parse_qs(_location(res).query)["error"][0]
+    assert res["started"] is None, "the AI can't be picked until a table is ready"
 
 
 def test_extra_spares_are_trimmed(cluster):

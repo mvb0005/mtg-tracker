@@ -3,7 +3,6 @@ back, usernames and the people list, and importing the game server's old history
 
 import gzip
 import json
-from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -143,54 +142,49 @@ def _deck(db_path, name="Reign of Dragons"):
     return row
 
 
+def _new_lobby(client):
+    return client.post("/play/lobby", follow_redirects=False).headers["location"].rsplit("/", 1)[-1]
+
+
 def _start(client, deck_id, *opponents):
-    return client.post(
-        "/play/start", data={"deck_id": str(deck_id), "opponent": list(opponents)}, follow_redirects=False
-    )
+    """Starts a game alone in a new lobby: its view, with the lobby's code."""
+    code = _new_lobby(client)
+    client.post(f"/play/lobby/{code}", json={"deckId": deck_id, "opponents": list(opponents)})
+    return client.post(f"/play/lobby/{code}", json={"start": True}).json()
 
 
-def _error(response):
-    return parse_qs(urlsplit(response.headers["location"]).query).get("error", [""])[0]
+def _error(view):
+    return view["error"] or ""
 
 
-def test_play_page_lists_your_decks_and_the_roster(client, forge):
-    page = client.get("/play")
-    assert page.status_code == 200
-    assert "Reign of Dragons" in page.text
-    assert "Lathliss, Dragon Queen" in page.text
-    assert "Neyali" in page.text
-    assert "Go-wide aggro" in page.text
-    assert 'href="/play" aria-current="page"' in page.text
-    assert "Import a deck from a URL" in page.text
-    assert "Moxfield" in page.text
-    assert "Open a lobby" in page.text
-    assert "Play with friends" in page.text
-
-
-def test_import_url_adds_a_deck_you_can_start(client, forge, db_path):
-    from mtgtracker.play import routes as play
-
-    bad = client.post("/play/import", data={"url": "https://example.com/bad"}, follow_redirects=False)
-    assert "Moxfield" in _error(bad)
-    ok = client.post("/play/import", data={"url": "https://moxfield.com/decks/abc123"}, follow_redirects=False)
-    assert ok.status_code == 303
-    page = client.get("/play")
-    assert "Moxfield Dragons" in page.text
-    assert "Imported from moxfield.com" in page.text
-    did = next(iter(play._IMPORTED))
-    res = _start(client, did, "neyali")
+def test_play_is_a_new_lobby_with_your_decks_and_the_roster(client, forge):
+    res = client.get("/play?notice=Hi", follow_redirects=False)
     assert res.status_code == 303
-    assert forge.specs[-1]["seats"][0]["deck"]["name"] == "Moxfield Dragons"
-    assert forge.specs[-1]["seats"][0]["deck"]["list"].startswith("Commander\n1 Miirym")
+    path, _, query = res.headers["location"].partition("?")
+    assert path.startswith("/play/lobby/")
+    assert query == "notice=Hi"
+    assert client.get("/play", follow_redirects=False).headers["location"] != res.headers["location"]
+    page = client.get(res.headers["location"])
+    assert page.status_code == 200
+    assert 'href="/play" aria-current="page"' in page.text
+    assert 'href="/play/stats"' in page.text
+    assert "Recent games" in page.text
+    invite = page.text.split('id="lobby-link"')[1].split(">")[0]
+    assert invite == f' readonly value="http://testserver{path}"', "the invite link drops the notice"
+    view = client.post(path, json={}).json()
+    assert "Lathliss, Dragon Queen" in [d["commander"] for d in view["decks"]]
+    assert view["shared"] == [], "the owner's decks are already theirs"
+    assert [o["id"] for o in view["roster"]] == ["neyali", "jeleva"]
+    assert client.post("/play/start").status_code in (404, 405)
+    assert client.post("/play/import").status_code in (404, 405)
 
 
-def test_play_page_without_a_game_server(client, cache_dir, monkeypatch):
+def test_play_without_a_game_server(client, cache_dir, monkeypatch):
     monkeypatch.delenv("FORGE_CONTROL_URL", raising=False)
-    page = client.get("/play")
-    assert "No game server is set up" in page.text
-    assert _error(_start(client, _deck(client.app.state.db_path)["id"], "neyali")).startswith(
-        "No game server"
-    )
+    view = _start(client, _deck(client.app.state.db_path)["id"], "neyali")
+    assert view["problem"].startswith("No game server")
+    assert view["roster"] == []
+    assert view["started"] is None
 
 
 def test_a_deck_sends_only_its_own_lifetime_stats(client, forge, db_path):
@@ -232,8 +226,7 @@ def test_a_bot_deck_sends_its_own_stats_and_not_yours(client, forge, db_path):
 def test_start_hands_the_game_server_your_decklist_and_sends_you_to_the_table(client, forge, db_path):
     deck = _deck(db_path)
     res = _start(client, deck["id"], "neyali", "jeleva")
-    assert res.status_code == 303
-    assert res.headers["location"] == "/play/table/m1/?ticket=" + "t10" * 4
+    assert res["started"]["tableUrl"] == "/play/table/m1/?ticket=" + "t10" * 4
     spec = forge.specs[0]
     assert spec["version"] == 1
     assert spec["format"] == "commander"
@@ -246,38 +239,20 @@ def test_start_hands_the_game_server_your_decklist_and_sends_you_to_the_table(cl
         {"kind": "ai", "opponent": "neyali", "person": "deck:Rebellion Rising"},
         {"kind": "ai", "opponent": "jeleva", "person": "deck:Mind Seize"},
     ]
-    assert spec["returnUrl"] == "/play"
+    assert spec["returnUrl"] == f"/play/lobby/{res['code']}"
     assert spec["resultsUrl"] == "http://tracker.test/play/results"
     assert spec["replayUrl"] == "http://tracker.test/play/replays"
     conn = db.connect(db_path)
     row = conn.execute("SELECT * FROM play_games").fetchone()
     assert (row["match_id"], row["host_id"], row["status"], row["ticket"]) == ("m1", 1, "playing", "t10" * 4)
     assert [o["deck"] for o in json.loads(row["opponents"])] == ["Rebellion Rising", "Mind Seize"]
-    audit = conn.execute("SELECT summary_json FROM audit_log ORDER BY id DESC LIMIT 1").fetchone()
-    assert "Started a game: Reign of Dragons" in audit["summary_json"]
     conn.close()
-    # The play page now offers the way back to the table, and to end it.
+    # The lobby page now offers the way back to the table, and to end it.
     page = client.get("/play")
     assert "Back to the table" in page.text
     assert "/play/table/m1/?ticket=" in page.text
     assert "t10" * 4 in page.text
     assert "End this game" in page.text
-
-
-def test_start_refusals(client, forge, db_path):
-    deck = _deck(db_path)
-    assert _error(_start(client, deck["id"])) == "Pick one to 3 opponents"
-    assert (
-        _error(_start(client, deck["id"], "neyali", "jeleva", "neyali", "jeleva"))
-        == "Pick one to 3 opponents"
-    )
-    assert _error(_start(client, deck["id"], "nobody")) == "Unknown opponent nobody"
-    conn = db.connect(db_path)
-    conn.execute("UPDATE decks SET commander = NULL WHERE id = ?", (deck["id"],))
-    conn.commit()
-    conn.close()
-    assert "has no commander" in _error(_start(client, deck["id"], "neyali"))
-    assert forge.specs == []
 
 
 def test_a_busy_table_names_who_is_playing(client, forge, db_path):
@@ -287,13 +262,33 @@ def test_a_busy_table_names_who_is_playing(client, forge, db_path):
     assert _error(second) == "Owner is playing on the game server right now. It hosts one game at a time."
 
 
-def test_someone_elses_deck_is_refused(db_path, forge):
-    conn = db.connect(db_path)
-    friend = users.create(conn, "Alex", "alex@example.com")
-    conn.close()
-    client = TestClient(create_app(db_path, auth=AuthConfig(mode="dev")))
-    client.cookies.set(DEV_COOKIE, str(friend.id))
-    assert _start(client, _deck(db_path)["id"], "neyali").status_code == 403
+def test_a_friends_deck_is_not_anothers_to_pick(db_path, forge):
+    _, _, alex_deck = _friend(db_path)
+    sam, _, _ = _friend(db_path, "Sam", "sam@example.com")
+    code = _new_lobby(sam)
+    view = sam.post(f"/play/lobby/{code}", json={"deckId": alex_deck}).json()
+    assert view["members"][0]["deck"] is None
+    assert all(d["id"] != alex_deck for d in view["decks"] + view["shared"])
+
+
+def test_friends_play_the_owners_shared_decks(db_path, forge):
+    alex, friend, _ = _friend(db_path)
+    owner_deck = _deck(db_path)["id"]
+    code = _new_lobby(alex)
+    view = alex.post(f"/play/lobby/{code}", json={}).json()
+    assert "Reign of Dragons" in [d["name"] for d in view["shared"]]
+    assert view["sharedBy"] == "Owner"
+    assert all(d["name"] != "Reign of Dragons" for d in view["decks"]), "not listed as Alex's own"
+    change = {"deckId": owner_deck, "opponents": [f"deck:{owner_deck}", "neyali"]}
+    picked = alex.post(f"/play/lobby/{code}", json=change)
+    assert picked.json()["members"][0]["deck"]["name"] == "Reign of Dragons"
+    assert picked.json()["opponents"] == [f"deck:{owner_deck}", "neyali"]
+    started = alex.post(f"/play/lobby/{code}", json={"start": True}).json()
+    assert started["error"] is None
+    human, bot, _ = forge.specs[-1]["seats"]
+    assert (human["person"], human["deck"]["name"]) == (str(friend.id), "Reign of Dragons")
+    assert human["deck"]["list"].startswith("Commander\n1 Lathliss, Dragon Queen")
+    assert bot["deck"]["name"] == "Reign of Dragons"
 
 
 def test_results_complete_the_game_once(client, forge, db_path):
@@ -551,7 +546,8 @@ def test_open_a_lobby_and_play_with_a_friend(client, forge, db_path):
         ("Owner", "Reign of Dragons"),
         ("Alex", "Alex's deck"),
     ]
-    assert all(d["name"] != "Reign of Dragons" for d in view["decks"]), "Alex only sees her own decks"
+    assert all(d["name"] != "Reign of Dragons" for d in view["decks"]), "Alex's own decks are hers"
+    assert "Reign of Dragons" in [d["name"] for d in view["shared"]], "and Owner's are shared"
     _lobby(client, code, opponents=["neyali", "made-up"])
     assert _lobby(alex, code).json()["opponents"] == ["neyali"], "Alex sees the AI Owner added"
 
