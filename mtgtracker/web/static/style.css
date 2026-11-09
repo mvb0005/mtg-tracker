@@ -35,10 +35,10 @@
   --series-7: #4a3aa7;
   --series-8: #e34948;
   --series-other: #a9a79f;
-  /* Mana colors: validated categorical hues mapped to meaning (W yellow,
-     U blue, B violet, R red, G green, multicolor magenta), colorless gray.
+  /* Mana colors: validated categorical hues mapped to meaning (W ivory, a
+     parchment in light mode so it still shows on the page; U blue, B violet, R red, G green, multicolor magenta), colorless gray.
      Legends always carry counts, so R/G's protan warning has its relief. */
-  --mana-W: #eda100;
+  --mana-W: #d8cca0;
   --mana-U: #2a78d6;
   --mana-B: #4a3aa7;
   --mana-R: #e34948;
@@ -73,7 +73,7 @@
     --series-7: #9085e9;
     --series-8: #e66767;
     --series-other: #6d6b65;
-    --mana-W: #c98500;
+    --mana-W: #efe6c8;
     --mana-U: #3987e5;
     --mana-B: #9b59b6;
     --mana-R: #e66767;
