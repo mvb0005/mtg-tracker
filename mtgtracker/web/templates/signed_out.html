@@ -10,12 +10,37 @@
     main { max-width: 32rem; padding: 24px; }
     h1 { font-family: Georgia, serif; font-weight: 600; }
     p { color: #6b665d; }
+    button { font: inherit; padding: 8px 16px; border: 1px solid #1c1b19; border-radius: 6px; background: #1c1b19;
+             color: #f3f0e8; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: default; }
   </style>
 </head>
 <body>
   <main>
     <h1>Not signed in</h1>
     <p>{{ reason }}.</p>
+    {% if team_domain %}
+    <p>Signed in with the wrong account? Sign out and pick another.</p>
+    <button type="button" id="sign-out">Sign out</button>
+    <script>
+      // Cloudflare Access keeps two sessions: this site's cookie (HttpOnly, cleared by our own logout URL) and the
+      // team's, which would sign you straight back in as the same account. The team's logout is on its own domain,
+      // so it runs in a window of its own (a frame wouldn't get its cookies); then back here, to the sign-in page.
+      document.getElementById('sign-out').addEventListener('click', async (e) => {
+        e.target.disabled = true;
+        e.target.textContent = 'Signing out…';
+        const team = window.open('https://{{ team_domain }}/cdn-cgi/access/logout', '_blank');
+        await fetch('/cdn-cgi/access/logout', { credentials: 'same-origin' }).catch(() => {});
+        if (!team) {
+          location.href = 'https://{{ team_domain }}/cdn-cgi/access/logout';
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 2000));
+        team.close();
+        location.href = '/';
+      });
+    </script>
+    {% endif %}
   </main>
 </body>
 </html>

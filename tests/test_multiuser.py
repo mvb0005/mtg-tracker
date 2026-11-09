@@ -314,6 +314,8 @@ def test_cloudflare_rejects(db_path, two_users, signer, make_token):
     resp = client.get("/decks", headers={"Cf-Access-Jwt-Assertion": token} if token else {})
     assert resp.status_code == 401
     assert "Not signed in" in resp.text
+    assert 'id="sign-out"' in resp.text, "a way to sign out and pick another account"
+    assert f"https://{TEAM}/cdn-cgi/access/logout" in resp.text
     assert client.get("/static/style.css").status_code == 200  # static needs no identity
     assert client.get("/healthz").text == "ok"  # nor does the kubelet's probe
 

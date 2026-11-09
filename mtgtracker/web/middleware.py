@@ -100,7 +100,10 @@ def install(app: FastAPI) -> None:
                 if deps.is_api(request):
                     return api_error(401, "unauthorized", str(exc))
                 return HTMLResponse(
-                    state.templates.get_template("signed_out.html").render(reason=str(exc)),
+                    state.templates.get_template("signed_out.html").render(
+                        reason=str(exc),
+                        team_domain=state.auth.team_domain if state.auth.mode == "cloudflare" else None,
+                    ),
                     status_code=401,
                 )
             except ActForError as exc:
