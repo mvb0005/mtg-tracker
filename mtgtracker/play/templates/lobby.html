@@ -3,15 +3,64 @@
 {% block title %}Lobby{% endblock %}
 {% block content %}
 <h1>Lobby</h1>
-<p class="subtle">Share this page with friends who can sign in. Each of you picks a commander; hit + to add an AI.</p>
+<p class="subtle">Share this page with friends who can sign in, or play alone: each of you picks a commander, and + adds an AI. <a href="/play/stats">Card stats</a></p>
+{% include "_flash.html" %}
 <p class="play-share">
   <label class="field">Invite link
-    <input type="text" id="lobby-link" readonly value="{{ request.url }}">
+    <input type="text" id="lobby-link" readonly value="{{ request.url.replace(query='') }}">
   </label>
   <button type="button" id="lobby-copy">Copy link</button>
 </p>
+{% if mine or others %}
+<section class="play-running">
+  <h2>At the tables</h2>
+  {% for g in mine %}
+  <div class="play-game">
+    <p><strong>{{ g.deck_name }}</strong> against {{ g.opponents | map(attribute="name") | join(", ") }}, started {{ g.started_at[:16] | replace("T", " ") }} UTC.</p>
+    <div class="play-actions">
+      {% if g.ticket and table_link %}<a class="btn primary" href="{{ table_link(g.match_id, g.ticket) }}">Back to the table</a>{% endif %}
+      <form method="post" action="/play/end"><input type="hidden" name="back" value="/play/lobby/{{ code }}"><input type="hidden" name="match_id" value="{{ g.match_id }}"><button type="submit" class="btn">End this game</button></form>
+    </div>
+  </div>
+  {% endfor %}
+  {% for t in others %}
+  <div class="play-game">
+    <p>{{ t.who }} {{ "is" if "," not in t.who else "are" }} playing.{% if t.against %} <span class="subtle">Against {{ t.against }}.</span>{% endif %}</p>
+    <div class="play-actions">
+      {% if t.ticket and table_link %}<a class="btn primary" href="{{ table_link(t.matchId, t.ticket) }}">Rejoin game</a>{% elif t.watchTicket and table_link %}<a class="btn primary" href="{{ table_link(t.matchId, t.watchTicket) }}">Spectate</a>{% endif %}
+      {% if can_end_any %}
+      <form method="post" action="/play/end"><input type="hidden" name="back" value="/play/lobby/{{ code }}"><input type="hidden" name="match_id" value="{{ t.matchId }}"><button type="submit" class="btn">End their game</button></form>
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+  {% if full %}<p class="subtle">{% if capacity == 1 %}The game server hosts one game at a time. You can start one when it ends.{% else %}All {{ capacity }} tables are in use. You can start a game when one ends.{% endif %}</p>{% endif %}
+</section>
+{% endif %}
+
 <div id="lobby" data-code="{{ code }}" data-lobby="{{ discord_static_version('lobby.js') }}">Joining the lobby…</div>
 {# The lobby itself is shared with the Discord Activity (discord/static/lobby.js). #}
 <link rel="stylesheet" href="/discord/static/lobby.css?v={{ discord_static_version('lobby.css') }}">
 <script type="module" src="{{ url_for('static', path='play-lobby.js') }}?v={{ static_version('play-lobby.js') }}"></script>
+
+<h2>Recent games</h2>
+{% if recent %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>When</th><th>Deck</th><th>Against</th><th>Result</th></tr></thead>
+  <tbody>
+  {% for g in recent %}
+    <tr>
+      <td class="play-when">{{ g.started_at[:16] | replace("T", " ") }}</td>
+      <td>{{ g.deck_name }}</td>
+      <td>{{ g.opponents | map(attribute="name") | join(", ") }}</td>
+      <td>{% if g.status == "playing" %}<span class="tag ok">Playing</span>{% elif g.status == "abandoned" %}<span class="tag">Abandoned</span>{% elif g.status == "ended" %}<span class="tag">Ended</span>{% else %}{{ g.summary or "Finished" }}{% endif %}{% if g.one_replay %} · <a href="/play/table/{{ g.match_id }}/replay/">watch</a>{% else %}{% for seat in g.replays %} · <a href="/play/table/{{ g.match_id }}/replay/?seat={{ seat }}">watch{% if g.replays|length > 1 %} seat {{ seat + 1 }}{% endif %}</a> (<a href="/play/games/{{ g.match_id }}/replay/{{ seat }}" title="Download the replay file">file</a>){% endfor %}{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="empty">No games yet.</p>
+{% endif %}
 {% endblock %}

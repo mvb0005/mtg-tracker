@@ -1,6 +1,6 @@
-"""/play: pick a deck and AI opponents, start a game on a game server (tables.py), rejoin or end it, and
-the games so far. /play/results and /play/replays/<match>/<seat> are where a game server posts each
-match's result and each seat's replay (its shared secret, no sign-in)."""
+"""/play: a lobby (lobbies.py) where you and friends pick decks and AIs and start a game on a game server
+(tables.py), rejoin or end it, and the games so far. /play/results and /play/replays/<match>/<seat> are
+where a game server posts each match's result and each seat's replay (its shared secret, no sign-in)."""
 
 from __future__ import annotations
 
@@ -23,10 +23,9 @@ from mtgtracker.play.forge import Busy
 from mtgtracker.services import ServiceError, UpstreamError
 from mtgtracker.web import queries
 from mtgtracker.web.auth import LOOPBACK
-from mtgtracker.web.deps import form_int, get_conn, me, redirect, render, require_own_deck
+from mtgtracker.web.deps import get_conn, me, redirect, render
 
 router = APIRouter()
-MAX_OPPONENTS = 3
 RESULTS_PATH = "/play/results"
 REPLAYS_PATH = "/play/replays"
 
@@ -193,44 +192,40 @@ def import_deck_url(conn: sqlite3.Connection, url: str) -> dict:
     return entry
 
 
-@router.get("/play", response_class=HTMLResponse)
-def play_page(
-    request: Request, notice: str = "", error: str = "", conn: sqlite3.Connection = Depends(get_conn)
-):
-    person = me(request)
+@router.get("/play")
+def play_page(request: Request):
+    """Play is a lobby: a new one each time, to share or to play alone against AIs."""
+    query = request.url.query
+    path = f"/play/lobby/{lobbies.new_code()}"
+    return RedirectResponse(f"{path}?{query}" if query else path, status_code=303)
+
+
+def _tables(request: Request, conn: sqlite3.Connection, person) -> dict:
+    """The lobby page's games: running ones (yours to rejoin or end, others' to spectate) and your recent
+    ones. Settles games that ended while nobody was looking."""
     where = tables.from_env()
-    opponents: list[dict] = []
     running: list[dict] = []
-    problem = None
-    if where is None:
-        problem = "No game server is set up for this tracker."
-    else:
+    if where is not None:
         try:
+            where.sweep()
             running = where.running()
             _settle(conn, where)
             conn.commit()
-            opponents = where.lobby().opponents()
-        except ServiceError as exc:
-            problem = str(exc)
+        except ServiceError:
+            pass  # the lobby's poll says what's wrong
     ids = {t.get("matchId") for t in running}
     mine = [g for g in games.playing(conn, person.id) if g["match_id"] in ids]
     my_ids = {g["match_id"] for g in mine}
     others = [dict(t, who=_who(t), against=_against(t)) for t in running if t.get("matchId") not in my_ids]
     capacity = where.capacity if where else 0
-    return render(
-        request,
-        "play.html",
-        active="play",
-        decks=imported_decks(conn) + [with_blurb(d) for d in queries.list_decks(conn, person.id)],
-        opponents=opponents,
-        problem=problem,
-        mine=mine,
-        others=others,
-        full=len(running) >= capacity,
-        capacity=capacity,
-        can_end_any=person.is_admin,
-        table_link=where.table_link if where else None,
-        recent=[
+    return {
+        "mine": mine,
+        "others": others,
+        "full": len(running) >= capacity,
+        "capacity": capacity,
+        "can_end_any": person.is_admin,
+        "table_link": where.table_link if where else None,
+        "recent": [
             dict(
                 g,
                 replays=games.replay_seats(request.app.state.db_path, g["match_id"]),
@@ -238,9 +233,7 @@ def play_page(
             )
             for g in games.recent(conn, person.id)
         ],
-        notice=notice,
-        error=error,
-    )
+    }
 
 
 @router.get("/play/stats", response_class=HTMLResponse)
@@ -434,58 +427,6 @@ def start_table(
     return started, tickets
 
 
-def start_game(
-    conn: sqlite3.Connection, person, deck_id: int | str | None, picked: list[str], *, return_url: str
-) -> tuple[dict, str]:
-    """A goldfish game from the play page: the person's own deck (or one imported from a URL) against
-    1 to MAX_OPPONENTS curated opponents. Returns the game server's answer and the person's seat ticket."""
-    if deck_id is None:
-        raise ServiceError("Pick one of your decks")
-    if not 1 <= len(picked) <= MAX_OPPONENTS:
-        raise ServiceError(f"Pick one to {MAX_OPPONENTS} opponents")
-    if isinstance(deck_id, int):
-        require_own_deck(conn, deck_id, person)
-    elif str(deck_id) not in {d["id"] for d in imported_decks(conn)}:
-        raise ServiceError("Pick one of your decks")
-    seat = Seat(person.display_name, str(person.id), deck_id)
-    started, tickets = start_table(conn, person, [seat], picked, return_url=return_url)
-    return started, tickets.get(str(person.id))
-
-
-def _form_deck_id(value) -> int | str | None:
-    raw = str(value or "").strip()
-    if raw.startswith("url:"):
-        return raw
-    return form_int(raw)
-
-
-@router.post("/play/import")
-async def play_import(request: Request, conn: sqlite3.Connection = Depends(get_conn)):
-    """Load a Commander list from a Moxfield, Archidekt, TappedOut or MTGGoldfish URL."""
-    me(request)
-    try:
-        imp = import_deck_url(conn, str((await request.form()).get("url", "")).strip())
-    except ServiceError as exc:
-        return redirect("/play", error=str(exc))
-    request.state.audit_notice = f"Imported deck {imp['name']}"
-    return redirect("/play", notice=f"Imported {imp['name']}.")
-
-
-@router.post("/play/start")
-async def play_start(request: Request, conn: sqlite3.Connection = Depends(get_conn)):
-    person = me(request)
-    form = await request.form()
-    picked = [str(o) for o in form.getlist("opponent") if str(o).strip()]
-    try:
-        started, ticket = start_game(conn, person, _form_deck_id(form.get("deck_id")), picked, return_url="/play")
-    except ServiceError as exc:
-        return redirect("/play", error=str(exc))
-    names = [s["name"] for s in started["seats"] if s["kind"] == "ai"]
-    where = tables.from_env()
-    request.state.audit_notice = f"Started a game: {started['deckName']} against {', '.join(names)}"
-    return RedirectResponse(where.table_link(started["matchId"], ticket), status_code=303)
-
-
 ROSTER_SECONDS = 60.0
 _roster: tuple[float, list[dict]] = (0.0, [])
 ROSTER_KEYS = (
@@ -519,15 +460,31 @@ LOBBY_DECK_KEYS = (
 )
 
 
-def lobby_decks(conn: sqlite3.Connection, person_id: int) -> list[dict]:
-    """The decks a lobby offers: imported ones, then this person's with a commander."""
-    out = [{k: imp.get(k) for k in LOBBY_DECK_KEYS} for imp in imported_decks(conn)]
+def _tracker_decks(conn: sqlite3.Connection, person_id: int) -> list[dict]:
+    out = []
     for d in queries.list_decks(conn, person_id):
         if d["commander"]:
             enriched = with_blurb(d)
             colors = "".join(d.get("identity") or ())
             out.append({k: enriched.get(k) for k in LOBBY_DECK_KEYS} | {"colors": colors})
     return out
+
+
+def lobby_decks(conn: sqlite3.Connection, person_id: int) -> list[dict]:
+    """The decks a lobby offers: imported ones, then this person's with a commander."""
+    out = [{k: imp.get(k) for k in LOBBY_DECK_KEYS} for imp in imported_decks(conn)]
+    return out + _tracker_decks(conn, person_id)
+
+
+def shared_decks(conn: sqlite3.Connection, person_id: int) -> tuple[list[dict], str | None]:
+    """The tracker owner's commander decks, which anyone in a web lobby may play, and whose they are. The
+    owner's own lobby already lists them as theirs."""
+    from mtgtracker.discord.auth import deck_owner
+
+    owner = deck_owner(conn)
+    if owner is None or owner.id == person_id:
+        return [], None
+    return _tracker_decks(conn, owner.id), owner.display_name
 
 
 def _picked_deck(conn: sqlite3.Connection, deck_id: int | str | None, roster: list[dict]) -> dict | None:
@@ -624,11 +581,25 @@ def play_lobby_create(request: Request):
 
 
 @router.get("/play/lobby/{code}", response_class=HTMLResponse)
-def play_lobby_page(code: str, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
+def play_lobby_page(
+    code: str,
+    request: Request,
+    notice: str = "",
+    error: str = "",
+    conn: sqlite3.Connection = Depends(get_conn),
+):
     if not lobbies.valid_code(code):
         raise HTTPException(status_code=404, detail="No such lobby")
-    me(request)
-    return render(request, "lobby.html", active="play", code=code)
+    person = me(request)
+    return render(
+        request,
+        "lobby.html",
+        active="play",
+        code=code,
+        notice=notice,
+        error=error,
+        **_tables(request, conn, person),
+    )
 
 
 @router.post("/play/lobby/{code}")
@@ -646,13 +617,14 @@ async def play_lobby_sync(code: str, request: Request, conn: sqlite3.Connection 
         body = {}
     imported = lobby_import(conn, body)
     decks = lobby_decks(conn, person.id)
+    shared, shared_by = shared_decks(conn, person.id)
     try:
         roster, problem = opponents(), None
     except ServiceError as exc:
         roster, problem = [], str(exc)
     with lobbies.LOCK:
         lobby = lobbies.touch(code, you, person.display_name)
-        start = lobbies.apply(conn, lobby, you, body, decks, roster, MAX_SEATS, imported)
+        start = lobbies.apply(conn, lobby, you, body, decks + shared, roster, MAX_SEATS, imported)
     if start:
         start_lobby(conn, lobby, person, *start, return_url=f"/play/lobby/{code}")
     with lobbies.LOCK:
@@ -660,6 +632,8 @@ async def play_lobby_sync(code: str, request: Request, conn: sqlite3.Connection 
             lobby, you, lambda deck_id: _picked_deck(conn, deck_id, roster), decks, roster, problem
         )
     view["code"] = code
+    view["shared"] = shared
+    view["sharedBy"] = shared_by
     where = tables.from_env()
     if view["started"] and view["started"]["ticket"] and where:
         view["started"]["tableUrl"] = where.table_link(view["started"]["matchId"], view["started"]["ticket"])
@@ -671,9 +645,12 @@ async def play_end(request: Request, conn: sqlite3.Connection = Depends(get_conn
     """End a running game: your own, or anyone's for an admin."""
     person = me(request)
     form = await request.form()
+    back = str(form.get("back", ""))
+    if not (back.startswith("/play/lobby/") and lobbies.valid_code(back.removeprefix("/play/lobby/"))):
+        back = "/play"
     where = tables.from_env()
     if where is None:
-        return redirect("/play", error="No game server is set up for this tracker")
+        return redirect(back, error="No game server is set up for this tracker")
     match_id = str(form.get("match_id", ""))
     game = conn.execute("SELECT host_id, status FROM play_games WHERE match_id = ?", (match_id,)).fetchone()
     if game is not None and game["host_id"] != person.id and not person.is_admin:
@@ -687,10 +664,10 @@ async def play_end(request: Request, conn: sqlite3.Connection = Depends(get_conn
             _settle(conn, where)
             conn.commit()
     except ServiceError as exc:
-        return redirect("/play", error=str(exc))
+        return redirect(back, error=str(exc))
     request.state.audit_notice = "Ended a game"
     lobbies.clear_match(match_id)
-    return redirect("/play", notice="The game is ending." if ended else "That game had already ended.")
+    return redirect(back, notice="The game is ending." if ended else "That game had already ended.")
 
 
 def _not_the_game_server(request: Request) -> JSONResponse | None:

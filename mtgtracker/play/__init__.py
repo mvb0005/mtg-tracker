@@ -9,5 +9,5 @@ the tracker only through users and deck exports:
 - `games`: the play_games history, completed by the game server's results.
 - `lobbies`: in-memory lobbies where players sit down together: /play/lobby/<code> and the Discord
   Activity's.
-- `routes`: /play (goldfish), /play/lobby, /play/start, /play/end, and /play/results for the game server.
+- `routes`: /play (a new lobby), /play/lobby, /play/end, and /play/results for the game server.
 """

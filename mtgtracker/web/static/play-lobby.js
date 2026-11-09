@@ -35,7 +35,7 @@ const lobby = createLobby({
       ? el('div', { class: 'lb-actions' }, el('a', { class: 'btn primary', href: r.started.tableUrl }, 'Join the table'))
       : null,
     r.started && !r.started.ticket
-      ? el('p', { class: 'subtle' }, 'This lobby’s game is on. You can spectate from Play, or join the next one.')
+      ? el('p', { class: 'subtle' }, 'This lobby’s game is on. You can spectate it from At the tables above (reload), or join the next one.')
       : null,
   ],
 });
