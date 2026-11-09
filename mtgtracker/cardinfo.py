@@ -176,9 +176,17 @@ def index() -> _Index:
     return _index
 
 
+def _named(cards: list[dict], key: str) -> list[dict]:
+    """The cards whose whole name is `key` when there are any, else those with a face of that name: Swords to
+    Plowshares is not the back of Emeritus of Truce // Swords to Plowshares."""
+    exact = [c for c in cards if scryfall._normalize(c["name"]) == key]
+    return exact or cards
+
+
 def printings_named(card_name: str) -> list[dict]:
     """Every cached paper printing of card_name (raw Scryfall dicts)."""
-    return index().by_name.get(scryfall._normalize(card_name), [])
+    key = scryfall._normalize(card_name)
+    return _named(index().by_name.get(key, []), key)
 
 
 def lookup(scryfall_id: str | None, card_name: str, finish: str = "nonfoil") -> CardInfo:
@@ -187,7 +195,7 @@ def lookup(scryfall_id: str | None, card_name: str, finish: str = "nonfoil") -> 
         return _info(card, exact=True)
 
     key = scryfall._normalize(card_name)
-    candidates = idx.by_name.get(key) or idx.digital_by_name.get(key, [])
+    candidates = _named(idx.by_name.get(key) or idx.digital_by_name.get(key, []), key)
     if not candidates:
         if card_name in BASIC_LAND_NAMES:
             # A basic land's facts are known even with no printing cached.

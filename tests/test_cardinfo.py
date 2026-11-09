@@ -60,3 +60,35 @@ def test_digital_only_printing_is_a_name_fallback(cache_dir):
     assert cardinfo.lookup("d1", "Spawning Pit").exact is False  # never pinned to MTGO
     assert cardinfo.lookup(None, "Sol Ring").image != "https://img/d2"  # fdc paper printing
     assert cardinfo.printings_named("Spawning Pit") == []
+
+
+def test_a_card_named_like_another_cards_back_face_is_its_own(cache_dir):
+    """Swords to Plowshares isn't Emeritus of Truce // Swords to Plowshares (sos), whose Inkling token is
+    Emeritus's; a face still names a card nothing else is called."""
+    import json
+
+    from mtgtracker import cardinfo, scryfall
+
+    def card(id_, name, set_, faces=(), parts=()):
+        return {"id": id_, "name": name, "set": set_, "collector_number": "1", "finishes": ["nonfoil"],
+                "type_line": "Instant", "cmc": 1.0, "image_uris": {"normal": f"https://img/{id_}"},
+                "card_faces": [{"name": f} for f in faces], "all_parts": list(parts)}
+
+    inkling = {"id": "t1", "component": "token", "name": "Inkling", "type_line": "Token Creature — Inkling"}
+    cards = (
+        card("s1", "Swords to Plowshares", "sta"),
+        card("e1", "Emeritus of Truce // Swords to Plowshares", "sos",
+             faces=("Emeritus of Truce", "Swords to Plowshares"), parts=(inkling,)),
+    )
+    (cache_dir / "cards").mkdir(exist_ok=True)
+    for c in cards:
+        (cache_dir / "cards" / f"{c['id']}.json").write_text(json.dumps(c))
+    scryfall.invalidate_cache()
+
+    swords = [c["id"] for c in cardinfo.printings_named("Swords to Plowshares")]
+    assert "s1" in swords
+    assert "e1" not in swords
+    assert cardinfo.tokens_for(None, "Swords to Plowshares") == []
+    assert cardinfo.lookup(None, "Swords to Plowshares").image != "https://img/e1"
+    assert [t["name"] for t in cardinfo.tokens_for(None, "Emeritus of Truce")] == ["Inkling"]
+    assert [c["id"] for c in cardinfo.printings_named("Emeritus of Truce // Swords to Plowshares")] == ["e1"]
