@@ -124,9 +124,16 @@ def signed_in(request: Request) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
-def _decks(conn: sqlite3.Connection) -> list[dict]:
+def _importer(conn: sqlite3.Connection, discord_id: str) -> str:
+    """A member's imports are their tracker person's when their Discord is linked to one."""
+    row = conn.execute("SELECT id FROM users WHERE discord_id = ?", (discord_id,)).fetchone()
+    return play.importer(row["id"] if row else None, discord_id)
+
+
+def _decks(conn: sqlite3.Connection, by: str) -> list[dict]:
+    """The owner's decks, after the ones this member imported."""
     owner = auth.deck_owner(conn)
-    return [] if owner is None else play.lobby_decks(conn, owner.id)
+    return [] if owner is None else play.lobby_decks(conn, owner.id, by)
 
 
 def _live(you: str, my_name: str = "") -> tuple[list[dict], set[str]]:
@@ -195,8 +202,11 @@ def _view(
     in_game: set[str],
     problem: str | None,
     guest: bool = False,
+    imported: list[dict] = (),
 ) -> dict:
-    by_id: dict[int | str, dict] = {d["id"]: d for d in decks}
+    # Members' picks include others' imports, which aren't in your list.
+    by_id: dict[int | str, dict] = {imp["id"]: {k: imp.get(k) for k in play.LOBBY_DECK_KEYS} for imp in imported}
+    by_id |= {d["id"]: d for d in decks}
     by_id |= {o["id"]: play.roster_deck(o) for o in roster}
     view = play.lobby_view(
         room, you, by_id.get, decks, roster, problem,
@@ -219,8 +229,9 @@ async def room(request: Request, conn: sqlite3.Connection = Depends(signed_in)):
         return _error(400, "bad_request", "No Activity instance")
     me = request.state.session
     guest = bool(me.get("g"))
-    imported = play.lobby_import(conn, body)
-    decks = _decks(conn)
+    by = _importer(conn, me["d"])
+    imported = play.lobby_import(conn, body, by)
+    decks = _decks(conn, by)
     try:
         roster, problem = play.opponents(), None
     except ServiceError as exc:
@@ -241,7 +252,7 @@ async def room(request: Request, conn: sqlite3.Connection = Depends(signed_in)):
         )
     live, in_game = _live(me["d"], me.get("n", ""))
     with lobbies.LOCK:
-        return _view(room, me["d"], decks, roster, live, in_game, problem, guest=guest)
+        return _view(room, me["d"], decks, roster, live, in_game, problem, guest=guest, imported=play.imported_decks(conn))
 
 
 @router.post("/discord/api/trace")

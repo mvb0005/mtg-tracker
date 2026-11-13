@@ -247,6 +247,23 @@ def test_importing_a_deck_url_adds_and_selects_it(client, discord):
     assert started["started"]["matchId"] == "m1"
 
 
+def test_an_import_is_listed_for_whoever_imported_it(client, discord):
+    matt = _session(client, discord, "111", "Matt")
+    alex = _session(client, discord, "222", "Alex")
+    _room(client, matt)
+    picked = _room(client, alex, importUrl="https://moxfield.com/decks/abc123").json()
+    assert any(d["name"] == "Moxfield Dragons" for d in picked["decks"])
+    view = _room(client, matt).json()
+    assert all(d["name"] != "Moxfield Dragons" for d in view["decks"]), "not Matt's to pick"
+    assert [(m["name"], m["deck"] and m["deck"]["name"]) for m in view["members"]] == [
+        ("Matt", None), ("Alex", "Moxfield Dragons")
+    ]
+    assert "list" not in view["members"][1]["deck"]
+    lobby = client.post("/play/lobby", follow_redirects=False).headers["location"]
+    web = client.post(lobby, json={}).json()
+    assert all(d["name"] != "Moxfield Dragons" for d in web["decks"]), "nor the owner's on the web"
+
+
 def test_a_room_needs_two_seats_and_a_deck(client, discord, db_path):
     matt = _session(client, discord, "111", "Matt")
     assert _room(client, matt, start=True).json()["error"] == "Pick a deck first"

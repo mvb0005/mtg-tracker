@@ -157,8 +157,9 @@ def imported_decks(conn: sqlite3.Connection) -> list[dict]:
     return list(reversed(_IMPORTED.values()))
 
 
-def import_deck_url(conn: sqlite3.Connection, url: str) -> dict:
-    """Imports a Commander deck from a Moxfield, Archidekt, TappedOut or MTGGoldfish URL via the game server."""
+def import_deck_url(conn: sqlite3.Connection, url: str, by: str) -> dict:
+    """Imports a Commander deck from a Moxfield, Archidekt, TappedOut or MTGGoldfish URL via the game server.
+    `by` is who imported it (`importer()`): the deck is listed as theirs only."""
     where = tables.from_env()
     if where is None:
         raise ServiceError("No game server is set up for this tracker")
@@ -181,6 +182,7 @@ def import_deck_url(conn: sqlite3.Connection, url: str) -> dict:
         "pt": raw.get("pt") or "",
         "list": raw["list"],
         "sourceUrl": src,
+        "by": sorted({*(_IMPORTED.get(did) or {}).get("by", ()), by}),
     }
     _IMPORTED[did] = entry
     path = _imported_file(conn)
@@ -470,9 +472,16 @@ def _tracker_decks(conn: sqlite3.Connection, person_id: int) -> list[dict]:
     return out
 
 
-def lobby_decks(conn: sqlite3.Connection, person_id: int) -> list[dict]:
-    """The decks a lobby offers: imported ones, then this person's with a commander."""
-    out = [{k: imp.get(k) for k in LOBBY_DECK_KEYS} for imp in imported_decks(conn)]
+def importer(person_id: int | None = None, discord_id: str | None = None) -> str:
+    """Who an import is listed for: a tracker person, or a Discord member without one."""
+    return f"person:{person_id}" if person_id is not None else f"discord:{discord_id}"
+
+
+def lobby_decks(conn: sqlite3.Connection, person_id: int, by: str | None = None) -> list[dict]:
+    """The decks a lobby offers: the ones `by` imported (the person's own by default), then this person's
+    with a commander. Others' imports stay playable by id (a lobby member's pick) but aren't listed."""
+    by = by or importer(person_id)
+    out = [{k: imp.get(k) for k in LOBBY_DECK_KEYS} for imp in imported_decks(conn) if by in imp.get("by", ())]
     return out + _tracker_decks(conn, person_id)
 
 
@@ -505,13 +514,13 @@ def _picked_deck(conn: sqlite3.Connection, deck_id: int | str | None, roster: li
     return None
 
 
-def lobby_import(conn: sqlite3.Connection, body: dict) -> tuple[int | str | None, str | None]:
+def lobby_import(conn: sqlite3.Connection, body: dict, by: str) -> tuple[int | str | None, str | None]:
     """A poll's {importUrl}: the imported deck's id, or why it couldn't be imported."""
     url = body.get("importUrl")
     if not isinstance(url, str) or not url.strip():
         return None, None
     try:
-        return import_deck_url(conn, url.strip())["id"], None
+        return import_deck_url(conn, url.strip(), by)["id"], None
     except ServiceError as exc:
         return None, str(exc)
 
@@ -615,7 +624,7 @@ async def play_lobby_sync(code: str, request: Request, conn: sqlite3.Connection 
         body = {}
     if not isinstance(body, dict):
         body = {}
-    imported = lobby_import(conn, body)
+    imported = lobby_import(conn, body, importer(person.id))
     decks = lobby_decks(conn, person.id)
     shared, shared_by = shared_decks(conn, person.id)
     try:
