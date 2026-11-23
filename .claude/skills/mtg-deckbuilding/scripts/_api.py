@@ -1,7 +1,7 @@
 """A tiny client for the tracker's JSON API (/api/v1), for these scripts.
 
 Config comes from the environment, then from a .env beside SKILL.md (the
-downloaded skill, with the agent credential from your profile page), else
+downloaded skill, with a token from your profile page), else
 from the repo's gitignored .env
 (parsed, never sourced or executed -- same rules as deploy/minikube.sh's
 env_value: optional `export`, surrounding quotes and whitespace stripped,
@@ -70,7 +70,7 @@ class Config:
 def load_config(environ=None, env_file=None) -> Config:
     """Environment variables win over .env (`env_file`; default the skill
     folder's own .env when there is one -- the downloaded skill, with the
-    agent credential from the profile page beside SKILL.md -- else the repo's)."""
+    token from the profile page beside SKILL.md -- else the repo's)."""
     environ = os.environ if environ is None else environ
     if env_file is not None:
         path = Path(env_file)
@@ -174,7 +174,7 @@ def _setup() -> tuple[httpx.Client, Config]:
     if _config is None:
         _config = load_config()
     if not _config.base_url:
-        raise ApiError(0, "config", "no site set: save the credential file from your profile page as"
+        raise ApiError(0, "config", "no site set: save the token file from your profile page as"
                        f" {SKILL_DIR / '.env'} (or set MTG_BASE_URL and the rest in the environment)")
     if _client is None:
         _client = httpx.Client(base_url=_config.base_url, follow_redirects=False, timeout=90)

@@ -15,17 +15,17 @@ dry run first.
 - **Downloaded copy:** run from this skill's folder as `python3 scripts/<name>.py`. It needs Python 3.10+ and `httpx` (`pip install httpx`). `scripts/mtgtracker/` holds the few tracker modules the scripts import.
 - **Inside the mtgtracker repo:** run from the repo root as `.venv/bin/python .claude/skills/mtg-deckbuilding/scripts/<name>.py`.
 
-**Credentials.** The scripts find the site and the credential in the environment, or else in a `.env` file. They look for that file in this skill's folder first (where a downloaded agent credential goes), then at the repo root.
+**Token.** The scripts find the site and a token in the environment, or else in a `.env` file. They look for that file in this skill's folder first, then at the repo root. "Download the skill with this token" on the profile page puts it there already; a token downloaded alone gets saved there by hand.
 - `MTG_BASE_URL`: the site's address.
-- `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`: the credential.
+- `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`: the token, which the scripts send as Cloudflare Access headers.
 - `MTG_ACT_FOR`: the user you act for.
 
 Never put these on a command line, print them, or paste them into chat.
 
-**Who you act for.** A credential from someone's profile page belongs to that person's own agent, and it acts for them only. Their decks and collection are theirs to change. Friends' decks and copies are read-only views, as they are on the site, and anything aimed at someone else is refused (403).
+**Who you act for.** A token from someone's profile page acts for that person only. Their decks and collection are theirs to change. Friends' decks and copies are read-only views, as they are on the site, and anything aimed at someone else is refused (403).
 
 Check the setup with `python3 scripts/decks.py`, which lists the user's decks with their ids. If it fails:
-- **401, or a sign-in page:** the credential is wrong or was revoked. The person makes a new one on their profile page.
+- **401, or a sign-in page:** the token is wrong or was revoked. The person makes a new one on their profile page.
 - **`config`:** `MTG_BASE_URL` isn't set.
 
 ## 0. Load the context first
