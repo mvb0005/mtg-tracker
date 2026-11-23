@@ -48,7 +48,7 @@
 {% endif %}
 {% endif %}
 <h3>The deckbuilding skill</h3>
-<p class="subtle">What the owner's Claude uses to build and tune decks here: read your deck notes, check a list, price it, see who owns what, post suggestions and apply changes, always with a dry run first. Unzip it into <code>~/.claude/skills/</code>, put your credential file beside its <code>SKILL.md</code> as <code>.env</code>, and install <code>httpx</code> (<code>pip install httpx</code>).</p>
+<p class="subtle">A Claude Code skill for building and tuning your decks here. It reads your deck notes, checks a list against Commander fundamentals, prices it against your budget, sees who owns what, posts suggestions for you to swipe, and applies changes with a dry run first. To install, unzip it into <code>~/.claude/skills/</code> and save your credential file inside it as <code>mtg-deckbuilding/.env</code>. It needs Python 3.10+ with <code>httpx</code> (<code>pip install httpx</code>).</p>
 <p><a class="btn" href="/profile/skill.zip" download>Download the skill</a></p>
 {% endif %}
 {% endblock %}
