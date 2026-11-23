@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from mtgtracker import cardinfo, db
@@ -617,13 +618,20 @@ async def play_lobby_sync(code: str, request: Request, conn: sqlite3.Connection 
     if not lobbies.valid_code(code):
         raise HTTPException(status_code=404, detail="No such lobby")
     person = me(request)
-    you = str(person.id)
     try:
         body = await request.json()
     except ValueError:
         body = {}
     if not isinstance(body, dict):
         body = {}
+    # The rest blocks (a deck import, the opponent roster, starting a table can take many seconds while a
+    # game server pod comes up), so it runs in a worker thread: on the event loop it would stall every
+    # request, including this lobby's own polls, which then can't show "Starting…".
+    return await run_in_threadpool(_lobby_sync, conn, code, person, body)
+
+
+def _lobby_sync(conn: sqlite3.Connection, code: str, person, body: dict) -> dict:
+    you = str(person.id)
     imported = lobby_import(conn, body, importer(person.id))
     decks = lobby_decks(conn, person.id)
     shared, shared_by = shared_decks(conn, person.id)

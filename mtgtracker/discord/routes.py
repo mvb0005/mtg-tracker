@@ -17,6 +17,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import APIRouter, Depends, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from mtgtracker import db, scryfall
@@ -227,7 +228,12 @@ async def room(request: Request, conn: sqlite3.Connection = Depends(signed_in)):
         body = {}
     if not isinstance(body, dict) or not lobbies.valid_instance(str(body.get("instanceId", ""))):
         return _error(400, "bad_request", "No Activity instance")
-    me = request.state.session
+    # Imports, the opponent roster and starting a table block for seconds: off the event loop, so the
+    # room's other polls (and every other request) keep being answered while a game starts.
+    return await run_in_threadpool(_room_sync, conn, request.state.session, body)
+
+
+def _room_sync(conn: sqlite3.Connection, me: dict, body: dict):
     guest = bool(me.get("g"))
     by = _importer(conn, me["d"])
     imported = play.lobby_import(conn, body, by)
