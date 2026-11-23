@@ -42,6 +42,7 @@ class User:
     created_at: str | None = None
     username: str | None = None
     discord_id: str | None = None  # linked Discord account (mtgtracker/discord)
+    agent_of: int | None = None  # a system user acting for this person only (None: anyone)
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,7 @@ class Credential:
     created_at: str
     last_used_at: str | None
     revoked_at: str | None
+    cf_token_id: str | None = None  # the Cloudflare token's id when the app minted it
 
 
 def _user(row: sqlite3.Row | None) -> User | None:
@@ -61,7 +63,7 @@ def _user(row: sqlite3.Row | None) -> User | None:
     return User(id=row["id"], email=row["email"], display_name=row["display_name"],
                 is_admin=bool(row["is_admin"]), signed_in=row["last_seen_at"] is not None,
                 kind=row["kind"], disabled=row["disabled_at"] is not None, created_at=row["created_at"],
-                username=row["username"], discord_id=row["discord_id"])
+                username=row["username"], discord_id=row["discord_id"], agent_of=row["agent_of"])
 
 
 def get(conn: sqlite3.Connection, user_id: int) -> User | None:
@@ -209,19 +211,38 @@ def can_act_for(actor: User, owner: User) -> bool:
 
 # --- system users and their service credentials -----------------------------
 
-def create_system(conn: sqlite3.Connection, display_name: str, *, commit: bool = True) -> User:
-    """An automated actor: no email, never an admin."""
+def create_system(
+    conn: sqlite3.Connection, display_name: str, *, agent_of: int | None = None, commit: bool = True
+) -> User:
+    """An automated actor: no email, never an admin. With `agent_of`, it is
+    that person's agent and may act for them only; without, it may act for
+    anyone (Claude)."""
     display_name = display_name.strip()
     if not display_name:
         raise UserError("give it a name")
+    if agent_of is not None:
+        person = get(conn, agent_of)
+        if person is None or person.kind != "person":
+            raise UserError(f"user {agent_of} isn't a person")
     cur = conn.execute(
-        "INSERT INTO users (email, display_name, is_admin, created_at, kind)"
-        " VALUES (NULL, ?, 0, ?, 'system')",
-        (display_name, datetime.now(UTC).isoformat()),
+        "INSERT INTO users (email, display_name, is_admin, created_at, kind, agent_of)"
+        " VALUES (NULL, ?, 0, ?, 'system', ?)",
+        (display_name, datetime.now(UTC).isoformat(), agent_of),
     )
     if commit:
         conn.commit()
     return get(conn, cur.lastrowid)
+
+
+def agent_for(conn: sqlite3.Connection, person: User, *, commit: bool = True) -> User:
+    """The person's own agent (a system user acting for them only), created
+    the first time it is asked for."""
+    row = conn.execute(
+        "SELECT * FROM users WHERE kind = 'system' AND agent_of = ? ORDER BY id LIMIT 1", (person.id,)
+    ).fetchone()
+    if row is not None:
+        return _user(row)
+    return create_system(conn, f"{person.display_name}'s agent", agent_of=person.id, commit=commit)
 
 
 def _credential(row: sqlite3.Row) -> Credential:
@@ -229,7 +250,8 @@ def _credential(row: sqlite3.Row) -> Credential:
 
 
 def add_credential(
-    conn: sqlite3.Connection, user_id: int, cf_client_id: str, label: str, *, commit: bool = True
+    conn: sqlite3.Connection, user_id: int, cf_client_id: str, label: str, *,
+    cf_token_id: str | None = None, commit: bool = True,
 ) -> Credential:
     """Let a Cloudflare Access service token (by its Client ID) act as this
     system user. Only the Client ID is stored; the secret never is."""
@@ -244,8 +266,9 @@ def add_credential(
     if conn.execute("SELECT 1 FROM service_credentials WHERE cf_client_id = ?", (cf_client_id,)).fetchone():
         raise UserError("that Client ID is already registered")
     cur = conn.execute(
-        "INSERT INTO service_credentials (user_id, cf_client_id, label, created_at) VALUES (?, ?, ?, ?)",
-        (user_id, cf_client_id, label, datetime.now(UTC).isoformat()),
+        "INSERT INTO service_credentials (user_id, cf_client_id, label, created_at, cf_token_id)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (user_id, cf_client_id, label, datetime.now(UTC).isoformat(), cf_token_id),
     )
     if commit:
         conn.commit()
@@ -299,5 +322,14 @@ def set_disabled(conn: sqlite3.Connection, user_id: int, disabled: bool, *, comm
     return get(conn, user_id)
 
 
-def list_credentials(conn: sqlite3.Connection) -> list[Credential]:
-    return [_credential(r) for r in conn.execute("SELECT * FROM service_credentials ORDER BY id")]
+def get_credential(conn: sqlite3.Connection, credential_id: int) -> Credential | None:
+    row = conn.execute("SELECT * FROM service_credentials WHERE id = ?", (credential_id,)).fetchone()
+    return _credential(row) if row is not None else None
+
+
+def list_credentials(conn: sqlite3.Connection, user_id: int | None = None) -> list[Credential]:
+    if user_id is None:
+        rows = conn.execute("SELECT * FROM service_credentials ORDER BY id")
+    else:
+        rows = conn.execute("SELECT * FROM service_credentials WHERE user_id = ? ORDER BY id", (user_id,))
+    return [_credential(r) for r in rows]
