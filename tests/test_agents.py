@@ -124,7 +124,7 @@ def test_a_disabled_person_disables_their_agent(world, friend_agent):
 def test_create_use_and_revoke_with_the_dev_issuer(world):
     friend = _person(world, world["friend"].id)
     page = friend.get("/profile").text
-    assert "Create agent credential" in page
+    assert "Create token" in page
     assert "/profile/skill.zip" in page
     resp = friend.post("/profile/agents")
     assert resp.headers["cache-control"] == "no-store"
@@ -141,12 +141,40 @@ def test_create_use_and_revoke_with_the_dev_issuer(world):
         "SELECT summary_json FROM audit_log WHERE action = 'agent_credential_create'"
     ).fetchone()
     conn.close()
-    assert "Created Agent credential #1" in row["summary_json"]
-    assert "Agent credential #1" in friend.get("/profile").text
+    assert "Created Token #1" in row["summary_json"]
+    assert "Token #1" in friend.get("/profile").text
     done = friend.post(f"/profile/agents/{cred.id}/revoke", follow_redirects=False)
     assert "notice=Revoked" in done.headers["location"]
     assert agent.get("/api/v1/me").status_code == 401
     assert "revoked" in friend.get("/profile").text
+
+
+def test_the_one_time_page_offers_the_skill_with_the_token_inside(world, monkeypatch):
+    import base64
+    import re
+
+    fake = FakeCloudflare()
+    install_transport(monkeypatch, httpx.MockTransport(fake))
+    friend = _person(world, world["friend"].id, issuer=cloudflare.CloudflareIssuer("t", "a"))
+    resp = friend.post("/profile/agents")
+    env = _created_env(resp)
+    assert "CF-Access-Client-Id" in resp.text  # how to use it to get past Cloudflare
+    assert "/api/v1/me" in resp.text
+    href = re.search(r'href="data:application/zip;base64,([^"]+)" download="([^"]+)"', resp.text)
+    assert href.group(2) == skillpack.FILENAME
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(href.group(1)))) as zf:
+        assert zf.read("mtg-deckbuilding/.env").decode() == env
+        assert zf.getinfo("mtg-deckbuilding/.env").external_attr >> 16 == 0o600
+        assert "mtg-deckbuilding/scripts/_api.py" in zf.namelist()
+    # Nothing kept: the plain download still has no token, and the profile doesn't show it.
+    plain = friend.get("/profile/skill.zip").content
+    assert SECRET.encode() not in plain
+    with zipfile.ZipFile(io.BytesIO(plain)) as zf:
+        assert not any(n.endswith(".env") for n in zf.namelist())
+    profile = friend.get("/profile").text
+    assert SECRET not in profile
+    assert "Your tokens" in profile
+    assert "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET" in profile
 
 
 def test_at_most_three_active_credentials(world):
@@ -293,7 +321,7 @@ def test_cross_origin_mint_is_refused(world):
 
 def test_single_mode_has_no_agents(world):
     single = TestClient(create_app(world["db_path"]))
-    assert "Your agent" not in single.get("/profile").text
+    assert "Your tokens" not in single.get("/profile").text
     assert single.post("/profile/agents").status_code == 403
 
 
@@ -301,7 +329,7 @@ def test_without_an_issuer_the_profile_says_so(world):
     friend = _person(world, world["friend"].id, issuer=None)
     page = friend.get("/profile").text
     assert "aren't set up" in page
-    assert "Create agent credential" not in page
+    assert "Create token" not in page
     assert "error=" in friend.post("/profile/agents", follow_redirects=False).headers["location"]
 
 
