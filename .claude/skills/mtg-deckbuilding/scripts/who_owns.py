@@ -1,7 +1,7 @@
 """Who owns each card, and where those copies are -- from the site's API
 (/api/v1/cards/owners), so no database snapshot is needed.
 
-    .venv/bin/python .claude/skills/mtg-deckbuilding/scripts/who_owns.py NAME... | -
+    python3 scripts/who_owns.py NAME... | -
 """
 import sys
 
@@ -26,6 +26,9 @@ def lines(cards: list[dict]) -> list[str]:
 
 
 def main(argv: list[str]) -> None:
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return
     wanted = {key(n): n for _, n in read_names(argv)}
     names = list(wanted.values())
     for i in range(0, len(names), CHUNK):

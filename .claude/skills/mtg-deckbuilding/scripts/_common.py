@@ -1,5 +1,6 @@
-"""Shared helpers for the deckbuilding scripts (run from the repo root with
-.venv/bin/python so `mtgtracker` imports)."""
+"""Shared helpers for the deckbuilding scripts. `mtgtracker` is the tracker
+itself in its repo (run with .venv/bin/python), or the copy vendored beside
+these scripts in the downloaded skill (scripts/mtgtracker/)."""
 import collections
 import gzip
 import json

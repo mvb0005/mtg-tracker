@@ -1,8 +1,8 @@
 """Post card suggestions to a deck's Suggestions page, where the user compares
 each against the card it would replace and accepts or dismisses it.
 
-    .venv/bin/python .claude/skills/mtg-deckbuilding/scripts/suggest.py DECK_ID FILE.json [--dry-run]
-    .venv/bin/python .claude/skills/mtg-deckbuilding/scripts/suggest.py DECK_ID --list
+    python3 scripts/suggest.py DECK_ID FILE.json [--dry-run]
+    python3 scripts/suggest.py DECK_ID --list
 
 FILE.json (or - for stdin) is {"theme": "...", "suggestions": [{"name", "replaces", "reason"}, ...]};
 a per-item "theme" overrides the file's. Prices are looked up on Scryfall
@@ -57,7 +57,7 @@ def show(suggestions: list[dict]) -> None:
 
 
 def main(argv: list[str]) -> None:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("deck_id", type=int)
     ap.add_argument("file", nargs="?")
     ap.add_argument("--list", action="store_true")

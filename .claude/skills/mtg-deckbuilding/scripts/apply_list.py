@@ -2,8 +2,9 @@
 new version, through the JSON API: a dry run first (printed), then the real
 call with expect_version, then a check that the deck matches.
 
-    apply_list.py DECK_ID --target LIST [--note TEXT] [--plan]
-    apply_list.py DECK_ID --pairs PAIRS.json [--note TEXT] [--plan]   # {"adds": [...], "cuts": [...]}
+    python3 scripts/apply_list.py DECK_ID --target LIST [--note TEXT] [--plan]
+    python3 scripts/apply_list.py DECK_ID --pairs PAIRS.json [--note TEXT] [--plan]
+        # PAIRS.json: {"adds": [...], "cuts": [...]}
 
 Adds are queued by name as planned ("to acquire") changes, so nothing is moved
 out of another deck. Each cut removes one entry of this deck's list by name (a

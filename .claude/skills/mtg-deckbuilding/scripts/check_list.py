@@ -1,7 +1,7 @@
 """Check a Commander decklist: count, singleton, color identity, legality,
 approximate slot counts (heuristic, from oracle text), curve, and pips.
 
-    .venv/bin/python .claude/skills/mtg-deckbuilding/scripts/check_list.py LIST [--commander NAME]
+    python3 scripts/check_list.py LIST [--commander NAME]
 """
 import argparse
 import collections
@@ -23,7 +23,7 @@ INTERACT = (r"(destroy|exile|return) (another )?target "
 DEFENSE = r"hexproof|shroud|indestructible|protection from|phase out|can't attack you"
 GRAVE = r"exile .{0,30}graveyard|exile all graveyards|exile each opponent's graveyard"
 
-ap = argparse.ArgumentParser()
+ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
 ap.add_argument("list")
 ap.add_argument("--commander")
 args = ap.parse_args()

@@ -1,13 +1,16 @@
 """Cheapest paper USD printing for each card, the total, and anything over a cap.
 
-    .venv/bin/python .claude/skills/mtg-deckbuilding/scripts/prices.py [--cap 5] NAME...
-    curl -s .../export/shopping.txt | .venv/bin/python .../prices.py --cap 5 -
+    python3 scripts/prices.py [--cap 5] NAME...
+    python3 scripts/decks.py DECK_ID --export shopping | python3 scripts/prices.py --cap 5 -
+
+The first run downloads Scryfall's daily card data (about 80 MB, at most once a
+day) into scripts/.scryfall_cache/bulk/, so pricing 100 cards needs no API calls.
 """
 import argparse
 
 from _common import BASICS, cheapest_usd, read_names, scryfall_client
 
-ap = argparse.ArgumentParser()
+ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
 ap.add_argument("--cap", type=float)
 ap.add_argument("names", nargs="+")
 args = ap.parse_args()
