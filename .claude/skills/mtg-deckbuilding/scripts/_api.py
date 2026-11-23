@@ -1,6 +1,8 @@
 """A tiny client for the tracker's JSON API (/api/v1), for these scripts.
 
-Config comes from the environment, then from the repo's gitignored .env
+Config comes from the environment, then from a .env beside SKILL.md (the
+downloaded skill, with the agent credential from your profile page), else
+from the repo's gitignored .env
 (parsed, never sourced or executed -- same rules as deploy/minikube.sh's
 env_value: optional `export`, surrounding quotes and whitespace stripped,
 last assignment wins):
@@ -31,6 +33,7 @@ from pathlib import Path
 
 import httpx
 
+SKILL_DIR = Path(__file__).resolve().parents[1]
 REPO = Path(__file__).resolve().parents[4]
 DEFAULT_BASE = ""  # no default: set MTG_BASE_URL in .env
 PREFIX = "/api/v1"
@@ -64,9 +67,14 @@ class Config:
 
 
 def load_config(environ=None, env_file=None) -> Config:
-    """Environment variables win over .env (`env_file`, default the repo's)."""
+    """Environment variables win over .env (`env_file`; default the skill
+    folder's own .env when there is one -- the downloaded skill, with the
+    agent credential from the profile page beside SKILL.md -- else the repo's)."""
     environ = os.environ if environ is None else environ
-    path = Path(env_file) if env_file is not None else REPO / ".env"
+    if env_file is not None:
+        path = Path(env_file)
+    else:
+        path = SKILL_DIR / ".env" if (SKILL_DIR / ".env").is_file() else REPO / ".env"
     try:
         text = path.read_text()
     except OSError:

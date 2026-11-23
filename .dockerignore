@@ -3,6 +3,8 @@
 data/
 receipts/
 .claude/
+# ...except the deckbuilding skill, which /profile offers as a download (mtgtracker/skillpack.py).
+!.claude/skills/mtg-deckbuilding/
 .env
 .git/
 .venv/

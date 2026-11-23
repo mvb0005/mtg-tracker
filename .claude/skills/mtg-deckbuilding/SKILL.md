@@ -120,3 +120,11 @@ Keep the notes short and current. Edit stale lines rather than appending forever
 - `scripts/suggest.py DECK_ID FILE.json [--dry-run] [--no-prices] | DECK_ID --list`: post a themed batch of suggestions (prices looked up), or list them with their state.
 - `scripts/apply_list.py DECK_ID (--target LIST | --pairs JSON) [--plan] [--note TEXT]`: diff, dry run (printed), then apply as one version with `expect_version`, and verify.
 - `scripts/_api.py`: the small API client the scripts share (config from the environment or `.env`; `get`/`post`/`put`/`delete`; raises `ApiError`, or `ConfirmRequired` carrying the preview and token). Import it for any other API call.
+
+## Using this skill outside the repo (a friend's agent)
+
+People download this skill from their profile page on the site, along with an agent credential that acts for them only.
+- **Install:** unzip into `~/.claude/skills/`, save the credential file as `~/.claude/skills/mtg-deckbuilding/.env`, and `pip install httpx`. Run the scripts with `python3 scripts/<name>.py` from the skill folder. `scripts/mtgtracker/` holds the few tracker modules they need.
+- **Who you are:** the credential's `MTG_ACT_FOR` is the person's own user id. The agent can't act for anyone else (403), so `who_owns.py` and decks you don't own are read-only views, as on the site.
+- **Owner-only steps:** anything above that uses the local repo (`mtg` CLI commands, `.venv/bin/...`, `pull-db`, deploying) is for the site's owner. Use the JSON API equivalents (deck notes: `GET`/`PUT /api/v1/decks/<id>/notes`).
+- **If the credential leaks or isn't needed,** the person revokes it on their profile page.
