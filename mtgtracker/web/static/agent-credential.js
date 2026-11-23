@@ -1,5 +1,5 @@
-// The one-time agent credential page: Download (a file made here, in the
-// browser -- the secret is never fetched again) and Copy. Without JS the
+// The one-time token page: Download (a file made here, in the browser --
+// the secret is never fetched again) and Copy. Without JS the
 // textarea can still be selected and copied by hand.
 (function () {
   "use strict";
@@ -12,7 +12,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = download.getAttribute("data-agent-download") || "mtgtracker-agent.env";
+      a.download = download.getAttribute("data-agent-download") || "mtgtracker-token.env";
       document.body.appendChild(a);
       a.click();
       a.remove();

@@ -1145,6 +1145,8 @@ body[data-identity] .deck-section-head { border-bottom: 0; padding-bottom: 6px; 
   resize: vertical;
 }
 .export-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 8px; }
+/* A command example (the profile's token instructions): wraps rather than widening the page on a phone. */
+pre.export-text { box-sizing: border-box; margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Deck notes: the owner's context for a deck, shown as written. */
 .deck-notes, .breakdown { font-size: 0.9rem; }
 .deck-notes { margin: 0 0 18px; }

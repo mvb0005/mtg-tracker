@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -61,6 +62,7 @@ def profile(
     read-only. Also their own agent's credentials and the skill download."""
     person = users.get(conn, me(request).id)
     return render(request, "profile.html", person=person, notice=notice, error=error,
+                  site=_public_base(request),
                   agents_shown=request.app.state.auth.mode != "single",
                   agents_ready=request.app.state.agent_issuer is not None,
                   agents_editable=deps.actor(request).kind == "person",
@@ -79,11 +81,12 @@ def _public_base(request: Request) -> str:
 def _agent_env(request: Request, person: users.User, created: agents_service.Created) -> str:
     issued, dev = created.issued, request.app.state.agent_issuer.kind == "dev"
     lines = [
-        f"# mtgtracker agent credential for {person.display_name} (user {person.id}):"
-        f" {created.credential.label}",
-        "# It lets an agent use the site's API as you, and only as you. Keep it private: anyone holding",
-        "# it can act for you. Revoke it on your profile page if it leaks.",
-        "# Put it at ~/.claude/skills/mtg-deckbuilding/.env (from the skill download).",
+        f"# mtgtracker token for {person.display_name} (user {person.id}): {created.credential.label}",
+        "# Send CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET as the CF-Access-Client-Id and",
+        "# CF-Access-Client-Secret headers to get past Cloudflare's sign-in; the site then treats the",
+        "# request as you, and only you. Keep it private: anyone holding it can act for you.",
+        "# Revoke it on your profile page if it leaks. The deckbuilding skill reads this file as",
+        "# ~/.claude/skills/mtg-deckbuilding/.env.",
         f"MTG_BASE_URL={_public_base(request)}",
     ]
     if dev:
@@ -97,7 +100,7 @@ def _agent_env(request: Request, person: users.User, created: agents_service.Cre
 
 @router.post("/profile/agents", response_class=HTMLResponse, dependencies=[Depends(require_person)])
 def agent_credential_create(request: Request, conn: sqlite3.Connection = Depends(get_conn)):
-    """Mint a credential for the person's own agent and show it once."""
+    """Mint a token (a credential of the person's own agent) and show it once."""
     if request.app.state.auth.mode == "single":
         raise HTTPException(status_code=403, detail="Agents need sign-in (not single mode)")
     person = users.get(conn, me(request).id)
@@ -106,8 +109,12 @@ def agent_credential_create(request: Request, conn: sqlite3.Connection = Depends
     except ServiceError as exc:
         return redirect("/profile", error=str(exc))
     request.state.audit_notice = created.notice
+    env_text = _agent_env(request, person, created)
+    # The skill with this token inside, as a link in the page itself: built now, never stored or re-served.
+    bundle = base64.b64encode(skillpack.build(env_text)).decode()
     response = render(request, "agent_credential.html", person=person, credential=created.credential,
-                      env_text=_agent_env(request, person, created), expires_at=created.issued.expires_at)
+                      env_text=env_text, expires_at=created.issued.expires_at, site=_public_base(request),
+                      bundle_href=f"data:application/zip;base64,{bundle}", bundle_name=skillpack.FILENAME)
     response.headers["Cache-Control"] = "no-store"
     return response
 

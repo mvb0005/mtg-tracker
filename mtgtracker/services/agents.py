@@ -1,6 +1,7 @@
-"""A person's own agent credentials (mtgtracker/cloudflare.py mints them).
+"""A person's own API tokens ("Your tokens" on /profile; mtgtracker/cloudflare.py
+mints them). Underneath, each is a service credential of the person's agent.
 
-A person creates a credential on /profile: the app makes a Cloudflare
+A person creates a token on /profile: the app makes a Cloudflare
 service token, registers its Client ID for the person's agent (a system user
 with agent_of = them, so it can act for them only) and shows the secret
 once. It is never stored. Revoking stops it here at once (the app is the
@@ -48,19 +49,19 @@ def create_credential(conn: sqlite3.Connection, issuer: Issuer | None, person: u
     exists once this returns, so the row must too); if the database write
     fails, the token is deleted again."""
     if issuer is None:
-        raise ServiceError("Agent credentials aren't set up on this site")
+        raise ServiceError("Tokens aren't set up on this site")
     if person.kind != "person":
-        raise ServiceError("Only a person can have an agent")
+        raise ServiceError("Only a person can have tokens")
     existing = list_for(conn, person)
     active = [c for c in existing if c.revoked_at is None]
     if len(active) >= MAX_ACTIVE:
-        raise ServiceError(f"You already have {MAX_ACTIVE} active agent credentials; revoke one first")
+        raise ServiceError(f"You already have {MAX_ACTIVE} active tokens; revoke one first")
     number = len(existing) + 1
     try:
         issued = issuer.create(f"mtgtracker agent: user {person.id} #{number}")
     except IssuerError as exc:
         raise UpstreamError(str(exc)) from exc
-    label = f"Agent credential #{number} ({datetime.now(UTC).date().isoformat()})"
+    label = f"Token #{number} ({datetime.now(UTC).date().isoformat()})"
     try:
         agent = users.agent_for(conn, person, commit=False)
         credential = users.add_credential(
@@ -97,7 +98,7 @@ def revoke_credential(
     agent = _agent(conn, person)
     credential = users.get_credential(conn, credential_id)
     if agent is None or credential is None or credential.user_id != agent.id:
-        raise NotFoundError("No such agent credential")
+        raise NotFoundError("No such token")
     if credential.revoked_at is not None:
         return f"{credential.label} was already revoked."
     users.revoke_credential(conn, credential_id)  # commits: dead here before Cloudflare is asked

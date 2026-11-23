@@ -17,12 +17,18 @@
 <p class="subtle">Only an admin can change a sign-in email.</p>
 <p class="deck-meta"><a href="/people/{{ person.id }}">Your page and recent activity</a></p>
 {% if agents_shown %}
-<h2>Your agent</h2>
-<p class="subtle">An agent (your own Claude, say) can use this site's API for you with a credential made here. It acts as you and only as you: your decks and collection, what friends let you see, never anyone's money but yours. Risky actions wait for you to confirm a preview, and everything it does shows in your recent activity.</p>
+<h2>Your tokens</h2>
+<p class="subtle">This site sits behind Cloudflare's sign-in, which wants an email code in a browser. A token lets a script or an AI agent (your own Claude, say) in without one: it acts as you and only you. That covers your decks and collection, and what friends let you see. It never shows anyone's money but yours. Risky actions wait for a preview to be confirmed, and everything a token does shows in your recent activity.</p>
+<h3>Using a token</h3>
+<p class="subtle">A token is two values, a Client ID and a Client Secret. Send both as headers on every request, and Cloudflare lets the request through to the site as you:</p>
+<pre class="export-text">curl -H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" \
+     -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET" \
+     {{ site }}/api/v1/me</pre>
+<p class="subtle">The API lives under <code>/api/v1</code>; <code>/api/v1/openapi.json</code> describes it, and every write takes <code>?dry_run=1</code>. Use HTTPS only. Cloudflare blocks the default user agent of Python's built-in <code>urllib</code> (error 1010), so use <code>httpx</code>, <code>requests</code> or curl, or set your own <code>User-Agent</code>.</p>
 {% if agent_credentials %}
 <div class="table-wrap">
 <table>
-  <thead><tr><th>Credential</th><th>Created</th><th>Last used</th><th>Status</th><th></th></tr></thead>
+  <thead><tr><th>Token</th><th>Created</th><th>Last used</th><th>Status</th><th></th></tr></thead>
   <tbody>
   {% for c in agent_credentials %}
     <tr>
@@ -40,15 +46,15 @@
 {% if agents_editable %}
 {% if agents_ready %}
 <form class="import-form" method="post" action="/profile/agents">
-  <button type="submit" class="primary">Create agent credential</button>
-  <span class="subtle">Shown once, as a file to download. Up to {{ max_agent_credentials }} at a time.</span>
+  <button type="submit" class="primary">Create token</button>
+  <span class="subtle">Shown once, to download. Up to {{ max_agent_credentials }} at a time; revoking one stops it at once.</span>
 </form>
 {% else %}
-<p class="subtle">Agent credentials aren't set up on this site yet. Ask the owner.</p>
+<p class="subtle">Tokens aren't set up on this site yet. Ask the owner.</p>
 {% endif %}
 {% endif %}
 <h3>The deckbuilding skill</h3>
-<p class="subtle">A Claude Code skill for building and tuning your decks here. It reads your deck notes, checks a list against Commander fundamentals, prices it against your budget, sees who owns what, posts suggestions for you to swipe, and applies changes with a dry run first. To install, unzip it into <code>~/.claude/skills/</code> and save your credential file inside it as <code>mtg-deckbuilding/.env</code>. It needs Python 3.10+ with <code>httpx</code> (<code>pip install httpx</code>).</p>
+<p class="subtle">A Claude Code skill for building and tuning your decks here. It reads your deck notes, checks a list against Commander fundamentals, prices it against your budget, sees who owns what, posts suggestions for you to swipe, and applies changes with a dry run first. It uses a token: create one above and download the skill with the token already inside, or download the skill alone here and save your token file in it as <code>mtg-deckbuilding/.env</code>. Unzip it into <code>~/.claude/skills/</code>. It needs Python 3.10+ with <code>httpx</code> (<code>pip install httpx</code>).</p>
 <p><a class="btn" href="/profile/skill.zip" download>Download the skill</a></p>
 {% endif %}
 {% endblock %}
