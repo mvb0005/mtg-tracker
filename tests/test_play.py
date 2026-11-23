@@ -3,6 +3,7 @@ back, usernames and the people list, and importing the game server's old history
 
 import gzip
 import json
+import time
 
 import httpx
 import pytest
@@ -610,3 +611,38 @@ def test_a_lobby_needs_two_seats_and_a_deck(client, forge, db_path):
     assert me["deck"]["name"] == "Reign of Dragons", "unknown deck ids are ignored"
     assert client.get("/play/lobby/not-a-code").status_code == 404
     assert _lobby(client, "not-a-code").status_code == 404
+
+
+def test_a_slow_start_doesnt_stall_the_lobbys_polls(client, forge, monkeypatch):
+    """Starting a table can take many seconds (a game server pod coming up). It runs off the event loop,
+    so the lobby's polls are answered meanwhile and say it's starting, rather than waiting it out."""
+    import asyncio
+
+    from mtgtracker.play import routes as play
+
+    real_start = play.start_table
+
+    def slow_start(*args, **kwargs):
+        time.sleep(1.0)
+        return real_start(*args, **kwargs)
+
+    monkeypatch.setattr(play, "start_table", slow_start)
+    deck_id = _deck(client.app.state.db_path)["id"]
+
+    async def go():
+        transport = httpx.ASGITransport(app=client.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
+            code = (await ac.post("/play/lobby")).headers["location"].rsplit("/", 1)[-1]
+            url = f"/play/lobby/{code}"
+            await ac.post(url, json={"deckId": deck_id, "opponents": ["neyali"]})
+            starting = asyncio.create_task(ac.post(url, json={"start": True}))
+            await asyncio.sleep(0.3)
+            poll = (await asyncio.wait_for(ac.post(url, json={}), timeout=0.6)).json()
+            assert not starting.done()
+            assert poll["starting"] is True
+            assert poll["started"] is None
+            done = (await starting).json()
+            assert done["starting"] is False
+            assert done["started"]["matchId"]
+
+    asyncio.run(go())
