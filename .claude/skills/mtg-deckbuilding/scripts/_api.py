@@ -10,7 +10,8 @@ last assignment wins):
     MTG_BASE_URL             the site, e.g. https://mtg.example.com (required)
     CF_ACCESS_CLIENT_ID      Cloudflare Access service token (both, or neither)
     CF_ACCESS_CLIENT_SECRET
-    MTG_ACT_FOR              the user id the system user acts for (default 1)
+    MTG_ACT_FOR              the user id the system user acts for (default 1; a
+                             person's own agent always acts for that person)
     MTG_DEV_SERVICE          a registered Client ID, for a local `MTG_AUTH=dev` server
 
 Secrets never come from argv, are only ever sent as request headers, and are
@@ -110,6 +111,7 @@ def headers_for(cfg: Config, *, act_for: bool = True) -> dict:
 
 
 _act_for: bool | None = None  # does this server treat us as a system user? (probed once)
+_agent_of: int | None = None  # ...and if it's a person's own agent, whose (the probe says)
 
 
 def _server_wants_act_for(client: httpx.Client, cfg: Config) -> bool:
@@ -118,7 +120,7 @@ def _server_wants_act_for(client: httpx.Client, cfg: Config) -> bool:
     and refuses X-Act-For with 403, so ask /me once without it: a person
     answer means don't send it; "act_for_required" means the server saw a
     system user and needs it."""
-    global _act_for
+    global _act_for, _agent_of
     if _act_for is None:
         probe = headers_for(cfg, act_for=False)
         if "X-Act-For" not in headers_for(cfg):
@@ -131,8 +133,11 @@ def _server_wants_act_for(client: httpx.Client, cfg: Config) -> bool:
             except (httpx.HTTPError, ValueError):
                 body = {}
             code = (body.get("error") or {}).get("code") if isinstance(body, dict) else None
-            person = isinstance(body, dict) and (body.get("actor") or {}).get("kind") == "person"
+            actor = (body.get("actor") or {}) if isinstance(body, dict) else {}
+            person = actor.get("kind") == "person"
             _act_for = not person if code is None else code == "act_for_required"
+            # A person's own agent can act for that person only: use them, whatever MTG_ACT_FOR says.
+            _agent_of = actor.get("agent_of") if isinstance(actor.get("agent_of"), int) else None
     return _act_for
 
 
@@ -140,7 +145,7 @@ class ApiError(Exception):
     """The API refused, or something other than the API answered."""
 
     def __init__(self, status: int, code: str, message: str, body: dict | None = None):
-        super().__init__(f"{status} {code}: {message}")
+        super().__init__(f"{status} {code}: {message}" if status else f"{code}: {message}")
         self.status, self.code, self.message, self.body = status, code, message, body or {}
 
 
@@ -160,8 +165,8 @@ _config: Config | None = None
 def set_client(client: httpx.Client | None, config: Config | None = None) -> None:
     """Use this client (a TestClient in tests) and config instead of the
     environment's."""
-    global _client, _config, _act_for
-    _client, _config, _act_for = client, config, None
+    global _client, _config, _act_for, _agent_of
+    _client, _config, _act_for, _agent_of = client, config, None, None
 
 
 def _setup() -> tuple[httpx.Client, Config]:
@@ -169,7 +174,8 @@ def _setup() -> tuple[httpx.Client, Config]:
     if _config is None:
         _config = load_config()
     if not _config.base_url:
-        raise ApiError(0, "config", "set MTG_BASE_URL (e.g. https://mtg.example.com) in the env or .env")
+        raise ApiError(0, "config", "no site set: save the credential file from your profile page as"
+                       f" {SKILL_DIR / '.env'} (or set MTG_BASE_URL and the rest in the environment)")
     if _client is None:
         _client = httpx.Client(base_url=_config.base_url, follow_redirects=False, timeout=90)
     return _client, _config
@@ -183,6 +189,8 @@ def request(method: str, path: str, *, params=None, json=None, files=None, confi
         params["confirm"] = confirm
     try:
         headers = headers_for(cfg, act_for=_server_wants_act_for(client, cfg))
+        if _agent_of is not None and "X-Act-For" in headers:
+            headers["X-Act-For"] = str(_agent_of)
         resp = client.request(method, PREFIX + path, params=params or None, json=json, files=files,
                               headers=headers)
     except httpx.HTTPError as exc:
@@ -195,7 +203,11 @@ def request(method: str, path: str, *, params=None, json=None, files=None, confi
         return body
     error = body.get("error") if isinstance(body, dict) else None
     if not isinstance(error, dict):  # e.g. a Cloudflare login page or redirect
-        raise ApiError(resp.status_code, "not_api", "the response wasn't the API's JSON")
+        hint = ""
+        if resp.status_code in (302, 303, 401, 403):
+            hint = (" (a sign-in page or redirect: check MTG_BASE_URL and the CF_ACCESS_CLIENT_ID/SECRET"
+                    " pair, and that the credential hasn't been revoked)")
+        raise ApiError(resp.status_code, "not_api", "the response wasn't the API's JSON" + hint)
     cls = ConfirmRequired if resp.status_code == 409 and "confirm" in body else ApiError
     raise cls(resp.status_code, str(error.get("code")), str(error.get("message")), body)
 
