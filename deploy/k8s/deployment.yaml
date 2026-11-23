@@ -89,6 +89,15 @@ spec:
                   optional: true
             - name: DISCORD_GUILD_ID
               value: "616087028823621642"
+            # People's own agent credentials (mtgtracker/cloudflare.py): an API token limited to
+            # "Access: Service Tokens > Edit", from the Secret cloudflare-api (key token; never committed,
+            # written by `deploy/minikube.sh agents-secret`). CF_ACCOUNT_ID comes from mtgtracker-auth.
+            - name: CF_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: cloudflare-api
+                  key: token
+                  optional: true
           ports:
             - name: http
               containerPort: 8000

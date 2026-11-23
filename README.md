@@ -60,6 +60,20 @@ hostname in the Zero Trust dashboard; nothing in the app needs to change.
 `deploy/minikube.sh tunnel-down` stops the connector and deletes the token.
 The tunnel only runs while minikube does.
 
+### Letting people's own agents in (optional)
+
+With sign-in on (`MTG_AUTH=cloudflare`), anyone can create a credential for
+their own agent on their profile page. That agent acts for them only. They can
+also download the deckbuilding skill there. To turn the credential button on:
+
+1. In Cloudflare, under **My Profile → API Tokens**, create a custom token
+   with only **Account → Access: Service Tokens → Edit**, for your account.
+2. Put it in `.env` as `CF_API_TOKEN=`, add `CF_ACCOUNT_ID=`, then run
+   `deploy/minikube.sh agents-secret` and `deploy/minikube.sh up`.
+3. In the Access application, change the Service Auth policy to include
+   **Any Access Service Token**. The app checks every Client ID against its
+   own list, so tokens it didn't register still get the 401 page.
+
 The cluster keeps its own copy of the database on a persistent volume,
 separate from the local `data/mtgtracker.db`. Printings you pick in the UI and
 orders added with `import` land in the cluster copy. Run `pull-db` before

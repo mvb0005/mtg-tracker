@@ -11,6 +11,7 @@
 #   deploy/minikube.sh forward [PORT]     port-forward the UI to http://127.0.0.1:PORT (default 8000), reconnecting across redeploys
 #   deploy/minikube.sh tunnel             expose the app via Cloudflare Tunnel (token from stdin, .env, or a prompt)
 #   deploy/minikube.sh tunnel-down        stop the tunnel connector and delete its token
+#   deploy/minikube.sh agents-secret      store the Cloudflare API token that mints people's agent credentials (stdin, .env CF_API_TOKEN, or a prompt)
 #   deploy/minikube.sh down               delete the app but keep the data volume
 #   deploy/minikube.sh destroy            delete everything, including the data volume
 set -euo pipefail
@@ -52,7 +53,7 @@ pod() {
 # Checked here so a bad value fails the deploy instead of crash-looping the
 # pod. None of these are secrets (the AUD is an identifier, not a key).
 apply_auth_config() {
-  local mode domain aud owner current
+  local mode domain aud owner account current
   # No .env (a fresh checkout, another clone): keep whatever the cluster has. Rebuilding it from nothing
   # would quietly turn sign-in off (single) on a site that has it on.
   if [[ ! -f .env ]]; then
@@ -66,6 +67,7 @@ apply_auth_config() {
   domain=$(env_value CF_ACCESS_TEAM_DOMAIN)
   aud=$(env_value CF_ACCESS_AUD)
   owner=$(env_value MTG_OWNER_EMAIL)
+  account=$(env_value CF_ACCOUNT_ID)  # for minting agent credentials (with the cloudflare-api Secret)
   case "$mode" in
     single) ;;
     cloudflare)
@@ -86,6 +88,7 @@ apply_auth_config() {
     --from-literal=CF_ACCESS_TEAM_DOMAIN="$domain" \
     --from-literal=CF_ACCESS_AUD="$aud" \
     --from-literal=MTG_OWNER_EMAIL="$owner" \
+    --from-literal=CF_ACCOUNT_ID="$account" \
     --dry-run=client -o yaml | "${KUBECTL[@]}" apply -f -
   echo "auth: $mode"
 }
@@ -275,6 +278,34 @@ cmd_tunnel() {
   echo "Tunnel connector running. Check it with: kubectl -n $NS logs deploy/cloudflared"
 }
 
+cmd_agents_secret() {
+  # The API token (Account > Access: Service Tokens > Edit, nothing else) lets the app create and
+  # delete the service tokens people download for their own agents (mtgtracker/cloudflare.py).
+  # Like the tunnel token: stdin, .env, or a hidden prompt; never argv or a tracked file.
+  local token=""
+  if [[ ! -t 0 ]]; then
+    read -r token || true
+  fi
+  if [[ -z $token ]]; then
+    token=$(env_value CF_API_TOKEN)
+  fi
+  if [[ -z $token && -t 0 ]]; then
+    read -rsp "Cloudflare API token (Access: Service Tokens edit): " token
+    echo
+  fi
+  if [[ -z $token ]]; then
+    echo "no token given. Set CF_API_TOKEN in .env, pipe it in, or run this in a terminal." >&2
+    exit 1
+  fi
+  printf '%s' "$token" \
+    | "${KUBECTL[@]}" create secret generic cloudflare-api --from-file=token=/dev/stdin \
+      --dry-run=client -o yaml \
+    | "${KUBECTL_BASE[@]}" apply -f -
+  unset token
+  [[ -n $(env_value CF_ACCOUNT_ID) ]] || echo "warning: no CF_ACCOUNT_ID in .env; agent credentials stay off" >&2
+  echo "Stored. Run 'deploy/minikube.sh up' (or a rollout restart) so the app picks it up."
+}
+
 cmd_tunnel_down() {
   "${KUBECTL_BASE[@]}" delete -k deploy/k8s/tunnel --ignore-not-found
   "${KUBECTL[@]}" delete secret cloudflared-token --ignore-not-found
@@ -298,6 +329,7 @@ case ${1:-} in
   import) shift; cmd_import "$@" ;;
   forward) shift; cmd_forward "$@" ;;
   tunnel) cmd_tunnel ;;
+  agents-secret) cmd_agents_secret ;;
   tunnel-down) cmd_tunnel_down ;;
   down) cmd_down ;;
   destroy) cmd_destroy ;;
