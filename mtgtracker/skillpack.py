@@ -3,9 +3,11 @@
 /profile offers .claude/skills/mtg-deckbuilding as a zip that runs outside
 this repo: SKILL.md and scripts/, plus the few tracker modules the scripts
 import (stdlib + httpx only) vendored as scripts/mtgtracker/. Unzip it into
-~/.claude/skills/ and put the agent credential's .env beside SKILL.md.
+~/.claude/skills/ and put the token's .env beside SKILL.md.
 
-Only the listed files go in: never a .env, caches or bytecode.
+Only the listed files go in, never caches or bytecode, and a .env only when
+build() is given one: the one-time page right after a token is created offers
+the skill with that token inside, built in memory and never stored.
 """
 
 from __future__ import annotations
@@ -24,8 +26,9 @@ VENDORED = ("scryfall.py", "money.py", "importers/decklist_text.py")
 _STAMP = (2026, 1, 1, 0, 0, 0)  # fixed timestamps: the same files make the same zip
 
 
-def files() -> list[tuple[str, bytes]]:
-    """(path inside the zip, content) for everything that goes in."""
+def files(env_text: str | None = None) -> list[tuple[str, bytes]]:
+    """(path inside the zip, content) for everything that goes in, plus
+    mtg-deckbuilding/.env when `env_text` is given."""
     if not (SKILL_DIR / "SKILL.md").is_file():
         raise FileNotFoundError(f"the skill isn't at {SKILL_DIR}")
     out = [(f"{NAME}/SKILL.md", (SKILL_DIR / "SKILL.md").read_bytes())]
@@ -36,15 +39,17 @@ def files() -> list[tuple[str, bytes]]:
     out.append((f"{vendored}/importers/__init__.py", b""))
     for rel in VENDORED:
         out.append((f"{vendored}/{rel}", (PACKAGE / rel).read_bytes()))
+    if env_text is not None:
+        out.append((f"{NAME}/.env", env_text.encode()))
     return out
 
 
-def build() -> bytes:
+def build(env_text: str | None = None) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-        for name, data in files():
+        for name, data in files(env_text):
             info = zipfile.ZipInfo(name, date_time=_STAMP)
             info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = 0o644 << 16
+            info.external_attr = (0o600 if name.endswith("/.env") else 0o644) << 16
             zf.writestr(info, data)
     return buffer.getvalue()
