@@ -8,7 +8,7 @@ import httpx
 
 from mtgtracker import users
 from mtgtracker.importers import collection_csv
-from mtgtracker.services import NotFoundError, ServiceError, UpstreamError
+from mtgtracker.services import NotFoundError, ServiceError, UpstreamError, agents
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 TOO_BIG = "That file is too big (5 MB at most)"
@@ -117,12 +117,15 @@ def add_credential(conn: sqlite3.Connection, user_id: int, cf_client_id: str, la
     return f"Added credential {cred.label}."
 
 
-def revoke_credential(conn: sqlite3.Connection, credential_id: int) -> str:
+def revoke_credential(conn: sqlite3.Connection, credential_id: int, issuer=None) -> str:
+    """Revoke any credential (admin). One the app minted at Cloudflare is
+    deleted there too when `issuer` is given."""
     try:
         users.revoke_credential(conn, credential_id)
     except users.UserError as exc:
         raise ServiceError(str(exc)) from exc
-    return "Credential revoked."
+    credential = users.get_credential(conn, credential_id)
+    return "Credential revoked." + (agents.revoke_token(issuer, credential) if credential else "")
 
 
 def set_system_disabled(conn: sqlite3.Connection, user_id: int, disabled: bool) -> str:

@@ -26,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 
-from mtgtracker import confirm, db
+from mtgtracker import cloudflare, confirm, db
 from mtgtracker.cardinfo import BASIC_LAND_NAMES, SECTION_ORDER
 from mtgtracker.discord import routes as discord_routes
 from mtgtracker.money import format_cents
@@ -127,10 +127,16 @@ templates.env.globals["mana_values"] = filters.MANA_VALUES
 templates.env.globals["color_modes"] = filters.COLOR_MODES
 
 
-def create_app(db_path: str | Path, *, auth: AuthConfig | None = None, jwks_client=None) -> FastAPI:
+_ENV = object()  # create_app's "read it from the environment" default
+
+
+def create_app(
+    db_path: str | Path, *, auth: AuthConfig | None = None, jwks_client=None, agent_issuer=_ENV
+) -> FastAPI:
     """The web app over db_path. `auth` defaults to AuthConfig.from_env()
     (MTG_AUTH etc.); tests pass one, plus a fake `jwks_client` for
-    cloudflare mode."""
+    cloudflare mode, and may pass an `agent_issuer` (default: from the
+    environment, see cloudflare.issuer_from_env)."""
     auth = auth or AuthConfig.from_env()
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -144,6 +150,8 @@ def create_app(db_path: str | Path, *, auth: AuthConfig | None = None, jwks_clie
     app.state.auth = auth
     app.state.verifier = AccessVerifier(auth, jwks_client) if auth.mode == "cloudflare" else None
     app.state.templates = templates
+    # Mints people's own agent credentials (mtgtracker/cloudflare.py); None when not set up.
+    app.state.agent_issuer = cloudflare.issuer_from_env(auth.mode) if agent_issuer is _ENV else agent_issuer
     # Signs the confirm tokens system actors need for risky actions
     # (mtgtracker/confirm.py). Random per start unless MTG_CONFIRM_SECRET is set.
     secret = os.environ.get("MTG_CONFIRM_SECRET", "")
