@@ -5,11 +5,12 @@ from __future__ import annotations
 import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 
-from mtgtracker import audit, users
+from mtgtracker import audit, skillpack, users
 from mtgtracker.confirm import risky
-from mtgtracker.services import ServiceError
+from mtgtracker.services import NotFoundError, ServiceError
+from mtgtracker.services import agents as agents_service
 from mtgtracker.services import people as people_service
 from mtgtracker.web import deps, queries
 from mtgtracker.web.deps import (
@@ -43,7 +44,8 @@ def people(
     if may_manage_system(request):
         credentials = users.list_credentials(conn)
         system = [
-            {"user": u, "credentials": [c for c in credentials if c.user_id == u.id]}
+            {"user": u, "credentials": [c for c in credentials if c.user_id == u.id],
+             "agent_of_name": (users.get(conn, u.agent_of).display_name if u.agent_of else None)}
             for u in users.list_users(conn, "system")
         ]
     return render(request, "people.html", people=rows, notice=notice, error=error,
@@ -55,9 +57,84 @@ def people(
 def profile(
     request: Request, notice: str = "", error: str = "", conn: sqlite3.Connection = Depends(get_conn)
 ):
-    """The signed-in person's own profile: edit the display name; the rest is read-only."""
-    return render(request, "profile.html", person=users.get(conn, me(request).id),
-                  notice=notice, error=error)
+    """The signed-in person's own profile: edit the display name; the rest is
+    read-only. Also their own agent's credentials and the skill download."""
+    person = users.get(conn, me(request).id)
+    return render(request, "profile.html", person=person, notice=notice, error=error,
+                  agents_shown=request.app.state.auth.mode != "single",
+                  agents_ready=request.app.state.agent_issuer is not None,
+                  agents_editable=deps.actor(request).kind == "person",
+                  agent_credentials=agents_service.list_for(conn, person),
+                  max_agent_credentials=agents_service.MAX_ACTIVE)
+
+
+def _public_base(request: Request) -> str:
+    """The site's address as the person's browser sees it (behind the tunnel
+    the app itself is plain HTTP, but the public site is HTTPS)."""
+    if request.app.state.auth.mode == "cloudflare":
+        return f"https://{request.headers.get('host', '')}"
+    return str(request.base_url).rstrip("/")
+
+
+def _agent_env(request: Request, person: users.User, created: agents_service.Created) -> str:
+    issued, dev = created.issued, request.app.state.agent_issuer.kind == "dev"
+    lines = [
+        f"# mtgtracker agent credential for {person.display_name} (user {person.id}):"
+        f" {created.credential.label}",
+        "# It lets an agent use the site's API as you, and only as you. Keep it private: anyone holding",
+        "# it can act for you. Revoke it on your profile page if it leaks.",
+        "# Put it at ~/.claude/skills/mtg-deckbuilding/.env (from the skill download).",
+        f"MTG_BASE_URL={_public_base(request)}",
+    ]
+    if dev:
+        lines.append(f"MTG_DEV_SERVICE={issued.client_id}")
+    else:
+        lines += [f"CF_ACCESS_CLIENT_ID={issued.client_id}",
+                  f"CF_ACCESS_CLIENT_SECRET={issued.client_secret}"]
+    lines.append(f"MTG_ACT_FOR={person.id}")
+    return "\n".join(lines) + "\n"
+
+
+@router.post("/profile/agents", response_class=HTMLResponse, dependencies=[Depends(require_person)])
+def agent_credential_create(request: Request, conn: sqlite3.Connection = Depends(get_conn)):
+    """Mint a credential for the person's own agent and show it once."""
+    if request.app.state.auth.mode == "single":
+        raise HTTPException(status_code=403, detail="Agents need sign-in (not single mode)")
+    person = users.get(conn, me(request).id)
+    try:
+        created = agents_service.create_credential(conn, request.app.state.agent_issuer, person)
+    except ServiceError as exc:
+        return redirect("/profile", error=str(exc))
+    request.state.audit_notice = created.notice
+    response = render(request, "agent_credential.html", person=person, credential=created.credential,
+                      env_text=_agent_env(request, person, created), expires_at=created.issued.expires_at)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@router.post("/profile/agents/{credential_id}/revoke", dependencies=[Depends(require_person)])
+def agent_credential_revoke(
+    credential_id: int, request: Request, conn: sqlite3.Connection = Depends(get_conn)
+):
+    try:
+        notice = agents_service.revoke_credential(
+            conn, request.app.state.agent_issuer, me(request), credential_id
+        )
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ServiceError as exc:
+        return redirect("/profile", error=str(exc))
+    request.state.audit_notice = notice
+    return redirect("/profile", notice=notice)
+
+
+@router.get("/profile/skill.zip")
+def skill_download():
+    """The deckbuilding skill, packaged to run outside this repo (no secrets in it)."""
+    return Response(
+        skillpack.build(), media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{skillpack.FILENAME}"'},
+    )
 
 
 @router.post("/profile")
@@ -165,7 +242,8 @@ async def system_credential_add(
 def system_credential_revoke(
     credential_id: int, request: Request, conn: sqlite3.Connection = Depends(get_conn)
 ):
-    return _system_admin(request, conn, lambda: people_service.revoke_credential(conn, credential_id))
+    return _system_admin(request, conn, lambda: people_service.revoke_credential(
+        conn, credential_id, request.app.state.agent_issuer))
 
 
 @router.post("/system-users/{user_id}/disable", dependencies=[Depends(require_person)])

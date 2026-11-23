@@ -16,4 +16,39 @@
 </ul>
 <p class="subtle">Only an admin can change a sign-in email.</p>
 <p class="deck-meta"><a href="/people/{{ person.id }}">Your page and recent activity</a></p>
+{% if agents_shown %}
+<h2>Your agent</h2>
+<p class="subtle">An agent (your own Claude, say) can use this site's API for you with a credential made here. It acts as you and only as you: your decks and collection, what friends let you see, never anyone's money but yours. Risky actions wait for you to confirm a preview, and everything it does shows in your recent activity.</p>
+{% if agent_credentials %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Credential</th><th>Created</th><th>Last used</th><th>Status</th><th></th></tr></thead>
+  <tbody>
+  {% for c in agent_credentials %}
+    <tr>
+      <td class="name">{{ c.label }}</td>
+      <td>{{ c.created_at[:10] }}</td>
+      <td>{{ c.last_used_at[:16].replace("T", " ") if c.last_used_at else "never" }}</td>
+      <td>{% if c.revoked_at %}<span class="tag">revoked {{ c.revoked_at[:10] }}</span>{% else %}active{% endif %}</td>
+      <td>{% if not c.revoked_at and agents_editable %}<form method="post" action="/profile/agents/{{ c.id }}/revoke"><button type="submit">Revoke</button></form>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% if agents_editable %}
+{% if agents_ready %}
+<form class="import-form" method="post" action="/profile/agents">
+  <button type="submit" class="primary">Create agent credential</button>
+  <span class="subtle">Shown once, as a file to download. Up to {{ max_agent_credentials }} at a time.</span>
+</form>
+{% else %}
+<p class="subtle">Agent credentials aren't set up on this site yet. Ask the owner.</p>
+{% endif %}
+{% endif %}
+<h3>The deckbuilding skill</h3>
+<p class="subtle">What the owner's Claude uses to build and tune decks here: read your deck notes, check a list, price it, see who owns what, post suggestions and apply changes, always with a dry run first. Unzip it into <code>~/.claude/skills/</code>, put your credential file beside its <code>SKILL.md</code> as <code>.env</code>, and install <code>httpx</code> (<code>pip install httpx</code>).</p>
+<p><a class="btn" href="/profile/skill.zip" download>Download the skill</a></p>
+{% endif %}
 {% endblock %}
