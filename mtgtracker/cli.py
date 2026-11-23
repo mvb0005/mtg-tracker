@@ -57,15 +57,19 @@ def add_user(
 @app.command("add-system-user")
 def add_system_user(
     name: str = typer.Argument(..., help="Display name, e.g. Claude"),
+    for_user: int | None = typer.Option(
+        None, "--for", help="Make it this person's agent: it may act for them only (default: anyone)"
+    ),
     db_path: Path = typer.Option(DEFAULT_DB_PATH, "--db", help="SQLite database path"),
 ):
     """Add a system user (an automated actor with no email that acts for people)."""
     conn = _connect(db_path)
     try:
-        user = users.create_system(conn, name)
+        user = users.create_system(conn, name, agent_of=for_user)
     except users.UserError as exc:
         raise typer.BadParameter(str(exc)) from exc
-    typer.echo(f"Added system user {user.id}: {user.display_name}")
+    scope = f"acts for user {user.agent_of} only" if user.agent_of else "acts for anyone"
+    typer.echo(f"Added system user {user.id}: {user.display_name} ({scope})")
 
 
 @app.command("add-credential")

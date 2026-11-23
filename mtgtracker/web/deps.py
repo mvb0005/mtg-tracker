@@ -223,8 +223,10 @@ def may_act_for(request: Request, person: users.User) -> bool:
     principal = me(request)
     if person.id == principal.id:
         return True
-    if actor(request).kind == "system":  # carte blanche: it could act for them anyway
-        return not person.disabled
+    if actor(request).kind == "system":
+        if actor(request).agent_of is not None:  # a person's own agent: only for them (above)
+            return False
+        return not person.disabled  # carte blanche: it could act for them anyway
     return request.app.state.auth.mode in ("dev", "cloudflare") and users.can_act_for(principal, person)
 
 

@@ -35,8 +35,11 @@ class ApiError(Exception):
 
 
 def user_json(user: users.User) -> dict:
-    return {"id": user.id, "name": user.display_name, "username": user.username, "kind": user.kind,
-            "is_admin": user.is_admin}
+    out = {"id": user.id, "name": user.display_name, "username": user.username, "kind": user.kind,
+           "is_admin": user.is_admin}
+    if user.kind == "system":
+        out["agent_of"] = user.agent_of  # None: may act for anyone
+    return out
 
 
 def write(

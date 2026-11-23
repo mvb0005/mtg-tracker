@@ -137,21 +137,30 @@ def _service(conn: sqlite3.Connection, client_id: str) -> User:
 def _principal_for(conn: sqlite3.Connection, actor: User, act_for: str | None) -> User:
     """Who the request acts for: the actor itself for a person; the
     X-Act-For user for a system actor (carte blanche over any enabled
-    person -- the owner guards then apply to that person)."""
+    person -- the owner guards then apply to that person). A person's own
+    agent (agent_of set) acts for that person only, who is also the default
+    when X-Act-For is missing."""
     if actor.kind != "system":
         if act_for is not None:
             raise ActForError(403, "forbidden", "X-Act-For is for system users", as_json=False)
         return actor
     if act_for is None:
-        raise ActForError(
-            400, "act_for_required", "system requests must say who they act for (X-Act-For)", as_json=True
-        )
+        if actor.agent_of is not None:  # a person's own agent: it acts for them
+            act_for = str(actor.agent_of)
+        else:
+            raise ActForError(
+                400, "act_for_required", "system requests must say who they act for (X-Act-For)", as_json=True
+            )
     valid = act_for.isascii() and act_for.isdecimal() and len(act_for) <= 12  # no overflowing ids
     target = users.get(conn, int(act_for)) if valid else None
     if target is None:
         raise ActForError(400, "bad_act_for", "X-Act-For must be the id of an existing user", as_json=True)
     if target.kind != "person":
         raise ActForError(403, "forbidden", "a system user can't act for another system user", as_json=True)
+    if actor.agent_of is not None and target.id != actor.agent_of:
+        owner = users.get(conn, actor.agent_of)
+        name = owner.display_name if owner else f"user {actor.agent_of}"
+        raise ActForError(403, "forbidden", f"this agent acts only for {name}", as_json=True)
     if target.disabled:
         raise ActForError(403, "forbidden", f"{target.display_name} is disabled", as_json=True)
     return target
