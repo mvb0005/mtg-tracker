@@ -148,7 +148,8 @@ def test_leaders_and_a_card_carries_only_its_own_record(db_path):
     text = page.text
     assert text.index("Black Lotus") < text.index("Lathliss, Dragon Queen")
     assert "Lightning Bolt" in text
-    assert "99" not in text
+    # Someone else's record. Not just any "99": the stylesheet's content hash can contain one.
+    assert '<td class="num">99</td>' not in text
     assert "Rebellion Rising" in text
     assert text.index("Black Lotus") < text.index("Rebellion Rising")
     own = {"damage": 12, "kills": 2, "games": 3}
@@ -170,7 +171,7 @@ def test_leaders_and_a_card_carries_only_its_own_record(db_path):
     friend_stats = other.get("/play/stats").text
     assert "Black Lotus" not in friend_stats
     assert "Rebellion Rising" in friend_stats
-    assert "99" not in friend_stats
+    assert '<td class="num">99</td>' not in friend_stats
     friend_cards = other.get("/people/1/cards")
     assert friend_cards.status_code == 200
     assert all(record is None for record in _panel_records(friend_cards.text, "Lathliss, Dragon Queen"))
