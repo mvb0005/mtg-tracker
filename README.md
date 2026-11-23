@@ -69,10 +69,13 @@ also download the deckbuilding skill there. To turn the credential button on:
 1. In Cloudflare, under **My Profile → API Tokens**, create a custom token
    with only **Account → Access: Service Tokens → Edit**, for your account.
 2. Put it in `.env` as `CF_API_TOKEN=`, add `CF_ACCOUNT_ID=`, then run
-   `deploy/minikube.sh agents-secret` and `deploy/minikube.sh up`.
-3. In the Access application, change the Service Auth policy to include
-   **Any Access Service Token**. The app checks every Client ID against its
-   own list, so tokens it didn't register still get the 401 page.
+   `deploy/minikube.sh agents-secret`. Both go in the `cloudflare-api` Secret.
+   Then run `deploy/minikube.sh up`, or a rollout restart.
+3. In **this app's** Access application, change the Service Auth policy to
+   include **Any Access Service Token**. The app checks every Client ID
+   against its own list, so tokens it didn't register still get the 401 page.
+   Service tokens belong to the whole account, so don't use that selector on
+   other Access apps: they would admit a friend's token too.
 
 The cluster keeps its own copy of the database on a persistent volume,
 separate from the local `data/mtgtracker.db`. Printings you pick in the UI and

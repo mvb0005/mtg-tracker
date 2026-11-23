@@ -53,7 +53,7 @@ pod() {
 # Checked here so a bad value fails the deploy instead of crash-looping the
 # pod. None of these are secrets (the AUD is an identifier, not a key).
 apply_auth_config() {
-  local mode domain aud owner account current
+  local mode domain aud owner current
   # No .env (a fresh checkout, another clone): keep whatever the cluster has. Rebuilding it from nothing
   # would quietly turn sign-in off (single) on a site that has it on.
   if [[ ! -f .env ]]; then
@@ -67,7 +67,6 @@ apply_auth_config() {
   domain=$(env_value CF_ACCESS_TEAM_DOMAIN)
   aud=$(env_value CF_ACCESS_AUD)
   owner=$(env_value MTG_OWNER_EMAIL)
-  account=$(env_value CF_ACCOUNT_ID)  # for minting agent credentials (with the cloudflare-api Secret)
   case "$mode" in
     single) ;;
     cloudflare)
@@ -88,7 +87,6 @@ apply_auth_config() {
     --from-literal=CF_ACCESS_TEAM_DOMAIN="$domain" \
     --from-literal=CF_ACCESS_AUD="$aud" \
     --from-literal=MTG_OWNER_EMAIL="$owner" \
-    --from-literal=CF_ACCOUNT_ID="$account" \
     --dry-run=client -o yaml | "${KUBECTL[@]}" apply -f -
   echo "auth: $mode"
 }
@@ -297,12 +295,22 @@ cmd_agents_secret() {
     echo "no token given. Set CF_API_TOKEN in .env, pipe it in, or run this in a terminal." >&2
     exit 1
   fi
+  # The account id goes in the same Secret, so it reaches the pod whichever clone runs `up`
+  # (apply_auth_config keeps the cluster's ConfigMap when there's no .env).
+  local account
+  account=$(env_value CF_ACCOUNT_ID)
+  if [[ -z $account && -t 0 ]]; then
+    read -rp "Cloudflare account id: " account
+  fi
+  if [[ -z $account ]]; then
+    echo "no account id. Set CF_ACCOUNT_ID in .env, or run this in a terminal." >&2
+    exit 1
+  fi
   printf '%s' "$token" \
     | "${KUBECTL[@]}" create secret generic cloudflare-api --from-file=token=/dev/stdin \
-      --dry-run=client -o yaml \
+      --from-literal=accountId="$account" --dry-run=client -o yaml \
     | "${KUBECTL_BASE[@]}" apply -f -
   unset token
-  [[ -n $(env_value CF_ACCOUNT_ID) ]] || echo "warning: no CF_ACCOUNT_ID in .env; agent credentials stay off" >&2
   echo "Stored. Run 'deploy/minikube.sh up' (or a rollout restart) so the app picks it up."
 }
 

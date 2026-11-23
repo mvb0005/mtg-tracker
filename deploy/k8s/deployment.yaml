@@ -91,12 +91,18 @@ spec:
               value: "616087028823621642"
             # People's own agent credentials (mtgtracker/cloudflare.py): an API token limited to
             # "Access: Service Tokens > Edit", from the Secret cloudflare-api (key token; never committed,
-            # written by `deploy/minikube.sh agents-secret`). CF_ACCOUNT_ID comes from mtgtracker-auth.
+            # written by `deploy/minikube.sh agents-secret`), and the account it belongs to (key accountId).
             - name: CF_API_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: cloudflare-api
                   key: token
+                  optional: true
+            - name: CF_ACCOUNT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: cloudflare-api
+                  key: accountId
                   optional: true
           ports:
             - name: http
