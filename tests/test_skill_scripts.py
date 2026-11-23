@@ -13,6 +13,9 @@ sys.path.insert(0, str(SCRIPTS))
 
 import _api  # noqa: E402
 import apply_list  # noqa: E402
+import cards  # noqa: E402
+import decks  # noqa: E402
+import search  # noqa: E402
 import suggest  # noqa: E402
 import who_owns  # noqa: E402
 
@@ -328,3 +331,120 @@ def test_prices_come_from_the_bulk_index_full_names_first(monkeypatch, cache_dir
     # Saved under bulk/, never in the cache root that cached_cards() reads.
     assert (cache_dir / "bulk" / "prices.json").exists()
     assert not list((cache_dir / "bulk").glob("*.part"))
+
+
+# --- decks.py, cards.py, search.py --------------------------------------------------------------
+
+def test_decks_lists_shows_exports_and_sets_notes(world, tmp_path, capsys):  # noqa: F811
+    _use(system(world), world)
+    keen = world["keen"]
+    decks.main([])
+    listing = capsys.readouterr().out
+    assert f"{keen:>4}  Keen Engineering  [Sai, Master Thopterist]  v1  (100 on list" in listing
+    notes = tmp_path / "notes.txt"
+    notes.write_text("PLAN\nArtifacts.\n")
+    decks.main([str(keen), "--set-notes", str(notes)])
+    decks.main([str(keen)])
+    out = capsys.readouterr().out
+    assert "Keen Engineering (deck " in out
+    assert "NOTES\nPLAN\nArtifacts." in out
+    decks.main([str(keen), "--export", "decklist"])
+    assert capsys.readouterr().out.startswith("Commander\n")
+    # A friend's deck: visible, but its notes are private.
+    decks.main([str(world["friend_deck"])])
+    assert "(notes are private to the deck's owner)" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        decks.main(["--export", "decklist"])  # needs a deck
+
+
+def test_an_agent_credential_acts_for_its_person_whatever_mtg_act_for_says(world, capsys):  # noqa: F811
+    from fastapi.testclient import TestClient
+
+    from mtgtracker import db, users
+    from mtgtracker.web.app import create_app
+    from mtgtracker.web.auth import AuthConfig
+
+    conn = db.connect(world["db_path"])
+    agent = users.agent_for(conn, world["friend"])
+    users.add_credential(conn, agent.id, "alex.agent", "test")
+    conn.close()
+    client = TestClient(create_app(world["db_path"], auth=AuthConfig(mode="dev")))
+    _api.set_client(client, _api.Config("http://testserver", "", "", "1", "alex.agent"))  # act_for 1
+    decks.main([])
+    assert "Alex Blue" in capsys.readouterr().out
+    assert _api.get("/me")["principal"]["id"] == world["friend"].id
+
+
+def test_cards_prints_both_faces_and_names_what_it_cant_find(monkeypatch, capsys):
+    heliod = {"name": "Heliod, the Radiant Dawn // Heliod, the Warped Eclipse", "color_identity": ["W", "U"],
+              "legalities": {"commander": "legal"}, "game_changer": False, "card_faces": [
+                  {"name": "Heliod, the Radiant Dawn", "mana_cost": "{2}{W}{W}", "power": "4",
+                   "toughness": "4", "type_line": "Legendary Enchantment Creature — God",
+                   "oracle_text": "When Heliod enters..."},
+                  {"name": "Heliod, the Warped Eclipse", "mana_cost": "", "power": "4", "toughness": "6",
+                   "type_line": "Legendary Enchantment Creature — Phyrexian God",
+                   "oracle_text": "You may cast spells as though they had flash."}]}
+    asked = []
+
+    def fake(idents):
+        asked.append(idents)
+        return [heliod if i.get("name", "").startswith("Heliod") else None for i in idents]
+
+    monkeypatch.setattr(cards.scryfall, "fetch_collection", fake)
+    with pytest.raises(SystemExit, match="not found on Scryfall: Nope"):
+        cards.main(["Heliod, the Radiant Dawn", "Nope"])
+    out = capsys.readouterr().out
+    assert asked == [[{"name": "Heliod, the Radiant Dawn"}, {"name": "Nope"}]]  # one batch
+    assert out.startswith("Heliod, the Radiant Dawn  {2}{W}{W}\n  Legendary Enchantment Creature — God\n")
+    assert "  //\nHeliod, the Warped Eclipse\n" in out
+    assert "  4/6\n  identity WU; commander: legal\n" in out
+    with pytest.raises(SystemExit):
+        cards.main(["--set", "fdc"])  # --number too
+
+
+def test_search_follows_pages_and_reports_bad_queries(monkeypatch, capsys):
+    from tests.conftest import install_transport
+
+    page1 = {"total_cards": 2, "has_more": True, "next_page": "https://api.scryfall.com/cards/search?page=2",
+             "data": [{"name": "A", "mana_cost": "{U}", "type_line": "Instant", "oracle_text": "x" * 300,
+                       "prices": {"usd": "0.25"}}]}
+    page2 = {"total_cards": 2, "has_more": False, "data": [
+        {"name": "B // C", "type_line": "Instant // Sorcery", "prices": {},
+         "card_faces": [{"mana_cost": "{W}", "oracle_text": "one"},
+                        {"mana_cost": "{U}", "oracle_text": "two"}]},
+    ]}
+    seen = []
+
+    def handler(request):
+        seen.append(dict(request.url.params))
+        if request.url.params.get("q") == "bad(":
+            return httpx.Response(400, json={"details": "unbalanced"})
+        return httpx.Response(200, json=page2 if request.url.params.get("page") == "2" else page1)
+
+    install_transport(monkeypatch, httpx.MockTransport(handler))
+    search.main(["o:x", "--max-usd", "5"])
+    out = capsys.readouterr().out.splitlines()
+    assert seen[0] == {"q": "o:x usd<=5", "order": "edhrec"}
+    assert out[0].startswith("- A [{U}] Instant | $0.25 | xxx")
+    assert out[0].endswith("...")
+    assert out[1] == "- B // C [{W} // {U}] Instant // Sorcery | no price | one // two"
+    assert out[-1] == "2 cards"
+    with pytest.raises(SystemExit, match="unbalanced"):
+        search.main(["bad("])
+
+
+def test_every_script_has_help_and_never_calls_out_for_it(monkeypatch, capsys):
+    import importlib
+
+    def no_network(request):
+        raise AssertionError("--help made a request")
+
+    from tests.conftest import install_transport
+    install_transport(monkeypatch, httpx.MockTransport(no_network))
+    who_owns.main(["--help"])
+    assert "Who owns each card" in capsys.readouterr().out
+    for module in (decks, cards, search, apply_list, suggest):
+        with pytest.raises(SystemExit) as exc:
+            module.main(["--help"])
+        assert exc.value.code == 0
+    assert importlib.import_module("_common")  # the shared helpers import cleanly
