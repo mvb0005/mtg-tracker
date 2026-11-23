@@ -21,7 +21,7 @@ export function el(tag, attrs = {}, ...children) {
  * opts:
  *   root            the element the lobby draws into
  *   send(change)    posts a change to the server; the page hands the answer back with set()
- *   start()         starts the game
+ *   start()         starts the game; may return a promise, and the button says "Starting…" until it settles
  *   cardImg(name)   a commander's image URL
  *   face(member)    the member's picture, or null
  *   decksTitle      the heading over the decks you can pick
@@ -38,6 +38,22 @@ export function createLobby(opts) {
   let preview = null; // the commander card shown enlarged
   let importing = false;
   let importDraft = ''; // the import box's text, kept across redraws
+  let pressedStart = false; // Start was clicked and the page's start() hasn't settled yet
+
+  // Show "Starting…" from the click on: the server's own `starting` only arrives with a later answer.
+  async function pressStart() {
+    if (pressedStart) return;
+    pressedStart = true;
+    render();
+    try {
+      await opts.start();
+    } catch {
+      // the page reports its own errors (into room.error)
+    } finally {
+      pressedStart = false;
+      render();
+    }
+  }
 
   // Each commander's art loads once, outside the redraws (the lobby redraws on every poll). Until it has
   // loaded, or if Scryfall doesn't know the name, the row shows a placeholder.
@@ -123,7 +139,8 @@ export function createLobby(opts) {
     const seated = r.members.filter((m) => m.deck);
     const seats = seated.length + r.opponents.length;
     const full = seats >= r.maxSeats;
-    const ready = seated.length > 0 && seats >= 2 && seats <= r.maxSeats && !r.starting && !r.started;
+    const starting = r.starting || pressedStart;
+    const ready = seated.length > 0 && seats >= 2 && seats <= r.maxSeats && !starting && !r.started;
 
     const mini = (item, fallback) => (hasArt(item?.commander)
       ? el('img', {
@@ -245,9 +262,12 @@ export function createLobby(opts) {
       el('h2', {}, 'Players ', el('span', { class: opts.note }, `${seats} of ${r.maxSeats} seats`)),
       players,
       el('div', { class: 'lb-actions' },
-        el('button', { type: 'button', class: 'primary', disabled: !ready, onclick: () => opts.start() },
-          r.starting ? 'Starting…' : `Start game · ${seats} seat${seats === 1 ? '' : 's'}`),
-        !full ? el('span', { class: opts.note }, 'Pick your commander below, or hit + to add an AI.') : null,
+        el('button', { type: 'button', class: 'primary', disabled: !ready, 'aria-busy': starting ? 'true' : null,
+          onclick: pressStart },
+          starting ? 'Starting… setting up the table' : `Start game · ${seats} seat${seats === 1 ? '' : 's'}`),
+        starting ? el('span', { class: opts.note }, 'This can take up to a minute while a table comes up.')
+          : null,
+        !full && !starting ? el('span', { class: opts.note }, 'Pick your commander below, or hit + to add an AI.') : null,
         opts.notes?.(r, seated)),
       r.error ? el('p', { class: opts.error }, r.error) : null,
       el('h2', {}, 'Import a deck'),
