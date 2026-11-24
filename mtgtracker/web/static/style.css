@@ -1226,6 +1226,16 @@ pre.export-text { box-sizing: border-box; margin: 0 0 12px; white-space: pre-wra
 .play-actions form { margin: 0; }
 .play-when { white-space: nowrap; color: var(--muted); width: 1%; }
 .play-actions button.btn { font: inherit; cursor: pointer; }
+/* The lobby's own buttons (lobby.js draws bare <button>s): squared accent outlines like .btn, Start filled. */
+.play-share button, #lobby button:not(.icon-btn) {
+  font: 600 0.92rem var(--font-body); padding: 8px 16px; border: 1px solid var(--accent); border-radius: var(--radius);
+  background: transparent; color: var(--accent); cursor: pointer;
+}
+.play-share button:hover:not(:disabled), #lobby button:not(.icon-btn):hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+#lobby button.primary { padding: 10px 20px; background: var(--accent); color: var(--bg); }
+#lobby button.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.1); }
+#lobby button:disabled { opacity: 0.45; cursor: not-allowed; }
+#lobby button.primary[aria-busy="true"] { opacity: 0.8; cursor: progress; }
 /* /milestones: pseudo releases as a ruled list, newest first. */
 .milestones-lede { max-width: 75ch; }
 .milestones { list-style: none; margin: 28px 0 0; padding: 0; }
