@@ -560,3 +560,30 @@ def test_a_key_with_a_carriage_return_still_works(world, scryfall_api, monkeypat
     request_id = _queue(world)
     deckagent.run_request(world["db_path"], request_id)
     assert seen["key"] == "sk-test"
+
+
+def test_progress_shows_what_each_run_is_doing(world, scryfall_api):
+    keen = world["keen"]
+    owner, spawned = _owner(world)
+    owner.post(f"/decks/{keen}/ask", data={"request": "More draw"}, follow_redirects=False)
+    request_id = spawned[0]
+    conn = db.connect(world["db_path"])
+    run_id = deckagent.get(conn, request_id)["runs"][0]["id"]
+    conn.close()
+    deckagent.note(run_id, deckagent.describe("search_cards", {"query": "o:draw t:artifact"}))
+    deckagent.note(run_id, deckagent.describe("post_suggestions", {"theme": "Draw", "items": [{}, {}]}))
+    status = owner.get(f"/decks/{keen}/ask/{request_id}").json()
+    assert status["runs"][0]["steps"] == [
+        "Searching Scryfall: o:draw t:artifact", "Posting 2 suggestions: Draw"]
+    assert status["elapsed"] >= 0
+    page = owner.get(f"/decks/{keen}/suggestions").text
+    assert "Searching Scryfall: o:draw t:artifact" in page
+    assert 'data-busy="Asking Claude…"' not in page  # no form while it runs
+
+    client = FakeClient([[("card_text", {"names": [ANGEL, LYRA, "Sol Ring", "Island"]})], "Done."])
+    deckagent.run_request(world["db_path"], request_id, client=client)
+    assert deckagent.steps(run_id) == []  # cleared once the run is over
+    assert deckagent.describe("card_text", {"names": ["A", "B", "C", "D", "E"]}) == (
+        "Reading card text: A, B, C and 2 more")
+    assert deckagent.describe("check_list", {"adds": ["A"], "cuts": ["B"]}) == "Checking the list with 1 swap"
+    assert 'data-busy="Asking Claude…"' in owner.get(f"/decks/{keen}/suggestions").text

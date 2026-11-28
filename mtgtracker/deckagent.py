@@ -66,7 +66,47 @@ TASK_BUDGET = 250_000
 MAX_SUGGESTIONS = 60
 STALE_AFTER = timedelta(minutes=30)
 
-_request_lock = threading.Lock()  # one request at a time: Scryfall's limits and the budget
+_request_lock = threading.Lock()
+# What each running run is doing, for the page's progress panel. In memory:
+# one replica, and a restart ends every run anyway.
+_progress: dict[int, list[str]] = {}
+_progress_lock = threading.Lock()
+MAX_STEPS = 40
+
+
+def note(run_id: int, step: str) -> None:
+    with _progress_lock:
+        steps = _progress.setdefault(run_id, [])
+        steps.append(step[:160])
+        del steps[:-MAX_STEPS]
+
+
+def steps(run_id: int) -> list[str]:
+    with _progress_lock:
+        return list(_progress.get(run_id, ()))
+
+
+def _names(names) -> str:
+    names = list(names or [])
+    shown = ", ".join(names[:3])
+    return shown + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+
+
+def describe(tool: str, args: dict) -> str:
+    """A tool call as one line for the owner to read while they wait."""
+    if tool == "search_cards":
+        return f"Searching Scryfall: {args.get('query', '')}"
+    if tool == "card_text":
+        return f"Reading card text: {_names(args.get('names'))}"
+    if tool == "prices":
+        return f"Checking prices: {_names(args.get('names'))}"
+    if tool == "check_list":
+        n = len(args.get("adds") or [])
+        return f"Checking the list with {n} swap{'s' if n != 1 else ''}" if n else "Checking the list"
+    if tool == "post_suggestions":
+        n = len(args.get("items") or [])
+        return f"Posting {n} suggestion{'s' if n != 1 else ''}: {args.get('theme', '')}"
+    return tool  # one request at a time: Scryfall's limits and the budget
 
 
 class AgentError(ServiceError):
@@ -238,8 +278,15 @@ def get(conn: sqlite3.Connection, request_id: int) -> dict | None:
     suggested = conn.execute(
         "SELECT COUNT(DISTINCT p.suggestion_id) FROM agent_proposals p JOIN agent_runs r ON r.id = p.run_id"
         " WHERE r.request_id = ?", (request_id,)).fetchone()[0]
+    for r in runs:
+        r["steps"] = steps(r["id"])
     return {**dict(row), "runs": runs, "status": status, "suggested": suggested,
-            "cost_microusd": sum(r["cost_microusd"] for r in runs)}
+            "cost_microusd": sum(r["cost_microusd"] for r in runs),
+            "elapsed": elapsed_seconds(row["created_at"])}
+
+
+def elapsed_seconds(since: str) -> int:
+    return max(0, int((datetime.now(UTC) - datetime.fromisoformat(since)).total_seconds()))
 
 
 def latest_for(conn: sqlite3.Connection, deck_id: int) -> dict | None:
@@ -390,6 +437,7 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
             stats["tool_calls"] += 1
+            note(run_id, describe(fn.__name__, kwargs))
             try:
                 return fn(*args, **kwargs)
             except ToolError:
@@ -600,6 +648,8 @@ def execute(db_path: str | Path, run_id: int, *, client=None, context: tuple | N
             log.exception("agent run %s: couldn't record the failure", run_id)
     finally:
         conn.close()
+        with _progress_lock:
+            _progress.pop(run_id, None)
 
 
 CACHE = {"type": "ephemeral"}  # 5 minutes: a run's turns are seconds apart
@@ -671,6 +721,7 @@ def _execute(conn: sqlite3.Connection, run_id: int, client, context: tuple | Non
     if run is None or run["status"] != "queued":
         return
     _update(conn, run_id, status="running", started_at=_now())
+    note(run_id, "Reading the deck and your notes")
     if client is None:
         import anthropic
         # A key pasted or piped from Windows can carry a CR, which fails every call as a bare

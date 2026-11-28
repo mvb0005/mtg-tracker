@@ -55,7 +55,9 @@ def request_status(deck_id: int, request_id: int, request: Request,
         raise HTTPException(404)
     return JSONResponse({
         "id": req["id"], "status": req["status"], "suggested": req["suggested"],
-        "runs": [{k: r[k] for k in ("arm", "status", "proposed", "summary", "error")} for r in req["runs"]],
+        "elapsed": req["elapsed"],
+        "runs": [{**{k: r[k] for k in ("id", "arm", "status", "proposed", "error", "fallback_for", "steps")},
+                  "model": r["model"].removeprefix("claude-")} for r in req["runs"]],
     }, headers={"Cache-Control": "no-store"})
 
 

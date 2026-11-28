@@ -1284,7 +1284,19 @@ pre.export-text { box-sizing: border-box; margin: 0 0 12px; white-space: pre-wra
 .ask-result { margin-bottom: 14px; }
 .ask-result p { margin: 4px 0; }
 .ask-summary { white-space: pre-wrap; }
-.ask-status { font-style: italic; }
+.ask-progress { border-left: 2px solid var(--accent); padding: 4px 0 4px 14px; }
+.ask-progress-head { margin: 0 0 6px; font-weight: 600; }
+.ask-elapsed { font-weight: 400; font-variant-numeric: tabular-nums; margin-left: 6px; }
+.ask-pulse { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%;
+  background: var(--accent); vertical-align: middle; animation: ask-pulse 1.2s ease-in-out infinite; }
+@keyframes ask-pulse { 50% { opacity: 0.25; transform: scale(0.7); } }
+.ask-runs { list-style: none; margin: 0; padding: 0; }
+.ask-run { margin: 6px 0; }
+.ask-steps { margin: 4px 0 0; padding-left: 18px; font-size: 0.9rem; color: var(--muted, inherit); }
+.ask-steps li { overflow-wrap: anywhere; }
+.ask-steps li.current { color: var(--text); font-weight: 600; }
+.ask-steps li.current::after { content: "…"; }
+@media (prefers-reduced-motion: reduce) { .ask-pulse { animation: none; } }
 .table-scroll { overflow-x: auto; }
 .ask-compare td { vertical-align: top; }
 .ask-picks { margin: 6px 0 0; padding-left: 18px; font-size: 0.9rem; }

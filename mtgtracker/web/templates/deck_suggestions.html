@@ -19,7 +19,21 @@
 <section class="ask-claude" id="ask">
   <h2>Ask Claude</h2>
   {% if busy %}
-  <p class="ask-status" data-poll="/decks/{{ deck.id }}/ask/{{ ask_run.id }}">Claude is working on “{{ ask_run.request }}” {% if ask_run.runs | length > 1 %}with {{ ask_run.runs | length }} models at once{% endif %}. This takes a minute or so; the page updates when it's done.</p>
+  <div class="ask-progress" data-poll="/decks/{{ deck.id }}/ask/{{ ask_run.id }}" aria-live="polite">
+    <p class="ask-progress-head"><span class="ask-pulse" aria-hidden="true"></span>
+      Working on “{{ ask_run.request }}” <span class="ask-elapsed subtle" data-elapsed="{{ ask_run.elapsed }}">{{ ask_run.elapsed // 60 }}:{{ "%02d" | format(ask_run.elapsed % 60) }}</span></p>
+    <ol class="ask-runs">
+      {% for r in ask_run.runs %}
+      <li class="ask-run" data-run="{{ r.id }}">
+        <span class="ask-run-head">{% if ask_run.runs | length > 1 or r.fallback_for %}<strong>{{ r.model | replace("claude-", "") }}</strong>{% if r.fallback_for %} <span class="subtle">(fallback)</span>{% endif %} · {% endif %}<span class="ask-run-state">{{ {"queued": "Waiting", "running": "Researching", "done": "Done", "failed": "Failed"}[r.status] }}</span>{% if r.proposed %} · {{ r.proposed }} picked{% endif %}</span>
+        <ol class="ask-steps">
+          {% for step in r.steps %}<li{% if loop.last and r.status == "running" %} class="current"{% endif %}>{{ step }}</li>{% endfor %}
+        </ol>
+      </li>
+      {% endfor %}
+    </ol>
+    <p class="subtle">Usually under a minute. You can leave this page: the suggestions will be here when you come back.</p>
+  </div>
   {% else %}
   {% if ask_run %}
   <div class="ask-result">
@@ -42,7 +56,7 @@
       </tbody>
     </table></div>
     <form method="post" action="/decks/{{ deck.id }}/ask/{{ ask_run.id }}/more" class="ask-more">
-      <button class="btn" type="submit">Generate more suggestions</button>
+      <button class="btn" type="submit" data-busy="Asking Claude…">Generate more suggestions</button>
       <span class="subtle">Same request, different cards.</span>
     </form>
   </div>
@@ -50,7 +64,7 @@
   <form method="post" action="/decks/{{ deck.id }}/ask" class="ask-form">
     <label for="ask-request" class="subtle">What would you like changed? Claude reads the deck and its notes, researches cards, and posts suggestions here for you to compare. Nothing changes until you accept and apply.</label>
     <textarea id="ask-request" name="request" rows="3" maxlength="1000" required placeholder="More card draw under $3 · Cut the clunky six-drops · Help against fliers"></textarea>
-    <button class="btn primary" type="submit">Ask Claude</button>
+    <button class="btn primary" type="submit" data-busy="Asking Claude…">Ask Claude</button>
   </form>
   {% endif %}
 </section>
