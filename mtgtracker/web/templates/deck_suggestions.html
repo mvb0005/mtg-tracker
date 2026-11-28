@@ -19,17 +19,17 @@
 <section class="ask-claude" id="ask">
   <h2>Ask Claude</h2>
   {% if busy %}
-  <p class="ask-status" data-poll="/decks/{{ deck.id }}/ask/{{ ask_run.id }}">Claude is working on “{{ ask_run.request }}” with {{ ask_run.runs | length }} models at once. This takes a few minutes; the page updates when they're done.</p>
+  <p class="ask-status" data-poll="/decks/{{ deck.id }}/ask/{{ ask_run.id }}">Claude is working on “{{ ask_run.request }}” {% if ask_run.runs | length > 1 %}with {{ ask_run.runs | length }} models at once{% endif %}. This takes a minute or so; the page updates when it's done.</p>
   {% else %}
   {% if ask_run %}
   <div class="ask-result">
     <h3>Last request{% if ask_run.suggested %} · {{ ask_run.suggested }} suggested{% endif %}</h3>
-    <p class="subtle">“{{ ask_run.request }}” went to each model separately. Their picks are merged into the suggestions below, with model names left off so you vote blind; how each one did is here.</p>
+    <p class="subtle">“{{ ask_run.request }}” went to {{ 'each model separately' if ask_run.runs | length > 1 else ask_run.runs[0].model | replace('claude-', '') }}. {% if ask_run.runs | length > 1 %}Their picks are merged into the suggestions below, with model names left off so you vote blind; how each one did is here.{% else %}Its picks are in the suggestions below.{% endif %}</p>
     <div class="table-scroll"><table class="ask-compare">
       <thead><tr><th>Model</th><th>Picks</th><th>Cost</th><th>Time</th><th>What it said</th></tr></thead>
       <tbody>
       {% for r in ask_run.runs %}
-      <tr><td>{{ r.model | replace("claude-", "") }}{% if r.effort != "medium" %} ({{ r.effort }}){% endif %}</td>
+      <tr><td>{{ r.model | replace("claude-", "") }}{% if r.effort != "medium" %} ({{ r.effort }}){% endif %}{% if r.fallback_for %} <span class="subtle">(fallback)</span>{% endif %}</td>
         <td>{{ r.proposed if r.status != "failed" else "—" }}</td>
         <td>{{ r.cost_microusd | usd_micro }}</td>
         <td>{{ "%.0fs" | format(r.seconds) if r.seconds is not none else "—" }}</td>

@@ -106,7 +106,8 @@ spec:
                   optional: true
             # Ask Claude (mtgtracker/deckagent.py): the API key from the Secret anthropic-api (key key;
             # never committed, written by `deploy/minikube.sh anthropic-secret`). Unset turns it off.
-            # Every request runs on each arm in AGENT_ARMS, in parallel (the A/B test, report at /agent/runs).
+            # Every request runs on each arm in AGENT_ARMS, in parallel (comma-separate several to A/B them,
+            # report at /agent/runs); a failed run is retried on AGENT_FALLBACK.
             - name: ANTHROPIC_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -114,7 +115,9 @@ spec:
                   key: key
                   optional: true
             - name: AGENT_ARMS
-              value: claude-opus-5-5:medium,claude-sonnet-5-5:medium,claude-haiku-5-5:medium
+              value: claude-haiku-5-5:medium
+            - name: AGENT_FALLBACK
+              value: claude-sonnet-5-5:medium
             - name: AGENT_MONTHLY_CAP_CENTS
               value: "2500"
           ports:

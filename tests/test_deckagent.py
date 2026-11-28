@@ -147,6 +147,9 @@ def test_the_request_carries_the_deck_the_arm_and_the_guards(world, scryfall_api
     deck_block, ask_block = kw["messages"][0]["content"]
     assert "Keen" in deck_block["text"]
     assert "Counterspell" in deck_block["text"]
+    for word in ("owned", "not owned", "in this deck"):  # ownership stays out of the prompt
+        assert word not in deck_block["text"]
+    assert "who_owns" not in [t.name for t in kw["tools"]]
     assert ask_block["text"].endswith("More lifegain please.")
     assert "Fundamentals checklist" in kw["system"][0]["text"]  # SKILL.md section 2
     if row["model"] in deckagent.FALLBACK_MODELS:
@@ -465,3 +468,49 @@ def test_off_color_cards_are_refused(world, scryfall_api):
     assert result.startswith("ERROR")
     assert f"{WHITE} is outside the deck's colors (W)" in result
     assert row["suggested"] == 0
+
+
+def test_a_failed_haiku_run_falls_back_to_sonnet(world, scryfall_api, monkeypatch):
+    monkeypatch.setenv("AGENT_ARMS", "claude-haiku-5-5:medium")
+    monkeypatch.setenv("AGENT_FALLBACK", "claude-sonnet-5-5:medium")
+    calls = []
+
+    def runner(**kw):
+        calls.append(kw["model"])
+        if kw["model"] == "claude-haiku-5-5":
+            return iter([_message(stop="refusal", model=kw["model"])])
+        return FakeClient([[("post_suggestions", {"theme": "T", "items": [
+            {"name": ANGEL, "replaces": None, "reason": "x"}]})], "Sonnet did it."])._runner(**kw)
+
+    request_id = _queue(world)
+    deckagent.run_request(world["db_path"], request_id, client=SimpleNamespace(
+        beta=SimpleNamespace(messages=SimpleNamespace(tool_runner=runner))))
+    conn = db.connect(world["db_path"])
+    req = deckagent.get(conn, request_id)
+    conn.close()
+    assert calls == ["claude-haiku-5-5", "claude-sonnet-5-5"]
+    haiku, sonnet = req["runs"]
+    assert (haiku["status"], haiku["error"]) == ("failed", "Claude declined this request.")
+    assert (sonnet["status"], sonnet["fallback_for"], sonnet["proposed"]) == ("done", haiku["id"], 1)
+    assert req["status"] == "done"
+    assert req["suggested"] == 1
+    page = person(world).get(f"/decks/{world['keen']}/suggestions").text
+    assert "(fallback)" in page
+
+
+def test_no_fallback_when_haiku_succeeds_or_none_is_set(world, scryfall_api, monkeypatch):
+    monkeypatch.setenv("AGENT_ARMS", "claude-haiku-5-5:medium")
+    _, client = _run(world, ["Nothing to change."])
+    assert list(client.calls) == ["claude-haiku-5-5"]
+    monkeypatch.setenv("AGENT_FALLBACK", "")
+    assert deckagent.fallback() is None
+
+    class Broken:
+        beta = SimpleNamespace(messages=SimpleNamespace(
+            tool_runner=lambda **kw: iter([_message(stop="refusal")])))
+
+    request_id = _queue(world, request="again")
+    deckagent.run_request(world["db_path"], request_id, client=Broken())
+    conn = db.connect(world["db_path"])
+    assert len(deckagent.get(conn, request_id)["runs"]) == 1
+    conn.close()

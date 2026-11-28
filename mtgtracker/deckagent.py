@@ -1,10 +1,11 @@
-"""Ask Claude for changes to a deck. A request goes to every A/B arm
-("model:effort" in AGENT_ARMS) at once: each run reads the same snapshot of
-the deck, researches cards with the deckbuilding skill's own helpers (oracle
-text, Scryfall search, prices, the list checker) and the tracker's ownership
-data, then posts deck suggestions. It never changes a deck: the owner
-compares, swipes and accepts on the Suggestions page as with any other
-suggestion.
+"""Ask Claude for changes to a deck. A request goes to every arm
+("model:effort" in AGENT_ARMS; Haiku alone by default) at once: each run
+reads the same snapshot of the deck, researches cards with the deckbuilding
+skill's own helpers (oracle text, Scryfall search, prices, the list checker),
+then posts deck suggestions. A run that fails is retried on AGENT_FALLBACK
+(Sonnet). What anyone already owns is left out, so it doesn't steer the
+picks. It never changes a deck: the owner compares, swipes and accepts on the
+Suggestions page as with any other suggestion.
 
 Every card a run picks is an `agent_proposals` row with its own reason; a
 card two arms both pick is one suggestion, so the owner votes once and the
@@ -41,7 +42,9 @@ from mtgtracker.web import queries
 
 log = logging.getLogger(__name__)
 
-DEFAULT_ARMS = "claude-opus-5-5:medium,claude-sonnet-5-5:medium,claude-haiku-5-5:medium"
+# Haiku did well in the first live runs at about 1/40 of Opus's cost (2026-11-28).
+DEFAULT_ARMS = "claude-haiku-5-5:medium"
+DEFAULT_FALLBACK = "claude-sonnet-5-5:medium"
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # $ per million tokens = microdollars per token: (input, output, cache read).
 # Cache writes (5-minute) are 1.25x input.
@@ -81,15 +84,23 @@ def enabled() -> bool:
     return bool(os.environ.get("ANTHROPIC_API_KEY"))
 
 
+def _arm(item: str, var: str) -> tuple[str, str]:
+    model, _, effort = item.strip().partition(":")
+    effort = effort or "medium"
+    if model not in PRICES or effort not in EFFORTS:
+        raise ValueError(f"{var}: unknown arm {item.strip()!r}")
+    return model, effort
+
+
 def arms() -> list[tuple[str, str]]:
-    out = []
-    for item in os.environ.get("AGENT_ARMS", DEFAULT_ARMS).split(","):
-        model, _, effort = item.strip().partition(":")
-        effort = effort or "medium"
-        if model not in PRICES or effort not in EFFORTS:
-            raise ValueError(f"AGENT_ARMS: unknown arm {item.strip()!r}")
-        out.append((model, effort))
-    return out
+    """The arms every request runs on (AGENT_ARMS, comma-separated)."""
+    return [_arm(item, "AGENT_ARMS") for item in os.environ.get("AGENT_ARMS", DEFAULT_ARMS).split(",")]
+
+
+def fallback() -> tuple[str, str] | None:
+    """The arm a failed run is retried on (AGENT_FALLBACK; empty for none)."""
+    item = os.environ.get("AGENT_FALLBACK", DEFAULT_FALLBACK).strip()
+    return _arm(item, "AGENT_FALLBACK") if item else None
 
 
 def monthly_cap_microusd() -> int:
@@ -255,9 +266,8 @@ closing summary.
 reason from memory: a wrong number in a reason is worse than none.
 - Find candidates with search_cards (Scryfall syntax). Look from a few angles, not just the \
 first page of one query.
-- Check prices with prices and ownership with who_owns: a card the owner already has, or a \
-friend can lend, is worth saying so in its reason. One that sits in another of the owner's \
-decks would have to move; say that too.
+- Check prices with prices when the owner has a budget. Pick the best cards for the deck; \
+whether the owner already has them doesn't matter here.
 - Run check_list with your proposed adds and cuts to see the slot counts, curve, color \
 identity and legality before you post.
 - Each suggestion fixes a named gap or improves the engine. Pair it with the card it replaces \
@@ -297,17 +307,10 @@ def _deck_context(conn: sqlite3.Connection, deck_id: int, user_id: int) -> tuple
         f"Color identity: {identity}. Cards on the list: {detail['list_count']}.",
         "Notes from the owner:\n" + (deck["notes"].strip() if deck["notes"] else "(none)"),
     ]
-    lines = collections.Counter()
-    for g in detail["groups"]:
-        if g["wanted"]:
-            where = "not owned yet"
-        elif g["equipped"]:
-            where = "owned, in this deck"
-        else:
-            where = f"owned, now in {g['current_deck_name'] or 'no deck'}"
-        lines[f"{g['card_name']} ({where})"] += g["qty"]
-    listed = sorted(lines.items(), key=lambda kv: (kv[0].casefold(), kv[0]))
-    parts.append("The list:\n" + "\n".join(f"{n} {line}" for line, n in listed))
+    # Card names only: what the owner (or friends) already own stays out, so
+    # it doesn't steer the picks.
+    listed = sorted(counts.items(), key=lambda kv: (kv[0].casefold(), kv[0]))
+    parts.append("The list:\n" + "\n".join(f"{n} {name}" for name, n in listed))
     stable, parts = "\n\n".join(parts), []
     pending = deckmods.pending_changes(conn, deck_id)
     if pending:
@@ -459,23 +462,6 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
             out.append(f"{n}: {f'${usd:.2f}' if usd is not None else 'no price found'}")
         return "\n".join(out)
 
-    @beta_tool(strict=True)
-    @counted
-    def who_owns(names: list[str]) -> str:
-        """Who on this site owns copies of each card (the deck's owner or friends) and where each copy is.
-
-        Args:
-            names: Card names.
-        """
-        out = []
-        for entry in queries.card_owners(conn, names[:80]):
-            if not entry["copies"]:
-                out.append(f"{entry['name']}: nobody here owns it")
-                continue
-            bits = [f"{'the owner' if c['owner_id'] == user_id else c['owner']}: {c['qty']} {c['where']}"
-                    for c in entry["copies"]]
-            out.append(f"{entry['name']}: " + "; ".join(bits))
-        return "\n".join(out)
 
     @beta_tool(strict=True)
     @counted
@@ -586,7 +572,7 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
                                     and scryfall.name_keys(s["name"]) & from_sibling))
         return f"Posted {posted}." + (f" Skipped: {skipped}." if skipped else "")
 
-    return [card_text, search_cards, prices, who_owns, check_list, post_suggestions], http
+    return [card_text, search_cards, prices, check_list, post_suggestions], http
 
 
 # -- running -------------------------------------------------------------------
@@ -699,6 +685,32 @@ def _execute(conn: sqlite3.Connection, run_id: int, client, context: tuple | Non
             summary=summary or None, tool_calls=stats["tool_calls"], finished_at=_now())
 
 
+def _run_with_fallback(db_path: str | Path, run_id: int, client, context: tuple) -> None:
+    """One arm's run; if it fails (an error, a refusal, cut off or out of
+    steps with nothing posted), the same request again on AGENT_FALLBACK,
+    from the same snapshot. Haiku has no server-side refusal fallback, so
+    this is its fallback; Sonnet keeps its own."""
+    execute(db_path, run_id, client=client, context=context)
+    spare = fallback()
+    if spare is None:
+        return
+    conn = db.connect(db_path, check_same_thread=False)
+    try:
+        run = conn.execute("SELECT * FROM agent_runs WHERE id = ?", (run_id,)).fetchone()
+        if run["status"] != "failed" or (run["model"], run["effort"]) == spare or run["fallback_for"]:
+            return
+        model, effort = spare
+        retry = conn.execute(
+            "INSERT INTO agent_runs (request_id, arm, model, effort, fallback_for, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (run["request_id"], f"{model}:{effort}", model, effort, run_id, _now()),
+        ).lastrowid
+        conn.commit()
+    finally:
+        conn.close()
+    execute(db_path, retry, client=client, context=context)
+
+
 def run_request(db_path: str | Path, request_id: int, *, client=None) -> None:
     """Every arm of one request, in parallel, from one deck snapshot. One
     request at a time per process (Scryfall's limits and the budget)."""
@@ -719,8 +731,7 @@ def run_request(db_path: str | Path, request_id: int, *, client=None) -> None:
                 return
         finally:
             conn.close()
-        threads = [threading.Thread(target=execute, args=(db_path, run_id),
-                                    kwargs={"client": client, "context": context},
+        threads = [threading.Thread(target=_run_with_fallback, args=(db_path, run_id, client, context),
                                     name=f"agent-run-{run_id}", daemon=True) for run_id in run_ids]
         for t in threads:
             t.start()

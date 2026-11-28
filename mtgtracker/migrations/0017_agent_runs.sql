@@ -19,6 +19,7 @@ CREATE TABLE agent_runs (
     arm TEXT NOT NULL,            -- "model:effort"
     model TEXT NOT NULL,
     effort TEXT NOT NULL,
+    fallback_for INTEGER REFERENCES agent_runs(id),  -- the failed run this one retries
     status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed')),
     summary TEXT,                 -- Claude's closing message
     error TEXT,
