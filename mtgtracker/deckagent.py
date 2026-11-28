@@ -78,7 +78,7 @@ MAX_STEPS = 40
 def note(run_id: int, step: str) -> None:
     with _progress_lock:
         steps = _progress.setdefault(run_id, [])
-        steps.append(step[:160])
+        steps.append(step[:2000])
         del steps[:-MAX_STEPS]
 
 
@@ -87,10 +87,11 @@ def steps(run_id: int) -> list[str]:
         return list(_progress.get(run_id, ()))
 
 
+STEP_SEP = " · "  # between card names in a step: names themselves can hold commas
+
+
 def _names(names) -> str:
-    names = list(names or [])
-    shown = ", ".join(names[:3])
-    return shown + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+    return STEP_SEP.join(names or [])
 
 
 def describe(tool: str, args: dict) -> str | None:
@@ -367,8 +368,9 @@ whether the owner already has them doesn't matter here.
 identity and legality before you post.
 - Each suggestion fixes a named gap or improves the engine. Pair it with the card it replaces \
 (`replaces`, the exact name on the list) so the deck stays at 100; several options for the \
-same slot are fine and show side by side. Leave `replaces` empty only when the deck is short \
-of 100 or the owner asked for a pool of candidates.
+same slot are fine and show side by side. Say in `replaces_reason` why that card is the one to \
+cut (one sentence, from its real text and role here). Leave `replaces` empty only when the deck is \
+short of 100 or the owner asked for a pool of candidates.
 - Earlier suggestions are listed with their state and the owner's votes and notes. Never \
 re-suggest a dismissed card, and treat dismissals and pass notes as feedback.
 - Give each batch a short theme ("Cheaper card draw") and each card a one- or two-sentence \
@@ -434,6 +436,9 @@ class Suggestion(BaseModel):
     name: str = Field(description="The card to add, its exact English name.")
     replaces: str | None = Field(description="The card on the list it replaces, or null.")
     reason: str = Field(description="One or two sentences: why this card, for this deck.")
+    replaces_reason: str | None = Field(
+        description="One sentence: why the replaced card is the one to cut (its weakness in this"
+                    " deck), or null when nothing is replaced.")
 
 
 _post_lock = threading.Lock()
@@ -624,6 +629,7 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
             usd = None if item.name in common.BASICS else _retrying(
                 lambda n=item.name: common.cheapest_usd(http, n))
             batch.append({"name": item.name, "replaces": item.replaces or None, "reason": item.reason,
+                          "replaces_reason": item.replaces_reason,
                           "theme": theme, "price_cents": common.to_cents(usd)})
         with _post_lock:  # the arms post in parallel; create() reads, then writes
             try:

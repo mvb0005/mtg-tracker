@@ -22,6 +22,7 @@ class SuggestionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str
     replaces: str | None = None
+    replaces_reason: str | None = None  # why the replaced card is the one to cut
     reason: str | None = None
     theme: str | None = None
     price_cents: int | None = Field(default=None, ge=0)

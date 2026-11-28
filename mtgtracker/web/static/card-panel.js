@@ -196,11 +196,12 @@
       : "Not picked yet";
     for (const item of [
       // Merged cards on /cards can mix finishes: "2 (1 foil, 1 nonfoil)".
-      card.wanted
+      // No qty: a card shown for reference (one Claude looked at), not a copy anyone holds.
+      card.qty == null ? null : card.wanted
         ? row("You need", `${card.qty}×`)
         : row("You have", /\d/.test(card.finish) ? `${card.qty} (${card.finish})` : `${card.qty}× ${card.finish}`),
       card.record ? row("Played", recordLine(card.record)) : null,
-      row("Printing", printing),
+      card.qty == null ? null : row("Printing", printing),
       card.decks && card.decks.length
         ? row(card.decks.length > 1 ? "Decks" : "Deck", deckList(card.decks))
         : row("Where", card.where),
@@ -215,7 +216,7 @@
     ]) if (item) meta.append(item);
     body.append(meta);
 
-    if (!card.exact && card.image) {
+    if (!card.exact && card.image && card.qty != null) {
       body.append(el("p", "card-panel-note subtle", "Image shows a likely printing; pick the exact one on the Printings page."));
     }
     return body;

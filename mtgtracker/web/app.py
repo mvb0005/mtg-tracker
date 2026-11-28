@@ -26,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 
-from mtgtracker import cloudflare, confirm, db, deckagent
+from mtgtracker import cardinfo, cloudflare, confirm, db, deckagent
 from mtgtracker.cardinfo import BASIC_LAND_NAMES, SECTION_ORDER
 from mtgtracker.discord import routes as discord_routes
 from mtgtracker.money import format_cents
@@ -130,6 +130,39 @@ def bold_only(text) -> Markup:
 templates.env.filters["bold_only"] = bold_only
 
 _STEP_NAMES = ("Reading card text: ", "Checking prices: ")
+
+
+def card_row(name: str) -> dict:
+    """A card by name as a row panel_json can show (the details panel on
+    hover), from the cache: page loads never call Scryfall."""
+    art = cardinfo.lookup(None, name, "nonfoil")
+    # qty None: the panel shows it for reference, without "You have" or the printing nudge.
+    return {"card_name": name, "art": art, "qty": None, "finish": "nonfoil",
+            "set_code": None, "collector_number": None, "cost_cents": None, "decks": [],
+            "disposition_type": None, "where": "Looked at by Claude", "printing": None}
+
+
+def step_parts(step: str) -> dict:
+    """One of Claude's steps, split for the page: a Scryfall search (its
+    query and link), a list of cards (each a row for the hover panel and a
+    Scryfall link), or plain text. Old steps listed names with ", "."""
+    if step.startswith("Searching Scryfall: "):
+        query = step.removeprefix("Searching Scryfall: ")
+        return {"kind": "search", "prefix": "Searching Scryfall: ", "query": query,
+                "url": "https://scryfall.com/search?q=" + quote(query)}
+    for prefix in _STEP_NAMES:
+        if step.startswith(prefix):
+            rest = step.removeprefix(prefix)
+            rest, _, more = rest.partition(" and ") if " · " not in rest else (rest, "", "")
+            names = [n for n in rest.split(" · " if " · " in rest else ", ") if n]
+            return {"kind": "cards", "prefix": prefix, "more": f" and {more}" if more else "",
+                    "cards": [{**card_row(n), "url": "https://scryfall.com/search?q=" + quote(f'!"{n}"')}
+                              for n in names]}
+    return {"kind": "text", "text": step}
+
+
+templates.env.globals["step_parts"] = step_parts
+templates.env.globals["card_row"] = card_row
 
 
 def step_links(step: str) -> Markup:

@@ -369,3 +369,24 @@ def test_a_slot_checkbox_selects_every_option_in_it(world, scryfall_api):
                        data={"action": "dismiss", "ids": f"{created[0]},{created[1]}"},
                        follow_redirects=False)
     assert "Dismissed+2+suggestions" in resp.headers["location"], resp.headers["location"]
+
+
+def test_why_cut_is_kept_and_cleared_when_the_slot_changes(world, scryfall_api):
+    client, keen = person(world), world["keen"]
+    sid = _suggest(client, keen, {"name": ANGEL, "replaces": "Island", "replaces_reason": "Too many Islands.",
+                                  "reason": "Lifegain."}).json()["created"][0]
+    [s] = client.get(f"{API}/decks/{keen}/suggestions").json()["suggestions"]
+    assert s["cut_reason"] == "Too many Islands."
+    assert "Why cut Island:" in client.get(f"/decks/{keen}/suggestions").text
+    # The same card again keeps it.
+    client.post(f"{API}/decks/{keen}/suggestions/{sid}/replaces", json={"replaces": "Island"})
+    [s] = client.get(f"{API}/decks/{keen}/suggestions").json()["suggestions"]
+    assert s["cut_reason"] == "Too many Islands."
+    client.post(f"{API}/decks/{keen}/suggestions/{sid}/replaces", json={"replaces": "Counterspell"})
+    [s] = client.get(f"{API}/decks/{keen}/suggestions").json()["suggestions"]
+    assert (s["cut_card_name"], s["cut_reason"]) == ("Counterspell", None)
+    # A plain addition keeps no "why cut".
+    _suggest(client, keen, {"name": LYRA, "replaces_reason": "ignored"})
+    listed = client.get(f"{API}/decks/{keen}/suggestions").json()["suggestions"]
+    lyra = [x for x in listed if x["card_name"] == LYRA]
+    assert lyra[0]["cut_reason"] is None

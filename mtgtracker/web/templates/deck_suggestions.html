@@ -7,6 +7,16 @@
 {% block panel %}{% include "_card_panel.html" %}{% endblock %}
 {%- macro mv(n) -%}{{ "%g" | format(n) if n is not none else "?" }}{%- endmacro -%}
 {%- macro signed(n) -%}{% if n is none %}{% elif n > 0 %}+{{ "%g" | format(n) }}{% elif n < 0 %}−{{ "%g" | format(-n) }}{% else %}±0{% endif %}{%- endmacro -%}
+{%- macro card_link(row) -%}
+{#- A card name that shows the card in the details panel on hover, and opens Scryfall. -#}
+<a class="step-card" href="{{ row.url or ('https://scryfall.com/search?q=' ~ ('!"' ~ row.card_name ~ '"') | urlencode) }}" target="_blank" rel="noopener" data-card='{{ cards.panel_json(row, "cards") }}'>{{ row.card_name }}</a>
+{%- endmacro -%}
+{%- macro step_line(step) -%}
+{%- set part = step_parts(step) -%}
+{%- if part.kind == "search" -%}{{ part.prefix }}<a href="{{ part.url }}" target="_blank" rel="noopener">{{ part.query }}</a>
+{%- elif part.kind == "cards" -%}{{ part.prefix }}{% for c in part.cards %}{{ card_link(c) }}{% if not loop.last %}, {% endif %}{% endfor %}{{ part.more }}
+{%- else -%}{{ part.text }}{%- endif -%}
+{%- endmacro -%}
 {%- macro ask_details(req) -%}
 {% for r in req.runs %}{{ run_details(r) }}{% endfor %}
 {%- endmacro -%}
@@ -29,8 +39,8 @@
       <div><dt>Output tokens</dt><dd>{{ "{:,}".format(r.output_tokens) }}</dd></div>
       <div><dt>Cost</dt><dd>{{ r.cost_microusd | usd_micro }}</dd></div>
     </dl>
-    {% if r.steps %}<h4>What it did</h4><ol class="ask-steps">{% for step in r.steps %}<li>{{ step | step_links }}</li>{% endfor %}</ol>{% endif %}
-    {% if r.picks %}<h4>Its picks</h4><ul class="ask-picks">{% for p in r.picks %}<li><strong>{{ p.card_name }}</strong>{% if p.cut_card_name %} for {{ p.cut_card_name }}{% endif %}{% if p.reason %}: {{ p.reason }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+    {% if r.steps %}<h4>What it did</h4><ol class="ask-steps">{% for step in r.steps %}<li>{{ step_line(step) }}</li>{% endfor %}</ol>{% endif %}
+    {% if r.picks %}<h4>Its picks</h4><ul class="ask-picks">{% for p in r.picks %}<li><strong>{{ card_link(card_row(p.card_name)) }}</strong>{% if p.cut_card_name %} for {{ card_link(card_row(p.cut_card_name)) }}{% endif %}{% if p.reason %}: {{ p.reason }}{% endif %}</li>{% endfor %}</ul>{% endif %}
   </details>
 </div>
 {%- endmacro -%}
@@ -176,6 +186,7 @@
               </tbody>
             </table>
             {% if s.reason %}<p class="suggest-reason">{{ s.reason }}</p>{% endif %}
+            {% if s.cut_reason and s.cut_card_name %}<p class="suggest-cut-reason"><span>Why cut {{ s.cut_card_name }}:</span> {{ s.cut_reason }}</p>{% endif %}
             {% if s.vote == "up" %}<p class="suggest-vote-note"><span class="tag ok">liked</span>{% if s.vote_note %} {{ s.vote_note }}{% endif %}</p>{% endif %}
             <div class="change-actions">
               <form method="post" action="/decks/{{ deck.id }}/suggestions/{{ s.id }}/accept"><button type="submit" class="primary" title="Adds it to the Modify page's queue; the deck changes when you apply there">Queue change</button></form>

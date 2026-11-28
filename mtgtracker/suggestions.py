@@ -100,9 +100,12 @@ def create(
         price = item.get("price_cents")
         if price is not None and (not isinstance(price, int) or isinstance(price, bool) or price < 0):
             raise SuggestionError(f"price_cents for {name} must be a whole number of cents")
+        replaces = _text(item, "replaces", MAX_NAME)
         cleaned.append({
-            "name": name, "replaces": _text(item, "replaces", MAX_NAME), "price_cents": price,
+            "name": name, "replaces": replaces, "price_cents": price,
             "reason": _text(item, "reason", MAX_REASON), "theme": _text(item, "theme", MAX_THEME),
+            # Why the replaced card goes; meaningless without one.
+            "cut_reason": _text(item, "replaces_reason", MAX_REASON) if replaces else None,
         })
 
     found = scryfall.fetch_collection([{"name": c["name"]} for c in cleaned])
@@ -140,10 +143,10 @@ def create(
             continue
         seen.add(slot)
         cur = conn.execute(
-            "INSERT INTO deck_suggestions (deck_id, card_name, scryfall_id, cut_card_name, theme, reason,"
-            " price_cents, suggested_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (deck_id, name, card["id"], c["replaces"], c["theme"], c["reason"], c["price_cents"],
-             suggested_by, _now()),
+            "INSERT INTO deck_suggestions (deck_id, card_name, scryfall_id, cut_card_name, cut_reason, theme,"
+            " reason, price_cents, suggested_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (deck_id, name, card["id"], c["replaces"], c["cut_reason"], c["theme"], c["reason"],
+             c["price_cents"], suggested_by, _now()),
         )
         created.append(cur.lastrowid)
     if commit:
@@ -178,7 +181,8 @@ def _as_dict(row: sqlite3.Row, on_list: list[str]) -> dict:
     return {
         "id": row["id"], "deck_id": row["deck_id"], "card_name": row["card_name"],
         "scryfall_id": row["scryfall_id"], "cut_card_name": row["cut_card_name"], "theme": row["theme"],
-        "reason": row["reason"], "price_cents": row["price_cents"], "suggested_by": row["suggested_by"],
+        "reason": row["reason"], "cut_reason": row["cut_reason"],
+        "price_cents": row["price_cents"], "suggested_by": row["suggested_by"],
         "suggested_by_name": row["suggested_by_name"], "state": _state(row, on_list),
         "change_id": row["live_change_id"], "applied_version": row["applied_version"],
         "created_at": row["created_at"], "decided_at": row["decided_at"],
@@ -254,7 +258,9 @@ def set_replaces(
         if scryfall.name_keys(match) & scryfall.name_keys(suggestion["card_name"]):
             raise SuggestionError(f"{suggestion['card_name']} can't replace itself")
         cut = match
-    conn.execute("UPDATE deck_suggestions SET cut_card_name = ? WHERE id = ?", (cut, suggestion_id))
+    if cut != suggestion["cut_card_name"]:  # the old "why cut" was about another card
+        conn.execute("UPDATE deck_suggestions SET cut_card_name = ?, cut_reason = NULL WHERE id = ?",
+                     (cut, suggestion_id))
     if commit:
         conn.commit()
     return get(conn, deck_id, suggestion_id)

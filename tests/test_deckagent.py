@@ -110,8 +110,9 @@ def test_a_run_posts_suggestions_and_leaves_the_deck_alone(world, scryfall_api):
     row, client = _run(world, [
         [("card_text", {"names": [ANGEL]}), ("check_list", {"adds": [ANGEL], "cuts": ["Counterspell"]})],
         [("post_suggestions", {"theme": "Lifegain", "items": [
-            {"name": ANGEL, "replaces": "counterspell", "reason": "Lifegain payoff."},
-            {"name": LYRA, "replaces": None, "reason": "Big lifelink flier."},
+            {"name": ANGEL, "replaces": "counterspell", "reason": "Lifegain payoff.",
+             "replaces_reason": None},
+            {"name": LYRA, "replaces": None, "reason": "Big lifelink flier.", "replaces_reason": None},
         ]})],
         "Suggested two lifegain cards.",
     ])
@@ -186,11 +187,11 @@ def test_tool_schemas_are_strict(world, scryfall_api):
 def test_a_bad_batch_posts_nothing_and_says_why(world, scryfall_api):
     row, client = _run(world, [
         [("post_suggestions", {"theme": "T", "items": [
-            {"name": ANGEL, "replaces": None, "reason": "x"},
-            {"name": "Not A Real Card", "replaces": None, "reason": "x"},
+            {"name": ANGEL, "replaces": None, "reason": "x", "replaces_reason": None},
+            {"name": "Not A Real Card", "replaces": None, "reason": "x", "replaces_reason": None},
         ]})],
         [("post_suggestions", {"theme": "T", "items": [
-            {"name": ANGEL, "replaces": "Llanowar Elves", "reason": "x"}]})],
+            {"name": ANGEL, "replaces": "Llanowar Elves", "reason": "x", "replaces_reason": None}]})],
         "Gave up.",
     ])
     first, second = (r for _, r in client.results)
@@ -264,8 +265,8 @@ def test_arms_and_costs(monkeypatch):
 def test_arm_stats_score_runs_by_the_owners_votes(world, scryfall_api):
     row, _ = _run(world, [
         [("post_suggestions", {"theme": "T", "items": [
-            {"name": ANGEL, "replaces": None, "reason": "x"},
-            {"name": LYRA, "replaces": None, "reason": "y"}]})],
+            {"name": ANGEL, "replaces": None, "reason": "x", "replaces_reason": None},
+            {"name": LYRA, "replaces": None, "reason": "y", "replaces_reason": None}]})],
         "Done.",
     ])
     owner = person(world)
@@ -360,7 +361,7 @@ def _cached_prefix(kw):
 def test_runs_share_the_cached_prefix_byte_for_byte(world, scryfall_api, monkeypatch):
     monkeypatch.setenv("AGENT_ARMS", "claude-sonnet-5-5:medium")
     _, one = _run(world, [[("post_suggestions", {"theme": "T", "items": [
-        {"name": ANGEL, "replaces": None, "reason": "x"}]})], "Done."])
+        {"name": ANGEL, "replaces": None, "reason": "x", "replaces_reason": None}]})], "Done."])
     _, two = _run(world, ["Done."], request="Something else entirely.")
     kw1, kw2 = one.kwargs, two.kwargs
     # Breakpoints: after the system prompt (covers tools too), after the deck
@@ -391,7 +392,7 @@ def test_claudes_suggestions_say_so_and_accepts_follow_the_live_change(world, sc
     from mtgtracker import deckmods
     keen = world["keen"]
     row, _ = _run(world, [[("post_suggestions", {"theme": "T", "items": [
-        {"name": ANGEL, "replaces": "Counterspell", "reason": "x"}]})], "Done."])
+        {"name": ANGEL, "replaces": "Counterspell", "reason": "x", "replaces_reason": None}]})], "Done."])
     owner = person(world)
     assert "from Claude" in owner.get(f"/decks/{keen}/suggestions").text
     sid = next(s["id"] for s in owner.get(f"/api/v1/decks/{keen}/suggestions").json()["suggestions"]
@@ -410,12 +411,14 @@ def test_claudes_suggestions_say_so_and_accepts_follow_the_live_change(world, sc
 def test_every_arm_answers_the_same_request_and_shared_picks_score_each(world, scryfall_api, monkeypatch):
     monkeypatch.setenv("AGENT_ARMS", "claude-opus-5-5:medium,claude-sonnet-5-5:medium,claude-haiku-5-5:low")
     keen = world["keen"]
-    angel = {"name": ANGEL, "replaces": "Counterspell", "reason": "Lifegain payoff."}
+    angel = {"name": ANGEL, "replaces": "Counterspell", "reason": "Lifegain payoff.", "replaces_reason": None}
     client = FakeClient({
         "claude-opus-5-5": [[("post_suggestions", {"theme": "Opus", "items": [
-            angel, {"name": LYRA, "replaces": None, "reason": "Flier."}]})], "Two picks."],
+            angel, {"name": LYRA, "replaces": None, "reason": "Flier.",
+             "replaces_reason": None}]})], "Two picks."],
         "claude-sonnet-5-5": [[("post_suggestions", {"theme": "Sonnet", "items": [
-            {**angel, "replaces": "counterspell", "reason": "Gains life."}]})], "One pick."],
+            {**angel, "replaces": "counterspell", "reason": "Gains life.",
+             "replaces_reason": None}]})], "One pick."],
         "claude-haiku-5-5": ["Nothing to change."],
     })
     request_id = _queue(world)
@@ -460,8 +463,8 @@ def test_every_arm_answers_the_same_request_and_shared_picks_score_each(world, s
 def test_off_color_cards_are_refused(world, scryfall_api):
     row, client = _run(world, [
         [("post_suggestions", {"theme": "T", "items": [
-            {"name": WHITE, "replaces": None, "reason": "x"},
-            {"name": ANGEL, "replaces": None, "reason": "y"}]})],
+            {"name": WHITE, "replaces": None, "reason": "x", "replaces_reason": None},
+            {"name": ANGEL, "replaces": None, "reason": "y", "replaces_reason": None}]})],
         "Done.",
     ])
     (_, result), = client.results
@@ -480,7 +483,8 @@ def test_a_failed_haiku_run_falls_back_to_sonnet(world, scryfall_api, monkeypatc
         if kw["model"] == "claude-haiku-5-5":
             return iter([_message(stop="refusal", model=kw["model"])])
         return FakeClient([[("post_suggestions", {"theme": "T", "items": [
-            {"name": ANGEL, "replaces": None, "reason": "x"}]})], "Sonnet did it."])._runner(**kw)
+            {"name": ANGEL, "replaces": None, "reason": "x",
+             "replaces_reason": None}]})], "Sonnet did it."])._runner(**kw)
 
     request_id = _queue(world)
     deckagent.run_request(world["db_path"], request_id, client=SimpleNamespace(
@@ -522,7 +526,7 @@ def test_generate_more_reruns_the_request_for_different_cards(world, scryfall_ap
     owner.post(f"/decks/{keen}/ask", data={"request": "More card draw"}, follow_redirects=False)
     first = spawned[0]
     one = FakeClient([[("post_suggestions", {"theme": "Draw", "items": [
-        {"name": ANGEL, "replaces": None, "reason": "x"}]})], "One card."])
+        {"name": ANGEL, "replaces": None, "reason": "x", "replaces_reason": None}]})], "One card."])
     deckagent.run_request(world["db_path"], first, client=one)
     page = owner.get(f"/decks/{keen}/suggestions").text
     assert f'action="/decks/{keen}/ask/{first}/more"' in page
@@ -532,7 +536,7 @@ def test_generate_more_reruns_the_request_for_different_cards(world, scryfall_ap
     assert "notice=" in resp.headers["location"]
     second = spawned[1]
     two = FakeClient([[("post_suggestions", {"theme": "Draw", "items": [
-        {"name": LYRA, "replaces": None, "reason": "y"}]})], "Another."])
+        {"name": LYRA, "replaces": None, "reason": "y", "replaces_reason": None}]})], "Another."])
     deckagent.run_request(world["db_path"], second, client=two)
     tail = two.kwargs["messages"][0]["content"][1]["text"]
     assert tail.endswith("More card draw\n\n" + deckagent.MORE)
@@ -585,7 +589,7 @@ def test_progress_shows_what_each_run_is_doing(world, scryfall_api):
     deckagent.run_request(world["db_path"], request_id, client=client)
     assert deckagent.steps(run_id) == []  # cleared once the run is over
     assert deckagent.describe("card_text", {"names": ["A", "B", "C", "D", "E"]}) == (
-        "Reading card text: A, B, C and 2 more")
+        "Reading card text: A · B · C · D · E")  # every card, not "and 2 more"
     assert deckagent.describe("check_list", {"adds": ["A"], "cuts": ["B"]}) == "Checking the list with 1 swap"
     assert 'data-busy="Asking Claude…"' in owner.get(f"/decks/{keen}/suggestions").text
 
@@ -594,7 +598,8 @@ def test_usage_details_and_steps_outlive_the_run(world, scryfall_api):
     keen = world["keen"]
     _row, _ = _run(world, [
         [("search_cards", {"query": "o:draw", "order": "edhrec", "limit": 5})],
-        [("post_suggestions", {"theme": "T", "items": [{"name": ANGEL, "replaces": None, "reason": "x"}]})],
+        [("post_suggestions", {"theme": "T", "items": [{"name": ANGEL, "replaces": None, "reason": "x",
+         "replaces_reason": None}]})],
         "All done here.",
     ])
     conn = db.connect(world["db_path"])
@@ -657,3 +662,29 @@ def test_a_restart_settles_runs_it_cut_off(world, scryfall_api):
     assert (run["status"], run["error"]) == ("failed", "Interrupted by a restart; ask again.")
     assert deckagent.start(conn, keen, 1, "again")  # the deck isn't locked any more
     conn.close()
+
+
+def test_step_cards_keep_commas_and_show_on_hover(world, scryfall_api):
+    from mtgtracker.web.app import step_parts
+    part = step_parts(deckagent.describe("card_text", {"names": ["Kozilek, Butcher of Truth", ANGEL]}))
+    assert [c["card_name"] for c in part["cards"]] == ["Kozilek, Butcher of Truth", ANGEL]
+    assert part["cards"][0]["url"].startswith("https://scryfall.com/search?q=%21%22Kozilek%2C")
+    old = step_parts("Reading card text: Sol Ring, Mana Leak and 3 more")  # a step saved before
+    assert [c["card_name"] for c in old["cards"]] == ["Sol Ring", "Mana Leak"]
+    assert old["more"] == " and 3 more"
+    assert step_parts("Searching Scryfall: o:draw")["url"].endswith("q=o%3Adraw")
+    assert step_parts("Checking the list") == {"kind": "text", "text": "Checking the list"}
+
+    keen = world["keen"]
+    _run(world, [
+        [("card_text", {"names": [ANGEL, LYRA]})],
+        [("post_suggestions", {"theme": "T", "items": [
+            {"name": ANGEL, "replaces": "Counterspell", "reason": "Lifegain.",
+             "replaces_reason": "Counterspell's UU is hard to cast early here."}]})],
+        "Done.",
+    ])
+    page = person(world).get(f"/decks/{keen}/suggestions").text
+    assert 'class="step-card"' in page
+    assert "data-card=" in page.split("What it did", 1)[1]
+    assert "Why cut Counterspell:" in page
+    assert "UU is hard to cast early here." in page

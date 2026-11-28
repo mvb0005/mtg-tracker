@@ -1398,3 +1398,8 @@ pre.export-text { box-sizing: border-box; margin: 0 0 12px; white-space: pre-wra
 .ask-last { margin: 4px 0 6px; }
 .ask-steps a { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 60%, transparent); }
 .ask-steps a:hover { color: var(--accent); }
+
+.suggest-cut-reason { margin: 6px 0 0; max-width: 60ch; color: var(--muted); }
+.suggest-cut-reason span { font-weight: 600; color: var(--text); }
+.ask-picks a.step-card, .ask-steps a.step-card { color: inherit; text-decoration: underline dotted; text-underline-offset: 2px; }
+.ask-picks a.step-card:hover, .ask-steps a.step-card:hover { color: var(--accent); }
