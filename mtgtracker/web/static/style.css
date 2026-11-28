@@ -1302,3 +1302,9 @@ pre.export-text { box-sizing: border-box; margin: 0 0 12px; white-space: pre-wra
 .ask-picks { margin: 6px 0 0; padding-left: 18px; font-size: 0.9rem; }
 .ask-more { margin-top: 10px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .ask-more .btn { font: inherit; font-weight: 600; cursor: pointer; }
+.suggest-recut { margin-top: 8px; font-size: 0.9rem; }
+.suggest-recut summary { cursor: pointer; color: var(--accent); }
+.suggest-recut form { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-top: 6px; }
+.suggest-recut label { flex-basis: 100%; }
+.suggest-recut input { flex: 1 1 14rem; min-width: 0; padding: 6px 8px; border: 1px solid var(--border);
+  border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; }

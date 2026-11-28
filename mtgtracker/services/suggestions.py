@@ -62,6 +62,16 @@ def reopen(conn: sqlite3.Connection, deck_id: int, suggestion_id: int, *, commit
     return f"{name} is open again, with no vote."
 
 
+def set_replaces(
+    conn: sqlite3.Connection, deck_id: int, suggestion_id: int, replaces: str | None, *, commit: bool = True,
+) -> str:
+    with _errors():
+        s = suggestions.set_replaces(conn, deck_id, suggestion_id, replaces, commit=commit)
+    if s["cut_card_name"]:
+        return f"{s['card_name']} now replaces {s['cut_card_name']}."
+    return f"{s['card_name']} is now an addition, replacing nothing."
+
+
 def vote(
     conn: sqlite3.Connection, deck_id: int, suggestion_id: int, verdict: str, note: str | None = None,
     *, commit: bool = True,

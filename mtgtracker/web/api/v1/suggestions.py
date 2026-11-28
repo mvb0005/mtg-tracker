@@ -38,6 +38,11 @@ class VoteIn(BaseModel):
     note: str | None = None
 
 
+class ReplacesIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    replaces: str | None
+
+
 def _listing(conn: sqlite3.Connection, deck_id: int) -> dict:
     return {"deck_id": deck_id, "suggestions": suggestions.list_for(conn, deck_id)}
 
@@ -95,6 +100,17 @@ def dismiss(deck_id: int, suggestion_id: int, request: Request, conn: sqlite3.Co
 @router.post("/decks/{deck_id}/suggestions/{suggestion_id}/reopen")
 def reopen(deck_id: int, suggestion_id: int, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
     return _decide(request, conn, deck_id, suggestion_id, service.reopen)
+
+
+@router.post("/decks/{deck_id}/suggestions/{suggestion_id}/replaces")
+def replaces(
+    deck_id: int, suggestion_id: int, body: ReplacesIn, request: Request,
+    conn: sqlite3.Connection = Depends(get_conn),
+):
+    """Change which card an open suggestion replaces (a name on the list),
+    or null for a plain addition."""
+    return _decide(request, conn, deck_id, suggestion_id,
+                   lambda c, d, s, commit: service.set_replaces(c, d, s, body.replaces, commit=commit))
 
 
 @router.post("/decks/{deck_id}/suggestions/{suggestion_id}/vote")

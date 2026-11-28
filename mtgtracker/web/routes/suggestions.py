@@ -97,6 +97,7 @@ def deck_suggestions(
         to_review=sum(1 for s in open_items if s["vote"] is None),
         pending=len(deckmods.pending_changes(conn, deck_id)), notice=notice, error=error,
         ask_run=deckagent.latest_for(conn, deck_id),
+        list_names=sorted(by_name, key=str.casefold),
     )
 
 
@@ -151,6 +152,14 @@ async def vote(
 ):
     return await _act(request, conn, deck_id, lambda form: service.vote(
         conn, deck_id, suggestion_id, str(form.get("vote", "")), str(form.get("note", ""))))
+
+
+@router.post("/decks/{deck_id}/suggestions/{suggestion_id}/replaces")
+async def replaces(
+    deck_id: int, suggestion_id: int, request: Request, conn: sqlite3.Connection = Depends(get_conn)
+):
+    return await _act(request, conn, deck_id, lambda form: service.set_replaces(
+        conn, deck_id, suggestion_id, str(form.get("replaces", ""))))
 
 
 @router.post("/decks/{deck_id}/suggestions/{suggestion_id}/accept")

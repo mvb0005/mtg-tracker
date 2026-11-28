@@ -263,3 +263,46 @@ def test_a_liked_card_that_reaches_the_list_is_on_list(world, scryfall_api):
     assert s["state"] == "on_list"
     assert "/suggestions" not in client.get(f"/decks/{keen}").text  # nothing open: no button
     assert client.post(f"{API}/decks/{keen}/suggestions/{sid}/vote", json={"vote": "down"}).status_code == 422
+
+
+def test_the_owner_can_change_which_card_a_suggestion_replaces(world, scryfall_api):
+    client, keen = person(world), world["keen"]
+    sid = _suggest(client, keen, {"name": ANGEL, "replaces": "Island", "reason": "x"}).json()["created"][0]
+    page = client.get(f"/decks/{keen}/suggestions").text
+    assert f'action="/decks/{keen}/suggestions/{sid}/replaces"' in page
+    assert '<datalist id="deck-list-names">' in page
+    assert '<option value="Counterspell">' in page
+
+    # The web form: any card on the list, in the list's spelling.
+    resp = client.post(f"/decks/{keen}/suggestions/{sid}/replaces", data={"replaces": "counterspell"},
+                       follow_redirects=False)
+    assert "notice=" in resp.headers["location"], resp.headers["location"]
+    [s] = client.get(f"{API}/decks/{keen}/suggestions").json()["suggestions"]
+    assert s["cut_card_name"] == "Counterspell"
+    # Refused: a card not on the list, or the suggested card itself.
+    bad = client.post(f"{API}/decks/{keen}/suggestions/{sid}/replaces", json={"replaces": "Lyra Dawnbringer"})
+    assert bad.status_code == 422
+    assert "isn't on this deck's list" in bad.json()["error"]["message"]
+    # Empty means a plain addition (the API takes null).
+    resp = client.post(f"{API}/decks/{keen}/suggestions/{sid}/replaces", json={"replaces": None})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["suggestion"]["cut_card_name"] is None
+    client.post(f"/decks/{keen}/suggestions/{sid}/replaces", data={"replaces": "Counterspell"})
+
+    # Accepting queues the swap against the owner's choice.
+    client.post(f"{API}/decks/{keen}/suggestions/{sid}/accept")
+    [change] = client.get(f"{API}/decks/{keen}").json()["pending_changes"]
+    assert change["cut"]["name"] == "Counterspell"
+    # Only open suggestions can be repointed.
+    late = client.post(f"{API}/decks/{keen}/suggestions/{sid}/replaces", json={"replaces": "Island"})
+    assert late.status_code == 422
+
+
+def test_friends_cannot_repoint_a_suggestion(world, scryfall_api):
+    keen = world["keen"]
+    sid = _suggest(person(world), keen, {"name": ANGEL, "replaces": "Island"}).json()["created"][0]
+    friend = person(world, world["friend"].id)
+    assert friend.post(f"/decks/{keen}/suggestions/{sid}/replaces", data={"replaces": "Counterspell"},
+                       follow_redirects=False).status_code == 403
+    assert friend.post(f"{API}/decks/{keen}/suggestions/{sid}/replaces",
+                       json={"replaces": "Counterspell"}).status_code == 403

@@ -74,6 +74,7 @@
 <p class="subtle">No open suggestions{% if ask_enabled() %} yet{% endif %}.</p>
 {% endif %}
 
+{% if themes %}<datalist id="deck-list-names">{% for name in list_names %}<option value="{{ name }}"></option>{% endfor %}</datalist>{% endif %}
 {% for theme in themes %}
 <section class="suggest-theme">
   <h2>{{ theme.title }}</h2>
@@ -116,6 +117,14 @@
               <form method="post" action="/decks/{{ deck.id }}/suggestions/{{ s.id }}/dismiss"><button type="submit" class="link-button">Dismiss</button></form>
               {% if s.agent_run_id %}<span class="subtle">from Claude</span>{% elif s.suggested_by_name %}<span class="subtle">from {{ s.suggested_by_name }}</span>{% endif %}
             </div>
+            <details class="suggest-recut">
+              <summary>{{ "Replace a different card" if s.cut_card_name else "Replace a card with it" }}</summary>
+              <form method="post" action="/decks/{{ deck.id }}/suggestions/{{ s.id }}/replaces">
+                <label for="recut-{{ s.id }}" class="subtle">Card on the list it replaces{% if s.cut_card_name %} (leave empty for none){% endif %}</label>
+                <input id="recut-{{ s.id }}" name="replaces" list="deck-list-names" value="{{ s.cut_card_name or "" }}" autocomplete="off">
+                <button type="submit">Save</button>
+              </form>
+            </details>
           </div>
         </li>
         {% endfor %}

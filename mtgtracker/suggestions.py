@@ -237,6 +237,29 @@ def accept(conn: sqlite3.Connection, deck_id: int, suggestion_id: int, *, commit
     return change_id
 
 
+def set_replaces(
+    conn: sqlite3.Connection, deck_id: int, suggestion_id: int, replaces: str | None, *, commit: bool = True,
+) -> dict:
+    """Point an open suggestion at a different card on the list, or at none
+    (a plain addition): the owner's call, whatever the suggester picked.
+    Stored in the list's spelling. Returns the updated suggestion."""
+    suggestion = get(conn, deck_id, suggestion_id)
+    if suggestion["state"] != "open":
+        raise SuggestionError(f"{suggestion['card_name']} is {_label(suggestion)}, not open")
+    cut = (replaces or "").strip() or None
+    if cut is not None:
+        match = _matching(cut, _list_names(conn, deck_id))
+        if match is None:
+            raise SuggestionError(f"{cut} isn't on this deck's list")
+        if scryfall.name_keys(match) & scryfall.name_keys(suggestion["card_name"]):
+            raise SuggestionError(f"{suggestion['card_name']} can't replace itself")
+        cut = match
+    conn.execute("UPDATE deck_suggestions SET cut_card_name = ? WHERE id = ?", (cut, suggestion_id))
+    if commit:
+        conn.commit()
+    return get(conn, deck_id, suggestion_id)
+
+
 def dismiss(conn: sqlite3.Connection, deck_id: int, suggestion_id: int, *, commit: bool = True) -> None:
     suggestion = get(conn, deck_id, suggestion_id)
     if suggestion["state"] != "open":
