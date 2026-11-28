@@ -94,7 +94,7 @@ def _arm(item: str, var: str) -> tuple[str, str]:
 
 def arms() -> list[tuple[str, str]]:
     """The arms every request runs on (AGENT_ARMS, comma-separated)."""
-    return [_arm(item, "AGENT_ARMS") for item in os.environ.get("AGENT_ARMS", DEFAULT_ARMS).split(",")]
+    return [_arm(item, "AGENT_ARMS") for item in (os.environ.get("AGENT_ARMS") or DEFAULT_ARMS).split(",")]
 
 
 def fallback() -> tuple[str, str] | None:
