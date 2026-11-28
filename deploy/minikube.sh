@@ -20,13 +20,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 NS=mtgtracker
+# The minikube profile (and kubectl context) the cluster runs as, named on every call so the current
+# kubectl context never decides where this goes. Shared with the Forge repo's deploy.
+PROFILE=${MTG_MINIKUBE_PROFILE:-minikube}
 IMAGE=mtgtracker:dev
 DATA=/data
 # kubectl if installed, else minikube's bundled one (WSL often has only minikube).
 if command -v kubectl >/dev/null 2>&1; then
-  KUBECTL_BASE=(kubectl)
+  KUBECTL_BASE=(kubectl --context "$PROFILE")
 else
-  KUBECTL_BASE=(minikube kubectl --)
+  KUBECTL_BASE=(minikube -p "$PROFILE" kubectl -- --context "$PROFILE")
 fi
 KUBECTL=("${KUBECTL_BASE[@]}" --namespace "$NS")
 
@@ -93,7 +96,7 @@ apply_auth_config() {
 }
 
 cmd_up() {
-  minikube status >/dev/null 2>&1 || minikube start
+  minikube -p "$PROFILE" status >/dev/null 2>&1 || minikube -p "$PROFILE" start
   # A tag per build (commit + time), so every deploy is its own rollout and
   # `kubectl rollout undo deployment/mtgtracker` puts the previous build back
   # (deploy/ship.sh --rollback). The old images stay in minikube.
@@ -101,7 +104,7 @@ cmd_up() {
   tag="mtgtracker:$(git rev-parse --short HEAD)-$(date +%Y%m%d%H%M%S)"
   # autocrlf: a Windows checkout has CRLF files, which WSL's git would otherwise call modified.
   [[ -z $(git -c core.autocrlf=true status --porcelain -uno) ]] || tag+="-dirty"
-  minikube image build -t "$tag" .
+  minikube -p "$PROFILE" image build -t "$tag" .
   "${KUBECTL_BASE[@]}" apply -f deploy/k8s/namespace.yaml >/dev/null
   apply_auth_config  # before the rollout, so the new pod starts with it
   "${KUBECTL_BASE[@]}" kustomize deploy/k8s | sed "s#image: $IMAGE#image: $tag#" | "${KUBECTL_BASE[@]}" apply -f -
@@ -117,7 +120,7 @@ cmd_start() {
     echo "From WSL: cmd.exe /c start \"\" \"C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe\"" >&2
     exit 1
   fi
-  minikube start
+  minikube -p "$PROFILE" start
   "${KUBECTL[@]}" wait --for=condition=Ready pod --all --timeout=180s
   "${KUBECTL[@]}" get pods
 }
@@ -189,7 +192,7 @@ cmd_pull_restore() {
   local p
   p=$(pod)
   "${KUBECTL[@]}" exec "$p" -- test -f "$DATA/restore/$name.db.gz" \
-    || { echo "no restore point $name in the pod (see: kubectl exec $p -- ls $DATA/restore)" >&2; exit 1; }
+    || { echo "no restore point $name in the pod (see: kubectl --context $PROFILE -n $NS exec $p -- ls $DATA/restore)" >&2; exit 1; }
   mkdir -p "$dest"
   "${KUBECTL[@]}" cp "$p:$DATA/restore/$name.db.gz" "$dest/$name.db.gz" >/dev/null
   "${KUBECTL[@]}" cp "$p:$DATA/restore/$name.json" "$dest/$name.json" >/dev/null 2>&1 || true
@@ -275,7 +278,7 @@ cmd_tunnel() {
   # Pick up a changed token.
   "${KUBECTL[@]}" rollout restart deployment/cloudflared
   "${KUBECTL[@]}" rollout status deployment/cloudflared --timeout=120s
-  echo "Tunnel connector running. Check it with: kubectl -n $NS logs deploy/cloudflared"
+  echo "Tunnel connector running. Check it with: kubectl --context $PROFILE -n $NS logs deploy/cloudflared"
 }
 
 cmd_agents_secret() {
@@ -336,7 +339,10 @@ cmd_anthropic_secret() {
     echo "no key given. Set ANTHROPIC_API_KEY in .env, pipe it in, or run this in a terminal." >&2
     exit 1
   fi
-  printf '%s' "$key"     | "${KUBECTL[@]}" create secret generic anthropic-api --from-file=key=/dev/stdin       --dry-run=client -o yaml     | "${KUBECTL_BASE[@]}" apply -f -
+  printf '%s' "$key" \
+    | "${KUBECTL[@]}" create secret generic anthropic-api --from-file=key=/dev/stdin \
+      --dry-run=client -o yaml \
+    | "${KUBECTL_BASE[@]}" apply -f -
   unset key
   echo "Stored. Run 'deploy/minikube.sh up' (or a rollout restart) so the app picks it up."
 }

@@ -9,13 +9,15 @@ cd "$(dirname "$0")/.."
 
 win=$(pwd -W)                                   # C:/code/mtg-tracker
 here="/mnt/${win:0:1}"; here="${here,,}${win:2}" # /mnt/c/code/mtg-tracker
-in_wsl() { MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu -- bash -lc "cd '$here' && $1"; }
-image() { in_wsl "kubectl -n mtgtracker get deployment mtgtracker -o jsonpath='{.spec.template.spec.containers[0].image}'" | tr -d '\r'; }
+# The minikube profile (and kubectl context): named on every call, and passed on to deploy/minikube.sh.
+PROFILE=${MTG_MINIKUBE_PROFILE:-minikube}
+in_wsl() { MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu -- bash -lc "export MTG_MINIKUBE_PROFILE='$PROFILE'; cd '$here' && $1"; }
+image() { in_wsl "kubectl --context '$PROFILE' -n mtgtracker get deployment mtgtracker -o jsonpath='{.spec.template.spec.containers[0].image}'" | tr -d '\r'; }
 
 # The live pod must answer /healthz and render every deck page (the deck page reads the most: cards,
 # the Scryfall cache, assembly, tokens).
 check() {
-  in_wsl "kubectl -n mtgtracker exec -i deployment/mtgtracker -- python -" <<'EOF'
+  in_wsl "kubectl --context '$PROFILE' -n mtgtracker exec -i deployment/mtgtracker -- python -" <<'EOF'
 import sqlite3, sys, urllib.error, urllib.request
 
 def get(path):
@@ -40,7 +42,7 @@ EOF
 
 if [[ ${1:-} == --rollback ]]; then
   from=$(image)
-  in_wsl "kubectl -n mtgtracker rollout undo deployment/mtgtracker && kubectl -n mtgtracker rollout status deployment/mtgtracker --timeout=120s"
+  in_wsl "kubectl --context '$PROFILE' -n mtgtracker rollout undo deployment/mtgtracker && kubectl --context '$PROFILE' -n mtgtracker rollout status deployment/mtgtracker --timeout=120s"
   echo "Rolled back: $from -> $(image)"
   check
   exit

@@ -312,7 +312,7 @@ Write log, restore points and recovery: `db.py` (triggers, batch ids), migration
 ## minikube
 
 `Dockerfile` plus `deploy/k8s/` (kustomize), driven by `deploy/minikube.sh`.
-- **kubectl:** the script uses `kubectl` if installed, else `minikube kubectl --` (WSL often has only minikube). `start` brings an existing cluster back after a reboot (needs Docker running; it builds, applies and restarts nothing).
+- **kubectl:** the script uses `kubectl` if installed, else `minikube kubectl --` (WSL often has only minikube). Every `kubectl` and `minikube` call names the profile/context `MTG_MINIKUBE_PROFILE` (default `minikube`; `ship.sh` passes it into WSL), so kubectl's current context, which other projects switch, never decides where a deploy goes. The Forge repo's deploy shares the same variable. `start` brings an existing cluster back after a reboot (needs Docker running; it builds, applies and restarts nothing).
 - **Image:** `pip install -e .` at `/app` on purpose. `SEED_DIR` and `scryfall.CACHE_DIR` resolve relative to the source tree, so a site-packages install would break seeding. The image is non-root, with a read-only root filesystem.
 - **Storage:** one PVC at `/data` holds the DB, the receipts, and the Scryfall cache (mounted into `/app/.scryfall_cache` via `subPath`).
 - **Deployment:** `replicas: 1`, with a zero-downtime `RollingUpdate` (`maxSurge: 1`, `maxUnavailable: 0`, readiness on `/healthz`, and a 5s `preStop` sleep so the old pod drains before it stops).
