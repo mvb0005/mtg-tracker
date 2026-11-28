@@ -22,7 +22,7 @@ cd "$(dirname "$0")/.."
 NS=mtgtracker
 # The minikube profile (and kubectl context) the cluster runs as, named on every call so the current
 # kubectl context never decides where this goes. Shared with the Forge repo's deploy.
-PROFILE=${MTG_MINIKUBE_PROFILE:-minikube}
+PROFILE=${MTG_MINIKUBE_PROFILE:-mtg}
 IMAGE=mtgtracker:dev
 DATA=/data
 # kubectl if installed, else minikube's bundled one (WSL often has only minikube).

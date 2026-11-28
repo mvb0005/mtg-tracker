@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 win=$(pwd -W)                                   # C:/code/mtg-tracker
 here="/mnt/${win:0:1}"; here="${here,,}${win:2}" # /mnt/c/code/mtg-tracker
 # The minikube profile (and kubectl context): named on every call, and passed on to deploy/minikube.sh.
-PROFILE=${MTG_MINIKUBE_PROFILE:-minikube}
+PROFILE=${MTG_MINIKUBE_PROFILE:-mtg}
 in_wsl() { MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu -- bash -lc "export MTG_MINIKUBE_PROFILE='$PROFILE'; cd '$here' && $1"; }
 image() { in_wsl "kubectl --context '$PROFILE' -n mtgtracker get deployment mtgtracker -o jsonpath='{.spec.template.spec.containers[0].image}'" | tr -d '\r'; }
 
