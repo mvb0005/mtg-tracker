@@ -22,6 +22,7 @@ from __future__ import annotations
 import collections
 import functools
 import importlib.util
+import json
 import logging
 import os
 import re
@@ -92,10 +93,10 @@ def _names(names) -> str:
     return shown + (f" and {len(names) - 3} more" if len(names) > 3 else "")
 
 
-def describe(tool: str, args: dict) -> str:
+def describe(tool: str, args: dict) -> str | None:
     """A tool call as one line for the owner to read while they wait."""
     if tool == "search_cards":
-        return f"Searching Scryfall: {args.get('query', '')}"
+        return None  # search_cards notes the query as sent, with the deck's colors added
     if tool == "card_text":
         return f"Reading card text: {_names(args.get('names'))}"
     if tool == "prices":
@@ -279,7 +280,10 @@ def get(conn: sqlite3.Connection, request_id: int) -> dict | None:
         "SELECT COUNT(DISTINCT p.suggestion_id) FROM agent_proposals p JOIN agent_runs r ON r.id = p.run_id"
         " WHERE r.request_id = ?", (request_id,)).fetchone()[0]
     for r in runs:
-        r["steps"] = steps(r["id"])
+        # Live while it runs, from the row once it's over.
+        r["steps"] = steps(r["id"]) if r["status"] in OPEN else json.loads(r["steps"] or "[]")
+        total_in = r["input_tokens"] + r["cache_read_tokens"] + r["cache_write_tokens"]
+        r["cache_share"] = r["cache_read_tokens"] / total_in if total_in else None
     return {**dict(row), "runs": runs, "status": status, "suggested": suggested,
             "cost_microusd": sum(r["cost_microusd"] for r in runs),
             "elapsed": elapsed_seconds(row["created_at"])}
@@ -287,6 +291,29 @@ def get(conn: sqlite3.Connection, request_id: int) -> dict | None:
 
 def elapsed_seconds(since: str) -> int:
     return max(0, int((datetime.now(UTC) - datetime.fromisoformat(since)).total_seconds()))
+
+
+def runs_for(conn: sqlite3.Connection, run_ids) -> list[dict]:
+    """The runs that posted some suggestions, each with its request's text,
+    in run order (for the "From Claude" line on a theme of suggestions)."""
+    ids = sorted({i for i in run_ids if i is not None})
+    if not ids:
+        return []
+    marks = ",".join("?" * len(ids))
+    out = []
+    for (request_id,) in conn.execute(
+        f"SELECT DISTINCT request_id FROM agent_runs WHERE id IN ({marks}) ORDER BY request_id", ids
+    ):
+        req = get(conn, request_id)
+        out += [{**r, "request": req["request"]} for r in req["runs"] if r["id"] in ids]
+    return out
+
+
+def history(conn: sqlite3.Connection, deck_id: int, *, limit: int = 10) -> list[dict]:
+    """The deck's requests before the latest one, newest first."""
+    ids = [r[0] for r in conn.execute("SELECT id FROM agent_requests WHERE deck_id = ? ORDER BY id DESC"
+                                      " LIMIT ? OFFSET 1", (deck_id, limit))]
+    return [get(conn, i) for i in ids]
 
 
 def latest_for(conn: sqlite3.Connection, deck_id: int) -> dict | None:
@@ -437,7 +464,8 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
             stats["tool_calls"] += 1
-            note(run_id, describe(fn.__name__, kwargs))
+            if (step := describe(fn.__name__, kwargs)) is not None:
+                note(run_id, step)
             try:
                 return fn(*args, **kwargs)
             except ToolError:
@@ -482,6 +510,7 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
             q += f" id<={deck['identity'] if deck['identity'] != 'colorless' else 'c'}"
         q += " legal:commander game:paper"
         order = order if order in ("edhrec", "usd", "cmc", "name") else "edhrec"
+        note(run_id, f"Searching Scryfall: {q}")
         try:
             cards, total = _retrying(lambda: search_mod.search(http, q, order, max(1, min(limit, 75))))
         except SystemExit as exc:  # the script's way of saying "bad query"
@@ -647,6 +676,12 @@ def execute(db_path: str | Path, run_id: int, *, client=None, context: tuple | N
         except Exception:
             log.exception("agent run %s: couldn't record the failure", run_id)
     finally:
+        # Keep the step log for the usage details, then let go of it here.
+        try:
+            if logged := steps(run_id):  # a run that never started keeps what it has
+                _update(conn, run_id, steps=json.dumps(logged))
+        except Exception:
+            log.exception("agent run %s: couldn't save its steps", run_id)
         conn.close()
         with _progress_lock:
             _progress.pop(run_id, None)

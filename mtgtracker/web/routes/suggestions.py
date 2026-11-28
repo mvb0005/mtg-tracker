@@ -86,6 +86,8 @@ def deck_suggestions(
         picks = [group[0] for cut, group in ordered if cut is not None] + (slots.get(None) or [])
         theme_list.append({
             "title": title, "summary": _theme_summary(items, picks),
+            # Which of Claude's runs posted this batch, for its "From Claude" line.
+            "runs": deckagent.runs_for(conn, (s["agent_run_id"] for s in items)),
             "slots": [{"cut_card_name": cut, "cut_row": group[0]["cut_row"], "cut": group[0]["cut"],
                        "items": group} for cut, group in ordered],
         })
@@ -97,6 +99,7 @@ def deck_suggestions(
         to_review=sum(1 for s in open_items if s["vote"] is None),
         pending=len(deckmods.pending_changes(conn, deck_id)), notice=notice, error=error,
         ask_run=deckagent.latest_for(conn, deck_id),
+        ask_history=deckagent.history(conn, deck_id),
         list_names=sorted(by_name, key=str.casefold),
         # The replace picker: each card on the list once, as tiles by type.
         recut_sections=queries.sections_by_type([{**g, "qty": 1} for g in by_name.values()]),
@@ -154,6 +157,18 @@ async def vote(
 ):
     return await _act(request, conn, deck_id, lambda form: service.vote(
         conn, deck_id, suggestion_id, str(form.get("vote", "")), str(form.get("note", ""))))
+
+
+@router.post("/decks/{deck_id}/suggestions/bulk")
+async def bulk(deck_id: int, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
+    def run(form) -> str:
+        try:
+            # A slot's checkbox carries all its options' ids, comma-separated.
+            ids = [int(i) for value in form.getlist("ids") for i in str(value).split(",") if i.strip()]
+        except ValueError as exc:
+            raise ServiceError("Bad selection.") from exc
+        return service.bulk(conn, deck_id, ids, str(form.get("action", "")))
+    return await _act(request, conn, deck_id, run)
 
 
 @router.post("/decks/{deck_id}/suggestions/{suggestion_id}/replaces")

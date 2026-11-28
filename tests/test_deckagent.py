@@ -444,7 +444,7 @@ def test_every_arm_answers_the_same_request_and_shared_picks_score_each(world, s
 
     owner = person(world)
     page = owner.get(f"/decks/{keen}/suggestions").text
-    for text in ("opus-5-5", "haiku-5-5 (low)", "Gains life."):
+    for text in ("opus-5-5", "haiku-5-5</strong> (low)", "Gains life."):
         assert text in page
     sid = next(s["id"] for s in owner.get(f"/api/v1/decks/{keen}/suggestions").json()["suggestions"]
                if s["card_name"] == ANGEL)
@@ -570,7 +570,8 @@ def test_progress_shows_what_each_run_is_doing(world, scryfall_api):
     conn = db.connect(world["db_path"])
     run_id = deckagent.get(conn, request_id)["runs"][0]["id"]
     conn.close()
-    deckagent.note(run_id, deckagent.describe("search_cards", {"query": "o:draw t:artifact"}))
+    deckagent.note(run_id, "Searching Scryfall: o:draw t:artifact")
+    assert deckagent.describe("search_cards", {"query": "x"}) is None  # the tool notes what it sends
     deckagent.note(run_id, deckagent.describe("post_suggestions", {"theme": "Draw", "items": [{}, {}]}))
     status = owner.get(f"/decks/{keen}/ask/{request_id}").json()
     assert status["runs"][0]["steps"] == [
@@ -587,3 +588,53 @@ def test_progress_shows_what_each_run_is_doing(world, scryfall_api):
         "Reading card text: A, B, C and 2 more")
     assert deckagent.describe("check_list", {"adds": ["A"], "cuts": ["B"]}) == "Checking the list with 1 swap"
     assert 'data-busy="Asking Claude…"' in owner.get(f"/decks/{keen}/suggestions").text
+
+
+def test_usage_details_and_steps_outlive_the_run(world, scryfall_api):
+    keen = world["keen"]
+    _row, _ = _run(world, [
+        [("search_cards", {"query": "o:draw", "order": "edhrec", "limit": 5})],
+        [("post_suggestions", {"theme": "T", "items": [{"name": ANGEL, "replaces": None, "reason": "x"}]})],
+        "All done here.",
+    ])
+    conn = db.connect(world["db_path"])
+    req = deckagent.latest_for(conn, keen)
+    conn.close()
+    run = req["runs"][0]
+    assert run["steps"][0] == "Reading the deck and your notes"
+    assert any(s.startswith("Searching Scryfall: o:draw") for s in run["steps"])
+    assert run["steps"][-1].startswith("Posting 1 suggestion")
+    page = person(world).get(f"/decks/{keen}/suggestions").text
+    for text in ("Usage and steps", "What it did", "Tool calls", "All done here.", "From Claude:",
+                 'Searching Scryfall: <a href="https://scryfall.com/search?q=o%3Adraw'):
+        assert text in page
+    # A second request puts the first under "Earlier requests", details and all.
+    _run(world, ["Nothing else."], request="Another thing")
+    page = person(world).get(f"/decks/{keen}/suggestions").text
+    assert "Earlier requests (1)" in page
+    assert "More lifegain please." in page.split("Earlier requests", 1)[1]
+
+
+def test_small_costs_read_in_tenths_of_a_cent():
+    from mtgtracker.web.app import usd_micro
+    assert usd_micro(4_133) == "$0.004"
+    assert usd_micro(244_193) == "$0.244"
+    assert usd_micro(0) == "$0.000"
+    assert usd_micro(25_000_000) == "$25.00"
+
+
+def test_summaries_render_bold_and_nothing_else():
+    from mtgtracker.web.app import bold_only
+    assert str(bold_only("**Mana Leak** for <b>Sol Ring</b> & more")) == (
+        "<strong>Mana Leak</strong> for &lt;b&gt;Sol Ring&lt;/b&gt; &amp; more")
+
+
+def test_steps_link_to_scryfall():
+    from mtgtracker.web.app import step_links
+    assert str(step_links("Searching Scryfall: o:draw <x>")) == (
+        'Searching Scryfall: <a href="https://scryfall.com/search?q=o%3Adraw%20%3Cx%3E" target="_blank"'
+        ' rel="noopener">o:draw &lt;x&gt;</a>')
+    linked = str(step_links("Reading card text: Sol Ring, Mana Leak and 3 more"))
+    assert linked.startswith('Reading card text: <a href="https://scryfall.com/search?q=%21%22Sol%20Ring%22"')
+    assert linked.endswith(">Mana Leak</a> and 3 more")
+    assert str(step_links("Checking the list")) == "Checking the list"

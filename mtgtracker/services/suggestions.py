@@ -79,3 +79,40 @@ def vote(
     with _errors():
         name = suggestions.vote(conn, deck_id, suggestion_id, verdict, note, commit=commit)["card_name"]
     return f"Liked {name}." if verdict == "up" else f"Passed on {name}."
+
+
+MAX_BULK = 200
+
+
+def bulk(conn: sqlite3.Connection, deck_id: int, ids: list[int], action: str, *, commit: bool = True) -> str:
+    """Queue (accept) or dismiss several open suggestions at once, in one
+    transaction. One that can't (say, no copy of its cut card is left to
+    replace) is skipped and named while the rest go through: accept and
+    dismiss check everything before they write, so a refusal leaves nothing
+    half-done (no savepoints, which would commit on release outside a
+    transaction)."""
+    if action not in ("accept", "dismiss"):
+        raise ServiceError("Choose queue or dismiss.")
+    ids = list(dict.fromkeys(ids))
+    if not ids:
+        raise ServiceError("Select at least one suggestion.")
+    if len(ids) > MAX_BULK:
+        raise ServiceError(f"At most {MAX_BULK} at a time.")
+    act = suggestions.accept if action == "accept" else suggestions.dismiss
+    done, failed = 0, []
+    for sid in ids:
+        try:
+            with _errors():
+                act(conn, deck_id, sid, commit=False)
+            done += 1
+        except ServiceError as exc:
+            failed.append(str(exc))
+    if commit:
+        conn.commit()
+    verb = "Queued" if action == "accept" else "Dismissed"
+    notice = f"{verb} {done} suggestion{'s' if done != 1 else ''}."
+    if action == "accept" and done:
+        notice += " Apply them on the Modify page to make the next version."
+    if failed:
+        notice += f" Skipped {len(failed)}: " + "; ".join(failed[:5]) + ("…" if len(failed) > 5 else "")
+    return notice

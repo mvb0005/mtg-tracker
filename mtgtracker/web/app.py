@@ -107,7 +107,50 @@ templates.env.globals["theme_attrs"] = theme_attrs
 templates.env.globals["borrow_summary"] = queries.borrow_summary
 templates.env.globals["identity_pips"] = identity_pips
 templates.env.globals["ask_enabled"] = deckagent.enabled
-templates.env.filters["usd_micro"] = lambda micro: format_cents((int(micro or 0) + 5_000) // 10_000)
+
+
+def usd_micro(micro) -> str:
+    """Millionths of a dollar for display: cents from $1 up, else tenths of a
+    cent, so a $0.004 Haiku run doesn't read as free. Integer math."""
+    micro = int(micro or 0)
+    if micro >= 1_000_000:
+        return format_cents((micro + 5_000) // 10_000)
+    mills = (micro + 500) // 1_000
+    return f"${mills // 1000}.{mills % 1000:03d}"
+
+
+templates.env.filters["usd_micro"] = usd_micro
+
+
+def bold_only(text) -> Markup:
+    """Claude's summaries: escaped, with **bold** as <strong> and nothing else."""
+    return Markup(re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", str(escape(text or ""))))
+
+
+templates.env.filters["bold_only"] = bold_only
+
+_STEP_NAMES = ("Reading card text: ", "Checking prices: ")
+
+
+def step_links(step: str) -> Markup:
+    """One of Claude's steps, with its Scryfall search or card names linked
+    (escaped; a trailing "and N more" stays text)."""
+    if step.startswith("Searching Scryfall: "):
+        query = step.removeprefix("Searching Scryfall: ")
+        url = "https://scryfall.com/search?q=" + quote(query)
+        link = Markup('<a href="{}" target="_blank" rel="noopener">{}</a>').format(url, query)
+        return Markup('Searching Scryfall: ') + link
+    for prefix in _STEP_NAMES:
+        if step.startswith(prefix):
+            names, _, more = step.removeprefix(prefix).partition(" and ")
+            links = [Markup('<a href="{}" target="_blank" rel="noopener">{}</a>').format(
+                "https://scryfall.com/search?q=" + quote(f'!"{name}"'), name) for name in names.split(", ")]
+            tail = f" and {more}" if more else ""
+            return Markup(escape(prefix)) + Markup(", ").join(links) + escape(tail)
+    return Markup(escape(step))
+
+
+templates.env.filters["step_links"] = step_links
 
 
 @functools.cache

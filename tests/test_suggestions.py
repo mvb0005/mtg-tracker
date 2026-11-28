@@ -325,3 +325,47 @@ def test_the_replace_picker_offers_every_card_on_the_list(world, scryfall_api):
                        follow_redirects=False)
     assert "notice=" in resp.headers["location"]
     assert resp.headers["location"].endswith(f"#suggestion-{sid}")
+
+
+def test_bulk_queue_and_dismiss(world, scryfall_api):
+    client, keen = person(world), world["keen"]
+    created = _suggest(client, keen, {"name": ANGEL, "replaces": "Island"}, {"name": LYRA},
+                       {"name": "Counterspell", "replaces": "Island"}).json()["created"]
+    page = client.get(f"/decks/{keen}/suggestions").text
+    assert 'id="bulk-form"' in page
+    assert 'form="bulk-form"' in page
+    assert "data-select-theme" in page
+    angel, lyra = created[0], created[1]
+    resp = client.post(f"/decks/{keen}/suggestions/bulk",
+                       data={"action": "accept", "ids": [str(angel), str(lyra)]}, follow_redirects=False)
+    assert "Queued+2+suggestions" in resp.headers["location"], resp.headers["location"]
+    listed = client.get(f"{API}/decks/{keen}/suggestions").json()["suggestions"]
+    states = {s["card_name"]: s["state"] for s in listed}
+    assert states[ANGEL] == states[LYRA] == "queued"
+    assert len(client.get(f"{API}/decks/{keen}").json()["pending_changes"]) == 2
+    # Dismissing an already-queued one is skipped and named; the open one goes through.
+    resp = client.post(f"/decks/{keen}/suggestions/bulk", data={"action": "dismiss", "ids": [str(angel)] + [
+        str(s["id"]) for s in client.get(f"{API}/decks/{keen}/suggestions").json()["suggestions"]
+        if s["state"] == "open"]}, follow_redirects=False)
+    location = resp.headers["location"]
+    assert "Dismissed+" in location, location
+    assert "Skipped+1" in location, location
+    # Nothing selected, or another deck's suggestion: refused or skipped, nothing changes.
+    none = client.post(f"/decks/{keen}/suggestions/bulk", data={"action": "accept"}, follow_redirects=False)
+    assert "error=" in none.headers["location"]
+    friend = person(world, world["friend"].id)
+    assert friend.post(f"/decks/{keen}/suggestions/bulk", data={"action": "dismiss", "ids": [str(lyra)]},
+                       follow_redirects=False).status_code == 403
+
+
+def test_a_slot_checkbox_selects_every_option_in_it(world, scryfall_api):
+    client, keen = person(world), world["keen"]
+    created = _suggest(client, keen, {"name": ANGEL, "replaces": "Counterspell"},
+                       {"name": LYRA, "replaces": "Counterspell"}).json()["created"]
+    page = client.get(f"/decks/{keen}/suggestions").text
+    assert 'class="slot-pick"' in page
+    assert f'value="{created[0]},{created[1]}"' in page
+    resp = client.post(f"/decks/{keen}/suggestions/bulk",
+                       data={"action": "dismiss", "ids": f"{created[0]},{created[1]}"},
+                       follow_redirects=False)
+    assert "Dismissed+2+suggestions" in resp.headers["location"], resp.headers["location"]
