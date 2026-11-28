@@ -1,6 +1,7 @@
 """Ask Claude for changes to your deck (owner only). The request starts a
-background run (`deckagent`) that posts suggestions; the Suggestions page
-polls its status. /agent/runs is the admin's A/B report."""
+background job (`deckagent`) in which every A/B arm posts suggestions; the
+Suggestions page polls its status and compares the arms. /agent/runs is the
+admin's A/B report."""
 
 from __future__ import annotations
 
@@ -23,22 +24,25 @@ async def ask(deck_id: int, request: Request, conn: sqlite3.Connection = Depends
     text = str((await request.form()).get("request") or "")
     back = f"/decks/{deck_id}/suggestions"
     try:
-        run_id = deckagent.start(conn, deck_id, user.id, text)
+        request_id = deckagent.start(conn, deck_id, user.id, text)
     except ServiceError as exc:
         return redirect(back, error=str(exc))
     request.state.audit_notice = f"Asked Claude: {text.strip()[:120]}"
-    request.app.state.agent_spawn(request.app.state.db_path, run_id)
+    request.app.state.agent_spawn(request.app.state.db_path, request_id)
     return redirect(back, notice="Claude is on it. Suggestions show up here when it's done.")
 
 
-@router.get("/decks/{deck_id}/ask/{run_id}")
-def run_status(deck_id: int, run_id: int, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
+@router.get("/decks/{deck_id}/ask/{request_id}")
+def request_status(deck_id: int, request_id: int, request: Request,
+                   conn: sqlite3.Connection = Depends(get_conn)):
     require_own_deck(conn, deck_id, me(request))
-    run = deckagent.get(conn, run_id)
-    if run is None or run["deck_id"] != deck_id:
+    req = deckagent.get(conn, request_id)
+    if req is None or req["deck_id"] != deck_id:
         raise HTTPException(404)
-    return JSONResponse({k: run[k] for k in ("id", "status", "suggested", "summary", "error")},
-                        headers={"Cache-Control": "no-store"})
+    return JSONResponse({
+        "id": req["id"], "status": req["status"], "suggested": req["suggested"],
+        "runs": [{k: r[k] for k in ("arm", "status", "proposed", "summary", "error")} for r in req["runs"]],
+    }, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/agent/runs", response_class=HTMLResponse)
@@ -47,10 +51,11 @@ def runs(request: Request, conn: sqlite3.Connection = Depends(get_conn)):
         raise HTTPException(403)
     recent = conn.execute(
         """
-        SELECT r.*, decks.name AS deck_name, users.display_name AS person,
-               (SELECT COUNT(*) FROM deck_suggestions s WHERE s.agent_run_id = r.id) AS suggested
-        FROM agent_runs r JOIN decks ON decks.id = r.deck_id JOIN users ON users.id = r.user_id
-        ORDER BY r.id DESC LIMIT 100
+        SELECT r.*, q.request, q.deck_id, decks.name AS deck_name, users.display_name AS person,
+               (SELECT COUNT(*) FROM agent_proposals p WHERE p.run_id = r.id) AS proposed
+        FROM agent_runs r JOIN agent_requests q ON q.id = r.request_id
+        JOIN decks ON decks.id = q.deck_id JOIN users ON users.id = q.user_id
+        ORDER BY r.id DESC LIMIT 150
         """
     ).fetchall()
     return render(

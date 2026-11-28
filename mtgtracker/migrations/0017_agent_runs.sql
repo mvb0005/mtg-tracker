@@ -1,12 +1,22 @@
--- Deck agent runs: someone asks Claude for changes to their deck, and the
--- run posts deck suggestions (never changes). One row per request, with the
--- A/B arm it ran on and what it cost. Additive only.
-CREATE TABLE agent_runs (
+-- Ask Claude: someone asks for changes to their deck, and every A/B arm
+-- (a model at an effort) works on the same request in parallel. Each run
+-- posts deck suggestions (never changes); a card two arms both propose is
+-- one suggestion with two proposals, so the owner's one vote scores both.
+-- Additive only.
+CREATE TABLE agent_requests (
     id INTEGER PRIMARY KEY,
     deck_id INTEGER NOT NULL REFERENCES decks(id),
     user_id INTEGER NOT NULL REFERENCES users(id),
     request TEXT NOT NULL,
-    arm TEXT NOT NULL,            -- "model:effort", the A/B arm
+    created_at TEXT NOT NULL
+);
+CREATE INDEX agent_requests_deck ON agent_requests (deck_id, id);
+CREATE INDEX agent_requests_user ON agent_requests (user_id, created_at);
+
+CREATE TABLE agent_runs (
+    id INTEGER PRIMARY KEY,
+    request_id INTEGER NOT NULL REFERENCES agent_requests(id),
+    arm TEXT NOT NULL,            -- "model:effort"
     model TEXT NOT NULL,
     effort TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed')),
@@ -23,9 +33,21 @@ CREATE TABLE agent_runs (
     started_at TEXT,
     finished_at TEXT
 );
-CREATE INDEX agent_runs_deck ON agent_runs (deck_id, id);
+CREATE INDEX agent_runs_request ON agent_runs (request_id);
 CREATE INDEX agent_runs_created ON agent_runs (created_at);
 
--- Which run posted a suggestion (NULL for people and scripts): its votes and
--- accepts are the A/B score. No foreign key, like change_id.
+-- Every card each run proposed, with its own reason: the suggestion it
+-- created, or the existing one it matched (another arm's, or an earlier one).
+CREATE TABLE agent_proposals (
+    id INTEGER PRIMARY KEY,
+    run_id INTEGER NOT NULL REFERENCES agent_runs(id),
+    suggestion_id INTEGER NOT NULL,  -- no foreign key, like change_id
+    reason TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (run_id, suggestion_id)
+);
+CREATE INDEX agent_proposals_suggestion ON agent_proposals (suggestion_id);
+
+-- The run that created a suggestion (NULL for people and scripts), so the
+-- page can say it came from Claude. No foreign key, like change_id.
 ALTER TABLE deck_suggestions ADD COLUMN agent_run_id INTEGER;

@@ -1286,3 +1286,5 @@ pre.export-text { box-sizing: border-box; margin: 0 0 12px; white-space: pre-wra
 .ask-summary { white-space: pre-wrap; }
 .ask-status { font-style: italic; }
 .table-scroll { overflow-x: auto; }
+.ask-compare td { vertical-align: top; }
+.ask-picks { margin: 6px 0 0; padding-left: 18px; font-size: 0.9rem; }

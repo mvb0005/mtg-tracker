@@ -1,16 +1,19 @@
-"""Ask Claude for changes to a deck. A run reads the deck, researches cards
-with the deckbuilding skill's own helpers (oracle text, Scryfall search,
-prices, the list checker) and the tracker's ownership data, then posts deck
-suggestions. It never changes a deck: the owner compares, swipes and accepts
-on the Suggestions page as with any other suggestion.
+"""Ask Claude for changes to a deck. A request goes to every A/B arm
+("model:effort" in AGENT_ARMS) at once: each run reads the same snapshot of
+the deck, researches cards with the deckbuilding skill's own helpers (oracle
+text, Scryfall search, prices, the list checker) and the tracker's ownership
+data, then posts deck suggestions. It never changes a deck: the owner
+compares, swipes and accepts on the Suggestions page as with any other
+suggestion.
 
-Runs are A/B tests: each one picks an arm ("model:effort") from AGENT_ARMS,
-records its token use and cost, and tags the suggestions it posts, so the
-owner's votes and accepts score the arm (`arm_stats`).
+Every card a run picks is an `agent_proposals` row with its own reason; a
+card two arms both pick is one suggestion, so the owner votes once and the
+vote scores both (`arm_stats`). Cards carry no model name, so votes are blind.
 
 Spend guards: AGENT_MONTHLY_CAP_CENTS over every run this calendar month
-(UTC), AGENT_DAILY_RUNS per person, one run at a time in the process, and a
-task budget and iteration cap per run. No ANTHROPIC_API_KEY means off.
+(UTC), AGENT_DAILY_RUNS requests per person, one request at a time in the
+process, and a task budget and iteration cap per run. No ANTHROPIC_API_KEY
+means off.
 """
 
 from __future__ import annotations
@@ -20,7 +23,6 @@ import functools
 import importlib.util
 import logging
 import os
-import random
 import re
 import sqlite3
 import sys
@@ -61,7 +63,7 @@ TASK_BUDGET = 250_000
 MAX_SUGGESTIONS = 60
 STALE_AFTER = timedelta(minutes=30)
 
-_run_lock = threading.Lock()  # one run at a time: Scryfall's limits and the budget
+_request_lock = threading.Lock()  # one request at a time: Scryfall's limits and the budget
 
 
 class AgentError(ServiceError):
@@ -146,6 +148,9 @@ def skill_guide() -> str:
 
 # -- starting a run ------------------------------------------------------------
 
+OPEN = ("queued", "running")
+
+
 def _settle_stale(conn: sqlite3.Connection) -> None:
     """Runs a restart interrupted never finish; call them failed."""
     cutoff = (datetime.now(UTC) - STALE_AFTER).isoformat(timespec="seconds")
@@ -163,10 +168,10 @@ def month_spend_microusd(conn: sqlite3.Connection) -> int:
     ).fetchone()[0]
 
 
-def start(conn: sqlite3.Connection, deck_id: int, user_id: int, request: str, *, commit: bool = True,
-          rng: random.Random | None = None) -> int:
-    """Queue a run (the caller has run require_own_deck) and return its id;
-    the caller then runs `execute` off the request thread."""
+def start(conn: sqlite3.Connection, deck_id: int, user_id: int, request: str, *, commit: bool = True) -> int:
+    """Queue a request with one run per arm (the caller has run
+    require_own_deck) and return the request's id; the caller then runs
+    `spawn` to work on it off the request thread."""
     request = (request or "").strip()
     if not enabled():
         raise AgentError("Asking Claude isn't set up on this site.")
@@ -175,38 +180,59 @@ def start(conn: sqlite3.Connection, deck_id: int, user_id: int, request: str, *,
     if len(request) > MAX_REQUEST:
         raise AgentError(f"Keep the request under {MAX_REQUEST} characters.")
     _settle_stale(conn)
-    if conn.execute("SELECT 1 FROM agent_runs WHERE deck_id = ? AND status IN ('queued', 'running')",
-                    (deck_id,)).fetchone():
+    if conn.execute(
+        "SELECT 1 FROM agent_runs r JOIN agent_requests q ON q.id = r.request_id"
+        " WHERE q.deck_id = ? AND r.status IN ('queued', 'running')", (deck_id,)
+    ).fetchone():
         raise AgentLimit("Claude is already working on this deck.")
     since = (datetime.now(UTC) - timedelta(days=1)).isoformat(timespec="seconds")
-    today = conn.execute("SELECT COUNT(*) FROM agent_runs WHERE user_id = ? AND created_at >= ?",
+    today = conn.execute("SELECT COUNT(*) FROM agent_requests WHERE user_id = ? AND created_at >= ?",
                          (user_id, since)).fetchone()[0]
     if today >= daily_runs():
         raise AgentLimit(f"That's {today} requests in the last day; try again tomorrow.")
     if month_spend_microusd(conn) >= monthly_cap_microusd():
         raise AgentLimit("This month's budget for asking Claude is used up.")
-    model, effort = (rng or random).choice(arms())
-    cur = conn.execute(
-        "INSERT INTO agent_runs (deck_id, user_id, request, arm, model, effort, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (deck_id, user_id, request, f"{model}:{effort}", model, effort, _now()),
-    )
+    now = _now()
+    request_id = conn.execute(
+        "INSERT INTO agent_requests (deck_id, user_id, request, created_at) VALUES (?, ?, ?, ?)",
+        (deck_id, user_id, request, now),
+    ).lastrowid
+    for model, effort in arms():
+        conn.execute(
+            "INSERT INTO agent_runs (request_id, arm, model, effort, created_at) VALUES (?, ?, ?, ?, ?)",
+            (request_id, f"{model}:{effort}", model, effort, now),
+        )
     if commit:
         conn.commit()
-    return cur.lastrowid
+    return request_id
 
 
-def get(conn: sqlite3.Connection, run_id: int) -> dict | None:
-    row = conn.execute("SELECT * FROM agent_runs WHERE id = ?", (run_id,)).fetchone()
+def get(conn: sqlite3.Connection, request_id: int) -> dict | None:
+    """A request with its runs (each with how many cards it proposed) and an
+    overall status: running while any run is, else done if any run is."""
+    row = conn.execute("SELECT * FROM agent_requests WHERE id = ?", (request_id,)).fetchone()
     if row is None:
         return None
-    posted = conn.execute("SELECT COUNT(*) FROM deck_suggestions WHERE agent_run_id = ?",
-                          (run_id,)).fetchone()[0]
-    return {**dict(row), "suggested": posted}
+    runs = [dict(r) for r in conn.execute(
+        "SELECT r.*, (SELECT COUNT(*) FROM agent_proposals p WHERE p.run_id = r.id) AS proposed,"
+        " (julianday(r.finished_at) - julianday(r.started_at)) * 86400 AS seconds"
+        " FROM agent_runs r WHERE r.request_id = ? ORDER BY r.id", (request_id,))]
+    for r in runs:
+        r["picks"] = [dict(p) for p in conn.execute(
+            "SELECT s.card_name, s.cut_card_name, p.reason FROM agent_proposals p"
+            " JOIN deck_suggestions s ON s.id = p.suggestion_id WHERE p.run_id = ? ORDER BY p.id",
+            (r["id"],))]
+    statuses = {r["status"] for r in runs}
+    status = "running" if statuses & set(OPEN) else "done" if "done" in statuses else "failed"
+    suggested = conn.execute(
+        "SELECT COUNT(DISTINCT p.suggestion_id) FROM agent_proposals p JOIN agent_runs r ON r.id = p.run_id"
+        " WHERE r.request_id = ?", (request_id,)).fetchone()[0]
+    return {**dict(row), "runs": runs, "status": status, "suggested": suggested,
+            "cost_microusd": sum(r["cost_microusd"] for r in runs)}
 
 
 def latest_for(conn: sqlite3.Connection, deck_id: int) -> dict | None:
-    row = conn.execute("SELECT id FROM agent_runs WHERE deck_id = ? ORDER BY id DESC LIMIT 1",
+    row = conn.execute("SELECT id FROM agent_requests WHERE deck_id = ? ORDER BY id DESC LIMIT 1",
                        (deck_id,)).fetchone()
     return get(conn, row["id"]) if row else None
 
@@ -310,6 +336,35 @@ class Suggestion(BaseModel):
     name: str = Field(description="The card to add, its exact English name.")
     replaces: str | None = Field(description="The card on the list it replaces, or null.")
     reason: str = Field(description="One or two sentences: why this card, for this deck.")
+
+
+_post_lock = threading.Lock()
+
+
+def _proposal_target(conn: sqlite3.Connection, deck_id: int, item: dict, created: set[int]) -> int | None:
+    """The suggestion a posted item ended up as: the one just created for it,
+    an open one already in the same slot, or a dismissed one (any slot). None
+    when the card is already on the list."""
+    keys = scryfall.name_keys(item["name"])
+    cut = scryfall.name_keys(item["replaces"]) if item["replaces"] else set()
+    rows = conn.execute("SELECT id, card_name, cut_card_name, status FROM deck_suggestions"
+                        " WHERE deck_id = ? ORDER BY id DESC", (deck_id,)).fetchall()
+
+    def same(row):
+        row_cut = scryfall.name_keys(row["cut_card_name"]) if row["cut_card_name"] else set()
+        same_slot = bool(row_cut & cut) if cut else not row_cut
+        return bool(scryfall.name_keys(row["card_name"]) & keys) and same_slot
+
+    for row in rows:
+        if row["id"] in created and same(row):
+            return row["id"]
+    for row in rows:
+        if row["status"] != "dismissed" and same(row):
+            return row["id"]
+    for row in rows:
+        if row["status"] == "dismissed" and scryfall.name_keys(row["card_name"]) & keys:
+            return row["id"]
+    return None
 
 
 def _retrying(fn):
@@ -462,7 +517,7 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
             theme: A short title for the batch, e.g. "Cheaper card draw".
             items: The suggestions.
         """
-        so_far = conn.execute("SELECT COUNT(*) FROM deck_suggestions WHERE agent_run_id = ?",
+        so_far = conn.execute("SELECT COUNT(*) FROM agent_proposals WHERE run_id = ?",
                               (run_id,)).fetchone()[0]
         if so_far + len(items) > MAX_SUGGESTIONS:
             raise ToolError(f"At most {MAX_SUGGESTIONS} suggestions per request; {so_far} posted so far.")
@@ -473,24 +528,34 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
                 lambda n=item.name: common.cheapest_usd(http, n))
             batch.append({"name": item.name, "replaces": item.replaces or None, "reason": item.reason,
                           "theme": theme, "price_cents": common.to_cents(usd)})
-        try:
-            result = suggestion_service.create(conn, deck_id, batch, suggested_by=user_id, commit=False)
-        except CodedError as exc:
-            conn.rollback()
-            names = getattr(exc, "extra", {}).get("names") or []
-            detail = f": {', '.join(names)}" if names else ""
-            msg = f"Nothing was posted. {exc}{detail}. Fix those and post the batch again."
-            raise ToolError(msg) from exc
-        except ServiceError as exc:
-            conn.rollback()
-            raise ToolError(f"Nothing was posted. {exc}. Fix that and post the batch again.") from exc
-        if result["created"]:
-            marks = ",".join("?" * len(result["created"]))
-            conn.execute(f"UPDATE deck_suggestions SET agent_run_id = ? WHERE id IN ({marks})",
-                         (run_id, *result["created"]))
-        conn.commit()
+        with _post_lock:  # the arms post in parallel; create() reads, then writes
+            try:
+                result = suggestion_service.create(conn, deck_id, batch, suggested_by=user_id, commit=False)
+            except CodedError as exc:
+                conn.rollback()
+                names = getattr(exc, "extra", {}).get("names") or []
+                detail = f": {', '.join(names)}" if names else ""
+                msg = f"Nothing was posted. {exc}{detail}. Fix those and post the batch again."
+                raise ToolError(msg) from exc
+            except ServiceError as exc:
+                conn.rollback()
+                raise ToolError(f"Nothing was posted. {exc}. Fix that and post the batch again.") from exc
+            created = dict(zip(result["created"], [None] * len(result["created"]), strict=True))
+            if created:
+                marks = ",".join("?" * len(created))
+                conn.execute(f"UPDATE deck_suggestions SET agent_run_id = ? WHERE id IN ({marks})",
+                             (run_id, *created))
+            # Record every proposal, including cards already suggested (by another
+            # arm, or before), so each arm is scored on everything it picked.
+            for item in batch:
+                sid = _proposal_target(conn, deck_id, item, set(created))
+                if sid is not None:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO agent_proposals (run_id, suggestion_id, reason, created_at)"
+                        " VALUES (?, ?, ?, ?)", (run_id, sid, item["reason"], _now()))
+            conn.commit()
         skipped = "; ".join(f"{s['name']} ({s['reason']})" for s in result["skipped"])
-        return f"Posted {len(result['created'])}." + (f" Skipped: {skipped}." if skipped else "")
+        return f"Posted {len(created)}." + (f" Skipped: {skipped}." if skipped else "")
 
     return [card_text, search_cards, prices, who_owns, check_list, post_suggestions], http
 
@@ -503,13 +568,13 @@ def _update(conn: sqlite3.Connection, run_id: int, **fields) -> None:
     conn.commit()
 
 
-def execute(db_path: str | Path, run_id: int, *, client=None) -> None:
-    """Run one queued request to the end, on its own connection. Never
-    raises: failures land in the row."""
+def execute(db_path: str | Path, run_id: int, *, client=None, context: tuple | None = None) -> None:
+    """Run one arm's run to the end, on its own connection. `context` is the
+    request's deck snapshot (`_deck_context`), taken once for all arms so
+    none sees another's suggestions. Never raises: failures land in the row."""
     conn = db.connect(db_path, check_same_thread=False)
     try:
-        with _run_lock:
-            _execute(conn, run_id, client)
+        _execute(conn, run_id, client, context)
     except Exception as exc:  # the row must not stay "running"
         log.exception("agent run %s failed", run_id)
         try:
@@ -560,15 +625,17 @@ def request_params(model: str, effort: str, tools: list, stable: str, in_flight:
     }
 
 
-def _execute(conn: sqlite3.Connection, run_id: int, client) -> None:
-    run = conn.execute("SELECT * FROM agent_runs WHERE id = ?", (run_id,)).fetchone()
+def _execute(conn: sqlite3.Connection, run_id: int, client, context: tuple | None) -> None:
+    run = conn.execute(
+        "SELECT r.*, q.deck_id, q.user_id, q.request FROM agent_runs r"
+        " JOIN agent_requests q ON q.id = r.request_id WHERE r.id = ?", (run_id,)).fetchone()
     if run is None or run["status"] != "queued":
         return
     _update(conn, run_id, status="running", started_at=_now())
     if client is None:
         import anthropic
         client = anthropic.Anthropic()
-    stable, in_flight, deck = _deck_context(conn, run["deck_id"], run["user_id"])
+    stable, in_flight, deck = context or _deck_context(conn, run["deck_id"], run["user_id"])
     stats = collections.Counter()
     tools, http = make_tools(conn, run_id, run["deck_id"], run["user_id"], deck, stats)
     totals = collections.Counter()
@@ -589,8 +656,7 @@ def _execute(conn: sqlite3.Connection, run_id: int, client) -> None:
     finally:
         http.close()
     summary = "\n".join(b.text for b in (last.content if last else []) if b.type == "text").strip()
-    posted = conn.execute("SELECT COUNT(*) FROM deck_suggestions WHERE agent_run_id = ?",
-                          (run_id,)).fetchone()[0]
+    posted = conn.execute("SELECT COUNT(*) FROM agent_proposals WHERE run_id = ?", (run_id,)).fetchone()[0]
     error = None
     if last is None:
         error = "No response."
@@ -604,8 +670,38 @@ def _execute(conn: sqlite3.Connection, run_id: int, client) -> None:
             summary=summary or None, tool_calls=stats["tool_calls"], finished_at=_now())
 
 
-def spawn(db_path: str | Path, run_id: int) -> threading.Thread:
-    thread = threading.Thread(target=execute, args=(db_path, run_id), name=f"agent-run-{run_id}", daemon=True)
+def run_request(db_path: str | Path, request_id: int, *, client=None) -> None:
+    """Every arm of one request, in parallel, from one deck snapshot. One
+    request at a time per process (Scryfall's limits and the budget)."""
+    with _request_lock:
+        conn = db.connect(db_path, check_same_thread=False)
+        try:
+            req = conn.execute("SELECT * FROM agent_requests WHERE id = ?", (request_id,)).fetchone()
+            run_ids = [r[0] for r in conn.execute(
+                "SELECT id FROM agent_runs WHERE request_id = ? AND status = 'queued' ORDER BY id",
+                (request_id,))]
+            try:
+                context = _deck_context(conn, req["deck_id"], req["user_id"])
+            except Exception as exc:
+                log.exception("agent request %s: couldn't read the deck", request_id)
+                for run_id in run_ids:
+                    _update(conn, run_id, status="failed", error=f"Couldn't read the deck: {exc}"[:500],
+                            finished_at=_now())
+                return
+        finally:
+            conn.close()
+        threads = [threading.Thread(target=execute, args=(db_path, run_id),
+                                    kwargs={"client": client, "context": context},
+                                    name=f"agent-run-{run_id}", daemon=True) for run_id in run_ids]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+
+def spawn(db_path: str | Path, request_id: int) -> threading.Thread:
+    thread = threading.Thread(target=run_request, args=(db_path, request_id),
+                              name=f"agent-request-{request_id}", daemon=True)
     thread.start()
     return thread
 
@@ -631,27 +727,37 @@ def arm_stats(conn: sqlite3.Connection) -> list[dict]:
     ).fetchall()
     # Score from the suggestions' derived state, so a change removed on
     # Modify (the suggestion is open again) no longer counts as accepted.
+    # Every arm that proposed a card is scored by it, and a card several arms
+    # picked counts as shared.
     by_arm: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
-    arm_of = {r["id"]: r["arm"] for r in conn.execute("SELECT id, arm FROM agent_runs")}
+    proposers: dict[int, list[str]] = collections.defaultdict(list)
+    for p in conn.execute("SELECT p.suggestion_id, r.arm FROM agent_proposals p"
+                          " JOIN agent_runs r ON r.id = p.run_id ORDER BY p.id"):
+        proposers[p["suggestion_id"]].append(p["arm"])
     decks = [r[0] for r in conn.execute(
-        "SELECT DISTINCT deck_id FROM deck_suggestions WHERE agent_run_id IS NOT NULL ORDER BY deck_id")]
+        "SELECT DISTINCT s.deck_id FROM deck_suggestions s JOIN agent_proposals p ON p.suggestion_id = s.id"
+        " ORDER BY s.deck_id")]
     for deck_id in decks:
         for s in suggestions.list_for(conn, deck_id):
-            if s["agent_run_id"] not in arm_of:
-                continue
-            counts = by_arm[arm_of[s["agent_run_id"]]]
-            counts["suggested"] += 1
-            counts["liked"] += s["vote"] == "up"
-            counts["accepted"] += s["state"] in ("queued", "applied")
-            if s["vote"] == "up" or s["state"] in ("queued", "applied", "on_list"):
-                counts["good"] += 1
-            elif s["vote"] == "down" or s["state"] == "dismissed":
-                counts["bad"] += 1
+            for arm in proposers.get(s["id"], ()):
+                _score(by_arm[arm], s, shared=len(set(proposers[s["id"]])) > 1)
     out = []
     for row in rows:
         counts = by_arm[row["arm"]]
         decided = counts["good"] + counts["bad"]
-        out.append({**dict(row), "suggested": counts["suggested"], "liked": counts["liked"],
-                    "accepted": counts["accepted"], "good": counts["good"], "bad": counts["bad"],
-                    "decided": decided, "hit_rate": counts["good"] / decided if decided else None})
+        out.append({**dict(row), "suggested": counts["suggested"], "shared": counts["shared"],
+                    "liked": counts["liked"], "accepted": counts["accepted"], "good": counts["good"],
+                    "bad": counts["bad"], "decided": decided,
+                    "hit_rate": counts["good"] / decided if decided else None})
     return out
+
+
+def _score(counts: collections.Counter, s: dict, *, shared: bool) -> None:
+    counts["suggested"] += 1
+    counts["shared"] += shared
+    counts["liked"] += s["vote"] == "up"
+    counts["accepted"] += s["state"] in ("queued", "applied")
+    if s["vote"] == "up" or s["state"] in ("queued", "applied", "on_list"):
+        counts["good"] += 1
+    elif s["vote"] == "down" or s["state"] == "dismissed":
+        counts["bad"] += 1

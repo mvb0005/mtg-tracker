@@ -19,14 +19,28 @@
 <section class="ask-claude" id="ask">
   <h2>Ask Claude</h2>
   {% if busy %}
-  <p class="ask-status" data-poll="/decks/{{ deck.id }}/ask/{{ ask_run.id }}">Claude is working on “{{ ask_run.request }}”. This takes a minute or two; the page updates when it's done.</p>
+  <p class="ask-status" data-poll="/decks/{{ deck.id }}/ask/{{ ask_run.id }}">Claude is working on “{{ ask_run.request }}” with {{ ask_run.runs | length }} models at once. This takes a few minutes; the page updates when they're done.</p>
   {% else %}
   {% if ask_run %}
   <div class="ask-result">
     <h3>Last request{% if ask_run.suggested %} · {{ ask_run.suggested }} suggested{% endif %}</h3>
-    <p class="subtle">“{{ ask_run.request }}”</p>
-    {% if ask_run.summary %}<p class="ask-summary">{{ ask_run.summary }}</p>{% endif %}
-    {% if ask_run.error %}<div class="flash err">{{ ask_run.error }}</div>{% endif %}
+    <p class="subtle">“{{ ask_run.request }}” went to each model separately. Their picks are merged into the suggestions below, with model names left off so you vote blind; how each one did is here.</p>
+    <div class="table-scroll"><table class="ask-compare">
+      <thead><tr><th>Model</th><th>Picks</th><th>Cost</th><th>Time</th><th>What it said</th></tr></thead>
+      <tbody>
+      {% for r in ask_run.runs %}
+      <tr><td>{{ r.model | replace("claude-", "") }}{% if r.effort != "medium" %} ({{ r.effort }}){% endif %}</td>
+        <td>{{ r.proposed if r.status != "failed" else "—" }}</td>
+        <td>{{ r.cost_microusd | usd_micro }}</td>
+        <td>{{ "%.0fs" | format(r.seconds) if r.seconds is not none else "—" }}</td>
+        <td>{% if r.error %}<span class="subtle">{{ r.error }}</span>{% endif %}
+          {% if r.summary or r.picks %}<details><summary>Summary and picks</summary>
+            {% if r.summary %}<p class="ask-summary">{{ r.summary }}</p>{% endif %}
+            {% if r.picks %}<ul class="ask-picks">{% for p in r.picks %}<li><strong>{{ p.card_name }}</strong>{% if p.cut_card_name %} for {{ p.cut_card_name }}{% endif %}{% if p.reason %}: {{ p.reason }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+          </details>{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
   </div>
   {% endif %}
   <form method="post" action="/decks/{{ deck.id }}/ask" class="ask-form">
