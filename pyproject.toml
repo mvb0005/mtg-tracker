@@ -11,6 +11,7 @@ dependencies = [
     "uvicorn>=0.29",
     "python-multipart>=0.0.9",
     "PyJWT[crypto]>=2.8",
+    "anthropic>=2.14",
 ]
 
 [project.scripts]

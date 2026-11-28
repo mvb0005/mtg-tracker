@@ -1,0 +1,620 @@
+"""Ask Claude for changes to a deck. A run reads the deck, researches cards
+with the deckbuilding skill's own helpers (oracle text, Scryfall search,
+prices, the list checker) and the tracker's ownership data, then posts deck
+suggestions. It never changes a deck: the owner compares, swipes and accepts
+on the Suggestions page as with any other suggestion.
+
+Runs are A/B tests: each one picks an arm ("model:effort") from AGENT_ARMS,
+records its token use and cost, and tags the suggestions it posts, so the
+owner's votes and accepts score the arm (`arm_stats`).
+
+Spend guards: AGENT_MONTHLY_CAP_CENTS over every run this calendar month
+(UTC), AGENT_DAILY_RUNS per person, one run at a time in the process, and a
+task budget and iteration cap per run. No ANTHROPIC_API_KEY means off.
+"""
+
+from __future__ import annotations
+
+import collections
+import functools
+import importlib.util
+import logging
+import os
+import random
+import re
+import sqlite3
+import sys
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from mtgtracker import db, deckmods, scryfall, skillpack, suggestions
+from mtgtracker.services import CodedError, ServiceError
+from mtgtracker.services import suggestions as suggestion_service
+from mtgtracker.web import queries
+
+log = logging.getLogger(__name__)
+
+DEFAULT_ARMS = "claude-opus-5-5:medium,claude-sonnet-5-5:medium,claude-haiku-5-5:medium"
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# $ per million tokens = microdollars per token: (input, output, cache read).
+# Cache writes (5-minute) are 1.25x input.
+PRICES = {
+    "claude-fable-5-2": (Decimal("8"), Decimal("40"), Decimal("0.20")),
+    "claude-opus-5-5": (Decimal("4"), Decimal("20"), Decimal("0.20")),
+    "claude-sonnet-5-5": (Decimal("2"), Decimal("10"), Decimal("0.10")),
+    "claude-haiku-5-5": (Decimal("0.10"), Decimal("0.50"), Decimal("0.01")),
+}
+HAIKU_LONG = (Decimal("0.50"), Decimal("2.50"), Decimal("0.05"))  # prompts over 100K tokens
+# Server-side refusal fallbacks exist for these (not Haiku).
+FALLBACK_MODELS = {"claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"}
+BETAS = ("task-budgets-2026-03-13",)
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+MAX_REQUEST = 1000
+MAX_ITERATIONS = 40
+TASK_BUDGET = 250_000
+MAX_SUGGESTIONS = 60
+STALE_AFTER = timedelta(minutes=30)
+
+_run_lock = threading.Lock()  # one run at a time: Scryfall's limits and the budget
+
+
+class AgentError(ServiceError):
+    """A request that can't start; the message is safe to show."""
+
+
+class AgentLimit(CodedError):
+    code = "agent_limit"
+    status = 429
+
+
+# -- configuration -------------------------------------------------------------
+
+def enabled() -> bool:
+    return bool(os.environ.get("ANTHROPIC_API_KEY"))
+
+
+def arms() -> list[tuple[str, str]]:
+    out = []
+    for item in os.environ.get("AGENT_ARMS", DEFAULT_ARMS).split(","):
+        model, _, effort = item.strip().partition(":")
+        effort = effort or "medium"
+        if model not in PRICES or effort not in EFFORTS:
+            raise ValueError(f"AGENT_ARMS: unknown arm {item.strip()!r}")
+        out.append((model, effort))
+    return out
+
+
+def monthly_cap_microusd() -> int:
+    return int(os.environ.get("AGENT_MONTHLY_CAP_CENTS", "2500")) * 10_000
+
+
+def daily_runs() -> int:
+    return int(os.environ.get("AGENT_DAILY_RUNS", "10"))
+
+
+def cost_microusd(model: str, usage) -> int:
+    """What one response cost, from its usage block."""
+    price_in, price_out, price_read = PRICES.get(model, PRICES["claude-opus-5-5"])
+    read = usage.cache_read_input_tokens or 0
+    write = usage.cache_creation_input_tokens or 0
+    if model == "claude-haiku-5-5" and usage.input_tokens + read + write > 100_000:
+        price_in, price_out, price_read = HAIKU_LONG
+    total = (usage.input_tokens * price_in + usage.output_tokens * price_out + read * price_read
+             + write * price_in * Decimal("1.25"))
+    return int(total.to_integral_value())
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+# -- the skill's helpers -------------------------------------------------------
+
+SCRIPTS = skillpack.SKILL_DIR / "scripts"
+_skill: dict[str, object] = {}
+
+
+def skill(name: str):
+    """A module of the skill's scripts (`_common`, `search`, `cards`,
+    `check_list`), so the agent and the downloaded skill share one copy."""
+    if name not in _skill:
+        if str(SCRIPTS) not in sys.path:
+            sys.path.append(str(SCRIPTS))  # the scripts import `_common` by name
+        if name == "_common":
+            import _common  # type: ignore[import-not-found]
+            _skill[name] = _common
+        else:
+            spec = importlib.util.spec_from_file_location(f"mtg_skill_{name}", SCRIPTS / f"{name}.py")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _skill[name] = module
+    return _skill[name]
+
+
+def skill_guide() -> str:
+    """Sections 1 and 2 of SKILL.md (the commander, the fundamentals)."""
+    text = (skillpack.SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    match = re.search(r"^## 1\..*?(?=^## 3\.)", text, re.S | re.M)
+    return match.group(0).strip() if match else ""
+
+
+# -- starting a run ------------------------------------------------------------
+
+def _settle_stale(conn: sqlite3.Connection) -> None:
+    """Runs a restart interrupted never finish; call them failed."""
+    cutoff = (datetime.now(UTC) - STALE_AFTER).isoformat(timespec="seconds")
+    conn.execute(
+        "UPDATE agent_runs SET status = 'failed', error = 'interrupted', finished_at = ?"
+        " WHERE status IN ('queued', 'running') AND created_at < ?",
+        (_now(), cutoff),
+    )
+
+
+def month_spend_microusd(conn: sqlite3.Connection) -> int:
+    start = datetime.now(UTC).strftime("%Y-%m-01")
+    return conn.execute(
+        "SELECT COALESCE(SUM(cost_microusd), 0) FROM agent_runs WHERE created_at >= ?", (start,)
+    ).fetchone()[0]
+
+
+def start(conn: sqlite3.Connection, deck_id: int, user_id: int, request: str, *, commit: bool = True,
+          rng: random.Random | None = None) -> int:
+    """Queue a run (the caller has run require_own_deck) and return its id;
+    the caller then runs `execute` off the request thread."""
+    request = (request or "").strip()
+    if not enabled():
+        raise AgentError("Asking Claude isn't set up on this site.")
+    if not request:
+        raise AgentError("Say what you'd like changed.")
+    if len(request) > MAX_REQUEST:
+        raise AgentError(f"Keep the request under {MAX_REQUEST} characters.")
+    _settle_stale(conn)
+    if conn.execute("SELECT 1 FROM agent_runs WHERE deck_id = ? AND status IN ('queued', 'running')",
+                    (deck_id,)).fetchone():
+        raise AgentLimit("Claude is already working on this deck.")
+    since = (datetime.now(UTC) - timedelta(days=1)).isoformat(timespec="seconds")
+    today = conn.execute("SELECT COUNT(*) FROM agent_runs WHERE user_id = ? AND created_at >= ?",
+                         (user_id, since)).fetchone()[0]
+    if today >= daily_runs():
+        raise AgentLimit(f"That's {today} requests in the last day; try again tomorrow.")
+    if month_spend_microusd(conn) >= monthly_cap_microusd():
+        raise AgentLimit("This month's budget for asking Claude is used up.")
+    model, effort = (rng or random).choice(arms())
+    cur = conn.execute(
+        "INSERT INTO agent_runs (deck_id, user_id, request, arm, model, effort, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (deck_id, user_id, request, f"{model}:{effort}", model, effort, _now()),
+    )
+    if commit:
+        conn.commit()
+    return cur.lastrowid
+
+
+def get(conn: sqlite3.Connection, run_id: int) -> dict | None:
+    row = conn.execute("SELECT * FROM agent_runs WHERE id = ?", (run_id,)).fetchone()
+    if row is None:
+        return None
+    posted = conn.execute("SELECT COUNT(*) FROM deck_suggestions WHERE agent_run_id = ?",
+                          (run_id,)).fetchone()[0]
+    return {**dict(row), "suggested": posted}
+
+
+def latest_for(conn: sqlite3.Connection, deck_id: int) -> dict | None:
+    row = conn.execute("SELECT id FROM agent_runs WHERE deck_id = ? ORDER BY id DESC LIMIT 1",
+                       (deck_id,)).fetchone()
+    return get(conn, row["id"]) if row else None
+
+
+# -- the prompt ----------------------------------------------------------------
+
+SYSTEM = """You are a Magic: The Gathering Commander deckbuilding assistant on a small \
+private collection-tracker site that friends share. The deck's owner asked you for changes. \
+Research the deck and candidate cards with your tools, then post your recommendations with \
+post_suggestions. The owner reviews them on the deck's Suggestions page (side by side with \
+the card each replaces, or one at a time with like/pass) and applies the ones they accept. \
+You cannot change the deck yourself, and nothing you post changes it.
+
+How to work:
+- Start from the owner's request and the deck notes: the notes hold their rules (budget caps, \
+borrowing, play style) and past decisions. Honor them without asking; you cannot ask \
+questions mid-run, so where something is unclear make a reasonable call and say so in the \
+closing summary.
+- Read exact oracle text with card_text before relying on what a card does. Never write a \
+reason from memory: a wrong number in a reason is worse than none.
+- Find candidates with search_cards (Scryfall syntax). Look from a few angles, not just the \
+first page of one query.
+- Check prices with prices and ownership with who_owns: a card the owner already has, or a \
+friend can lend, is worth saying so in its reason. One that sits in another of the owner's \
+decks would have to move; say that too.
+- Run check_list with your proposed adds and cuts to see the slot counts, curve, color \
+identity and legality before you post.
+- Each suggestion fixes a named gap or improves the engine. Pair it with the card it replaces \
+(`replaces`, the exact name on the list) so the deck stays at 100; several options for the \
+same slot are fine and show side by side. Leave `replaces` empty only when the deck is short \
+of 100 or the owner asked for a pool of candidates.
+- Earlier suggestions are listed with their state and the owner's votes and notes. Never \
+re-suggest a dismissed card, and treat dismissals and pass notes as feedback.
+- Give each batch a short theme ("Cheaper card draw") and each card a one- or two-sentence \
+reason drawn from its real text and this deck's plan.
+- Be economical: a focused request usually needs 3 to 12 suggestions, not dozens. Stop \
+researching once you have a good answer.
+
+When you are done, post with post_suggestions (you may call it more than once for different \
+themes), then end with a short plain-text summary for the owner: what you suggested and why, \
+anything you deliberately left out, and any assumption you made. No tables, no headings.
+
+The site's deckbuilding guide follows; use it as guardrails, not laws.
+
+"""
+
+
+def _deck_context(conn: sqlite3.Connection, deck_id: int, user_id: int) -> tuple[str, dict]:
+    detail = queries.get_deck(conn, deck_id, viewer_id=user_id)
+    deck = detail["deck"]
+    counts: collections.Counter = collections.Counter()
+    for g in detail["groups"]:
+        counts[g["card_name"]] += g["qty"]
+    identity = "".join(detail["identity"]) or "colorless"
+    parts = [
+        f"Deck: {deck['name']} (format {deck['format'] or 'unknown'}, version {deck['version']})",
+        f"Commander: {deck['commander'] or 'none set'}",
+        f"Color identity: {identity}. Cards on the list: {detail['list_count']}.",
+        "Notes from the owner:\n" + (deck["notes"].strip() if deck["notes"] else "(none)"),
+    ]
+    lines = collections.Counter()
+    for g in detail["groups"]:
+        if g["wanted"]:
+            where = "not owned yet"
+        elif g["equipped"]:
+            where = "owned, in this deck"
+        else:
+            where = f"owned, now in {g['current_deck_name'] or 'no deck'}"
+        lines[f"{g['card_name']} ({where})"] += g["qty"]
+    listed = sorted(lines.items(), key=lambda kv: kv[0].casefold())
+    parts.append("The list:\n" + "\n".join(f"{n} {line}" for line, n in listed))
+    pending = deckmods.pending_changes(conn, deck_id)
+    if pending:
+        parts.append(f"{len(pending)} change(s) are queued on the Modify page already:\n" + "\n".join(
+            f"- add {c['add_card_name']}" + (f" for {c['cut_card_name']}" if c["cut_card_name"] else "")
+            for c in pending
+        ))
+    earlier = suggestions.list_for(conn, deck_id)[-150:]
+    if earlier:
+        rows = []
+        for s in earlier:
+            vote = {"up": ", liked", "down": ", passed"}.get(s.get("vote") or "", "")
+            note = f", note: {s['vote_note']}" if s.get("vote_note") else ""
+            cut = f" for {s['cut_card_name']}" if s["cut_card_name"] else ""
+            rows.append(f"- {s['card_name']}{cut}: {s['state']}{vote}{note}")
+        parts.append("Earlier suggestions:\n" + "\n".join(rows))
+    return "\n\n".join(parts), {"counts": counts, "commander": deck["commander"], "identity": identity}
+
+
+# -- tools ---------------------------------------------------------------------
+
+class Suggestion(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # strict tool schemas must be closed
+
+    name: str = Field(description="The card to add, its exact English name.")
+    replaces: str | None = Field(description="The card on the list it replaces, or null.")
+    reason: str = Field(description="One or two sentences: why this card, for this deck.")
+
+
+def _retrying(fn):
+    """Wait out one Scryfall cooldown: this runs off the request thread."""
+    try:
+        return fn()
+    except scryfall.RateLimited as exc:
+        time.sleep(exc.retry_after)
+        return fn()
+
+
+def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int, deck: dict, stats: dict):
+    from anthropic import beta_tool
+    from anthropic.lib.tools import ToolError
+
+    common = skill("_common")
+    http = common.scryfall_client()
+
+    def counted(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            stats["tool_calls"] += 1
+            try:
+                return fn(*args, **kwargs)
+            except ToolError:
+                raise
+            except scryfall.RateLimited as exc:
+                raise ToolError(f"Scryfall asked us to slow down for {exc.retry_after}s; "
+                                "work with what you have.") from exc
+            except Exception as exc:
+                log.exception("agent run %s: tool %s failed", run_id, fn.__name__)
+                raise ToolError(f"{fn.__name__} failed: {exc}") from exc
+        return wrapper
+
+    @beta_tool(strict=True)
+    @counted
+    def card_text(names: list[str]) -> str:
+        """Exact oracle text, cost, type, color identity, Commander legality and Game Changer status of cards.
+
+        Args:
+            names: Card names (up to 40).
+        """
+        cards_mod = skill("cards")
+        names = names[:40]
+        found = _retrying(lambda: scryfall.fetch_collection([{"name": n} for n in names]))
+        return "\n\n".join(cards_mod.describe(c) if c else f"{n}: not found on Scryfall"
+                           for n, c in zip(names, found, strict=True))
+
+    @beta_tool(strict=True)
+    @counted
+    def search_cards(query: str, order: str, limit: int) -> str:
+        """Search Scryfall with Scryfall syntax (https://scryfall.com/docs/syntax),
+        e.g. 'o:"draw a card" t:creature mv<=3 usd<=2'. The deck's color identity,
+        Commander legality and paper are added for you.
+
+        Args:
+            query: A Scryfall query.
+            order: edhrec (popular first, usually best), usd, cmc or name.
+            limit: How many cards to return, at most 75.
+        """
+        search_mod = skill("search")
+        q = query
+        if not re.search(r"\b(id|identity|ci|commander)[<>=:]", q):
+            q += f" id<={deck['identity'] if deck['identity'] != 'colorless' else 'c'}"
+        q += " legal:commander game:paper"
+        order = order if order in ("edhrec", "usd", "cmc", "name") else "edhrec"
+        try:
+            cards, total = _retrying(lambda: search_mod.search(http, q, order, max(1, min(limit, 75))))
+        except SystemExit as exc:  # the script's way of saying "bad query"
+            raise ToolError(str(exc)) from exc
+        lines = []
+        for c in cards:
+            usd = (c.get("prices") or {}).get("usd")
+            text = " / ".join(search_mod._text(c).splitlines())
+            text = text[:217] + "..." if len(text) > 220 else text
+            lines.append(f"- {c['name']} [{search_mod._cost(c)}] {c.get('type_line', '')} | "
+                         f"{'$' + usd if usd else 'no price'} | {text}")
+        shown = f"{len(cards)} of {total}" if total > len(cards) else str(len(cards))
+        return "\n".join(lines) + f"\n\n{shown} cards for: {q}"
+
+    @beta_tool(strict=True)
+    @counted
+    def prices(names: list[str]) -> str:
+        """Cheapest paper USD price over all printings (nonfoil) for each card.
+
+        Args:
+            names: Card names.
+        """
+        out = []
+        for n in names[:80]:
+            usd = 0.10 if n in common.BASICS else _retrying(lambda n=n: common.cheapest_usd(http, n))
+            out.append(f"{n}: {f'${usd:.2f}' if usd is not None else 'no price found'}")
+        return "\n".join(out)
+
+    @beta_tool(strict=True)
+    @counted
+    def who_owns(names: list[str]) -> str:
+        """Who on this site owns copies of each card (the deck's owner or friends) and where each copy is.
+
+        Args:
+            names: Card names.
+        """
+        out = []
+        for entry in queries.card_owners(conn, names[:80]):
+            if not entry["copies"]:
+                out.append(f"{entry['name']}: nobody here owns it")
+                continue
+            bits = [f"{'the owner' if c['owner_id'] == user_id else c['owner']}: {c['qty']} {c['where']}"
+                    for c in entry["copies"]]
+            out.append(f"{entry['name']}: " + "; ".join(bits))
+        return "\n".join(out)
+
+    @beta_tool(strict=True)
+    @counted
+    def check_list(adds: list[str], cuts: list[str]) -> str:
+        """Check the deck with some cards added and cut: count, singleton rule, color
+        identity, legality, heuristic slot counts (ramp, draw, interaction, wipes...),
+        curve and pips. Pass empty lists to check the deck as it is.
+
+        Args:
+            adds: Cards to add.
+            cuts: Cards to cut (names on the list).
+        """
+        key = common.key
+        counts, names = collections.Counter(), {}
+        for name, qty in deck["counts"].items():
+            counts[key(name)] += qty
+            names[key(name)] = name
+        missing = []
+        for c in cuts:
+            if counts[key(c)] > 0:
+                counts[key(c)] -= 1
+            else:
+                missing.append(c)
+        for a in adds:
+            counts[key(a)] += 1
+            names.setdefault(key(a), a)
+        report = _retrying(lambda: skill("check_list").check(+counts, names, deck["commander"]))
+        if missing:
+            report = "Not on the list, so not cut: " + ", ".join(missing) + "\n\n" + report
+        return report
+
+    @beta_tool(strict=True)
+    @counted
+    def post_suggestions(theme: str, items: list[Suggestion]) -> str:
+        """Post a batch of suggestions to the deck's Suggestions page for the owner
+        to review. Prices are looked up for you.
+
+        Args:
+            theme: A short title for the batch, e.g. "Cheaper card draw".
+            items: The suggestions.
+        """
+        so_far = conn.execute("SELECT COUNT(*) FROM deck_suggestions WHERE agent_run_id = ?",
+                              (run_id,)).fetchone()[0]
+        if so_far + len(items) > MAX_SUGGESTIONS:
+            raise ToolError(f"At most {MAX_SUGGESTIONS} suggestions per request; {so_far} posted so far.")
+        batch = []
+        for item in items:
+            item = item if isinstance(item, Suggestion) else Suggestion.model_validate(item)
+            usd = None if item.name in common.BASICS else _retrying(
+                lambda n=item.name: common.cheapest_usd(http, n))
+            batch.append({"name": item.name, "replaces": item.replaces or None, "reason": item.reason,
+                          "theme": theme, "price_cents": common.to_cents(usd)})
+        try:
+            result = suggestion_service.create(conn, deck_id, batch, suggested_by=user_id, commit=False)
+        except CodedError as exc:
+            conn.rollback()
+            names = getattr(exc, "extra", {}).get("names") or []
+            detail = f": {', '.join(names)}" if names else ""
+            msg = f"Nothing was posted. {exc}{detail}. Fix those and post the batch again."
+            raise ToolError(msg) from exc
+        except ServiceError as exc:
+            conn.rollback()
+            raise ToolError(f"Nothing was posted. {exc}. Fix that and post the batch again.") from exc
+        if result["created"]:
+            marks = ",".join("?" * len(result["created"]))
+            conn.execute(f"UPDATE deck_suggestions SET agent_run_id = ? WHERE id IN ({marks})",
+                         (run_id, *result["created"]))
+        conn.commit()
+        skipped = "; ".join(f"{s['name']} ({s['reason']})" for s in result["skipped"])
+        return f"Posted {len(result['created'])}." + (f" Skipped: {skipped}." if skipped else "")
+
+    return [card_text, search_cards, prices, who_owns, check_list, post_suggestions], http
+
+
+# -- running -------------------------------------------------------------------
+
+def _update(conn: sqlite3.Connection, run_id: int, **fields) -> None:
+    sets = ", ".join(f"{k} = ?" for k in fields)
+    conn.execute(f"UPDATE agent_runs SET {sets} WHERE id = ?", (*fields.values(), run_id))
+    conn.commit()
+
+
+def execute(db_path: str | Path, run_id: int, *, client=None) -> None:
+    """Run one queued request to the end, on its own connection. Never
+    raises: failures land in the row."""
+    conn = db.connect(db_path, check_same_thread=False)
+    try:
+        with _run_lock:
+            _execute(conn, run_id, client)
+    except Exception as exc:  # the row must not stay "running"
+        log.exception("agent run %s failed", run_id)
+        try:
+            conn.rollback()
+            _update(conn, run_id, status="failed", error=f"{type(exc).__name__}: {exc}"[:500],
+                    finished_at=_now())
+        except Exception:
+            log.exception("agent run %s: couldn't record the failure", run_id)
+    finally:
+        conn.close()
+
+
+def _execute(conn: sqlite3.Connection, run_id: int, client) -> None:
+    run = conn.execute("SELECT * FROM agent_runs WHERE id = ?", (run_id,)).fetchone()
+    if run is None or run["status"] != "queued":
+        return
+    _update(conn, run_id, status="running", started_at=_now())
+    if client is None:
+        import anthropic
+        client = anthropic.Anthropic()
+    context, deck = _deck_context(conn, run["deck_id"], run["user_id"])
+    stats = collections.Counter()
+    tools, http = make_tools(conn, run_id, run["deck_id"], run["user_id"], deck, stats)
+    model, effort = run["model"], run["effort"]
+    params = {}
+    betas = list(BETAS)
+    if model in FALLBACK_MODELS:
+        betas.append(FALLBACK_BETA)
+        params["fallbacks"] = "default"
+    totals = collections.Counter()
+    last = None
+    try:
+        runner = client.beta.messages.tool_runner(
+            model=model,
+            max_tokens=16000,
+            max_iterations=MAX_ITERATIONS,
+            system=[{"type": "text", "text": SYSTEM + skill_guide()}],
+            cache_control={"type": "ephemeral"},
+            output_config={"effort": effort, "task_budget": {"type": "tokens", "total": TASK_BUDGET}},
+            betas=betas,
+            tools=tools,
+            messages=[{"role": "user", "content": f"{context}\n\nThe owner's request:\n{run['request']}"}],
+            **params,
+        )
+        for message in runner:
+            last = message
+            u = message.usage
+            totals["turns"] += 1
+            totals["input_tokens"] += u.input_tokens
+            totals["output_tokens"] += u.output_tokens
+            totals["cache_read_tokens"] += u.cache_read_input_tokens or 0
+            totals["cache_write_tokens"] += u.cache_creation_input_tokens or 0
+            totals["cost_microusd"] += cost_microusd(getattr(message, "model", None) or model, u)
+            _update(conn, run_id, tool_calls=stats["tool_calls"], **totals)
+    finally:
+        http.close()
+    summary = "\n".join(b.text for b in (last.content if last else []) if b.type == "text").strip()
+    posted = conn.execute("SELECT COUNT(*) FROM deck_suggestions WHERE agent_run_id = ?",
+                          (run_id,)).fetchone()[0]
+    error = None
+    if last is None:
+        error = "No response."
+    elif last.stop_reason == "refusal":
+        error = "Claude declined this request."
+    elif last.stop_reason == "max_tokens":
+        error = "The reply was cut off."
+    elif last.stop_reason == "tool_use":
+        error = "Stopped after too many steps."
+    _update(conn, run_id, status="failed" if error and not posted else "done", error=error,
+            summary=summary or None, tool_calls=stats["tool_calls"], finished_at=_now())
+
+
+def spawn(db_path: str | Path, run_id: int) -> threading.Thread:
+    thread = threading.Thread(target=execute, args=(db_path, run_id), name=f"agent-run-{run_id}", daemon=True)
+    thread.start()
+    return thread
+
+
+# -- the A/B report ------------------------------------------------------------
+
+def arm_stats(conn: sqlite3.Connection) -> list[dict]:
+    """Per arm: runs, failures, cost, time, and how its suggestions fared with
+    the owners. A suggestion is good once liked or accepted, bad once passed
+    or dismissed; the hit rate is good over decided."""
+    rows = conn.execute(
+        """
+        SELECT arm, COUNT(*) AS runs, SUM(status = 'failed') AS failed,
+               SUM(cost_microusd) AS cost_microusd,
+               AVG(CASE WHEN status = 'done' THEN cost_microusd END) AS avg_cost_microusd,
+               AVG(CASE WHEN status = 'done' THEN
+                   (julianday(finished_at) - julianday(started_at)) * 86400 END) AS avg_seconds
+        FROM agent_runs GROUP BY arm ORDER BY arm
+        """
+    ).fetchall()
+    out = []
+    for row in rows:
+        counts = collections.Counter()
+        for s in conn.execute(
+            "SELECT s.vote, s.status, s.change_id FROM deck_suggestions s"
+            " JOIN agent_runs r ON r.id = s.agent_run_id WHERE r.arm = ?",
+            (row["arm"],),
+        ):
+            counts["suggested"] += 1
+            counts["liked"] += s["vote"] == "up"
+            counts["accepted"] += s["change_id"] is not None
+            if s["change_id"] is not None or s["vote"] == "up":
+                counts["good"] += 1
+            elif s["status"] == "dismissed" or s["vote"] == "down":
+                counts["bad"] += 1
+        decided = counts["good"] + counts["bad"]
+        out.append({**dict(row), "suggested": counts["suggested"], "liked": counts["liked"],
+                    "accepted": counts["accepted"], "good": counts["good"], "bad": counts["bad"],
+                    "decided": decided, "hit_rate": counts["good"] / decided if decided else None})
+    return out
