@@ -203,6 +203,20 @@ def skill_guide() -> str:
 OPEN = ("queued", "running")
 
 
+def settle_interrupted(conn: sqlite3.Connection) -> int:
+    """At startup: runs live in this process's threads, and the site runs one
+    replica, so any run still open was cut off by the restart (a deploy). Call
+    them failed now rather than leaving the deck locked until STALE_AFTER."""
+    cur = conn.execute(
+        "UPDATE agent_runs SET status = 'failed', error = 'Interrupted by a restart; ask again.',"
+        " finished_at = ?"
+        " WHERE status IN ('queued', 'running')",
+        (_now(),),
+    )
+    conn.commit()
+    return cur.rowcount
+
+
 def _settle_stale(conn: sqlite3.Connection) -> None:
     """Runs a restart interrupted never finish; call them failed."""
     cutoff = (datetime.now(UTC) - STALE_AFTER).isoformat(timespec="seconds")

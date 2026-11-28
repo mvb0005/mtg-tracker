@@ -188,6 +188,7 @@ def create_app(
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = db.connect(db_path)
     db.migrate(conn)
+    deckagent.settle_interrupted(conn)
     conn.close()
 
     app = FastAPI(title="mtgtracker", docs_url=None, redoc_url=None, openapi_url=None)

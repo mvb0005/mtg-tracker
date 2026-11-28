@@ -638,3 +638,22 @@ def test_steps_link_to_scryfall():
     assert linked.startswith('Reading card text: <a href="https://scryfall.com/search?q=%21%22Sol%20Ring%22"')
     assert linked.endswith(">Mana Leak</a> and 3 more")
     assert str(step_links("Checking the list")) == "Checking the list"
+
+
+def test_a_restart_settles_runs_it_cut_off(world, scryfall_api):
+    from mtgtracker.web.app import create_app
+    keen = world["keen"]
+    request_id = _queue(world)
+    conn = db.connect(world["db_path"])
+    run_id = deckagent.get(conn, request_id)["runs"][0]["id"]
+    conn.execute("UPDATE agent_runs SET status = 'running' WHERE id = ?", (run_id,))
+    conn.commit()
+    with pytest.raises(deckagent.AgentLimit, match="already working"):
+        deckagent.start(conn, keen, 1, "again")
+    conn.close()
+    create_app(world["db_path"])  # what a deploy's new pod does on start
+    conn = db.connect(world["db_path"])
+    run = deckagent.get(conn, request_id)["runs"][0]
+    assert (run["status"], run["error"]) == ("failed", "Interrupted by a restart; ask again.")
+    assert deckagent.start(conn, keen, 1, "again")  # the deck isn't locked any more
+    conn.close()
