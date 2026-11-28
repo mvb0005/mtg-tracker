@@ -2,6 +2,7 @@
 skill's helpers and never touches the deck. The Anthropic client is faked;
 no test spends money or reaches the network."""
 
+import json
 import random
 from types import SimpleNamespace
 
@@ -136,10 +137,10 @@ def test_the_request_carries_the_deck_the_arm_and_the_guards(world, scryfall_api
     assert (kw["model"], kw["output_config"]["effort"]) == (row["model"], row["effort"])
     assert kw["output_config"]["task_budget"]["total"] == deckagent.TASK_BUDGET
     assert kw["max_iterations"] == deckagent.MAX_ITERATIONS
-    prompt = kw["messages"][0]["content"]
-    assert "Keen" in prompt
-    assert "Counterspell" in prompt
-    assert prompt.endswith("More lifegain please.")
+    deck_block, ask_block = kw["messages"][0]["content"]
+    assert "Keen" in deck_block["text"]
+    assert "Counterspell" in deck_block["text"]
+    assert ask_block["text"].endswith("More lifegain please.")
     assert "Fundamentals checklist" in kw["system"][0]["text"]  # SKILL.md section 2
     if row["model"] in deckagent.FALLBACK_MODELS:
         assert kw["fallbacks"] == "default"
@@ -337,3 +338,41 @@ def test_off_without_a_key(world, scryfall_api, monkeypatch):
     resp = client.post(f"/decks/{keen}/ask", data={"request": "x"}, follow_redirects=False)
     assert "error=" in resp.headers["location"]
     assert spawned == []
+
+
+def _cached_prefix(kw):
+    """What the prompt cache keys on, up to each breakpoint, as bytes."""
+    tools = json.dumps([t.to_dict() for t in kw["tools"]], sort_keys=True)
+    system = json.dumps(kw["system"], sort_keys=True)
+    deck = kw["messages"][0]["content"][0]
+    return tools, system, deck["text"]
+
+
+def test_runs_share_the_cached_prefix_byte_for_byte(world, scryfall_api, monkeypatch):
+    monkeypatch.setenv("AGENT_ARMS", "claude-sonnet-5-5:medium")
+    _, one = _run(world, [[("post_suggestions", {"theme": "T", "items": [
+        {"name": ANGEL, "replaces": None, "reason": "x"}]})], "Done."])
+    _, two = _run(world, ["Done."], request="Something else entirely.")
+    kw1, kw2 = one.kwargs, two.kwargs
+    # Breakpoints: after the system prompt (covers tools too), after the deck
+    # block, and the automatic one on the growing tail. All 5-minute.
+    assert kw1["system"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert kw1["messages"][0]["content"][0]["cache_control"] == {"type": "ephemeral"}
+    assert "cache_control" not in kw1["messages"][0]["content"][1]
+    assert kw1["cache_control"] == {"type": "ephemeral"}
+    # Same deck, different request, and the first run's suggestion now in
+    # flight: tools, system and the deck block are identical; only the tail moved.
+    assert _cached_prefix(kw1) == _cached_prefix(kw2)
+    assert kw1["messages"][0]["content"][1] != kw2["messages"][0]["content"][1]
+    assert ANGEL in kw2["messages"][0]["content"][1]["text"]
+    for key in ("model", "output_config", "betas", "max_tokens", "fallbacks"):
+        assert kw1.get(key) == kw2.get(key)
+    # A different deck still shares tools and system.
+    conn = db.connect(world["db_path"])
+    friend = conn.execute("SELECT id FROM decks WHERE id != ? AND owner_id = 1 LIMIT 1",
+                          (world["keen"],)).fetchone()
+    conn.close()
+    if friend:
+        _, three = _run(world, ["Done."], deck=friend[0])
+        assert _cached_prefix(three.kwargs)[:2] == _cached_prefix(kw1)[:2]
+        assert _cached_prefix(three.kwargs)[2] != _cached_prefix(kw1)[2]

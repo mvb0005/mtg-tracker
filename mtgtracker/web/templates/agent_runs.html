@@ -2,7 +2,7 @@
 {% block title %}Claude's deck runs{% endblock %}
 {% block content %}
 <h1>Claude's deck runs</h1>
-<p class="subtle">Each request runs on one arm (model and effort), picked at random. An arm's hit rate is the share of its decided suggestions that owners liked or accepted, out of those liked, accepted, passed or dismissed.{% if not enabled %} Asking Claude is off: no API key.{% endif %}</p>
+<p class="subtle">Each request runs on one arm (model and effort), picked at random. An arm's hit rate is the share of its decided suggestions that owners liked or accepted, out of those liked, accepted, passed or dismissed. Cached input is the share of input tokens read from the prompt cache (billed at a twentieth of the price on Opus and Sonnet); a drop means something broke the cached prefix.{% if not enabled %} Asking Claude is off: no API key.{% endif %}</p>
 <dl class="ledger">
   <div><dt>This month</dt><dd>{{ month_microusd | usd_micro }}</dd></div>
   <div><dt>Monthly cap</dt><dd>{{ cap_microusd | usd_micro }}</dd></div>
@@ -12,11 +12,12 @@
 <h2>Arms</h2>
 {% if arms %}
 <div class="table-scroll"><table>
-  <thead><tr><th>Arm</th><th>Runs</th><th>Failed</th><th>Avg cost</th><th>Avg time</th><th>Suggested</th><th>Liked</th><th>Accepted</th><th>Decided</th><th>Hit rate</th></tr></thead>
+  <thead><tr><th>Arm</th><th>Runs</th><th>Failed</th><th>Avg cost</th><th>Avg time</th><th>Cached input</th><th>Suggested</th><th>Liked</th><th>Accepted</th><th>Decided</th><th>Hit rate</th></tr></thead>
   <tbody>
   {% for a in arms %}
   <tr><td>{{ a.arm }}</td><td>{{ a.runs }}</td><td>{{ a.failed or 0 }}</td><td>{{ a.avg_cost_microusd | usd_micro }}</td>
     <td>{{ "%.0fs" | format(a.avg_seconds) if a.avg_seconds is not none else "—" }}</td>
+    <td>{{ "%.0f%%" | format(a.cache_share * 100) if a.cache_share is not none else "—" }}</td>
     <td>{{ a.suggested }}</td><td>{{ a.liked }}</td><td>{{ a.accepted }}</td><td>{{ a.decided }}</td>
     <td>{{ "%.0f%%" | format(a.hit_rate * 100) if a.hit_rate is not none else "—" }}</td></tr>
   {% endfor %}

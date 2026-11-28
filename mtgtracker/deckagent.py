@@ -254,7 +254,11 @@ The site's deckbuilding guide follows; use it as guardrails, not laws.
 """
 
 
-def _deck_context(conn: sqlite3.Connection, deck_id: int, user_id: int) -> tuple[str, dict]:
+def _deck_context(conn: sqlite3.Connection, deck_id: int, user_id: int) -> tuple[str, str, dict]:
+    """(the deck, what's in flight, facts for the tools). The first part
+    changes only when the deck or its notes do, so it gets its own cache
+    breakpoint: asking again about the same deck reads it from the cache.
+    Everything in it is sorted, never in set or dict-iteration order."""
     detail = queries.get_deck(conn, deck_id, viewer_id=user_id)
     deck = detail["deck"]
     counts: collections.Counter = collections.Counter()
@@ -276,8 +280,9 @@ def _deck_context(conn: sqlite3.Connection, deck_id: int, user_id: int) -> tuple
         else:
             where = f"owned, now in {g['current_deck_name'] or 'no deck'}"
         lines[f"{g['card_name']} ({where})"] += g["qty"]
-    listed = sorted(lines.items(), key=lambda kv: kv[0].casefold())
+    listed = sorted(lines.items(), key=lambda kv: (kv[0].casefold(), kv[0]))
     parts.append("The list:\n" + "\n".join(f"{n} {line}" for line, n in listed))
+    stable, parts = "\n\n".join(parts), []
     pending = deckmods.pending_changes(conn, deck_id)
     if pending:
         parts.append(f"{len(pending)} change(s) are queued on the Modify page already:\n" + "\n".join(
@@ -293,7 +298,8 @@ def _deck_context(conn: sqlite3.Connection, deck_id: int, user_id: int) -> tuple
             cut = f" for {s['cut_card_name']}" if s["cut_card_name"] else ""
             rows.append(f"- {s['card_name']}{cut}: {s['state']}{vote}{note}")
         parts.append("Earlier suggestions:\n" + "\n".join(rows))
-    return "\n\n".join(parts), {"counts": counts, "commander": deck["commander"], "identity": identity}
+    in_flight = "\n\n".join(parts) or "No queued changes and no earlier suggestions."
+    return stable, in_flight, {"counts": counts, "commander": deck["commander"], "identity": identity}
 
 
 # -- tools ---------------------------------------------------------------------
@@ -516,6 +522,44 @@ def execute(db_path: str | Path, run_id: int, *, client=None) -> None:
         conn.close()
 
 
+CACHE = {"type": "ephemeral"}  # 5 minutes: a run's turns are seconds apart
+
+
+def request_params(model: str, effort: str, tools: list, stable: str, in_flight: str, request: str) -> dict:
+    """The tool runner's arguments, laid out for the prompt cache, which
+    matches byte for byte from the start (tools, then system, then
+    messages):
+    - tools and the system prompt never vary between runs on one arm (same
+      tools in the same order, no per-run text), and an explicit breakpoint
+      after the system prompt caches them for every run, on any deck;
+    - the deck block (`stable`) gets a second breakpoint, so a follow-up
+      request on an unchanged deck reads it too;
+    - what's in flight and the request come last, and the automatic
+      breakpoint follows the conversation as the tool loop grows it.
+    Model, effort, thinking, betas and fallbacks stay fixed within an arm:
+    changing any of them would start a new cache."""
+    params = {}
+    betas = list(BETAS)
+    if model in FALLBACK_MODELS:
+        betas.append(FALLBACK_BETA)
+        params["fallbacks"] = "default"
+    return {
+        "model": model,
+        "max_tokens": 16000,
+        "max_iterations": MAX_ITERATIONS,
+        "system": [{"type": "text", "text": SYSTEM + skill_guide(), "cache_control": CACHE}],
+        "cache_control": CACHE,
+        "output_config": {"effort": effort, "task_budget": {"type": "tokens", "total": TASK_BUDGET}},
+        "betas": betas,
+        "tools": tools,
+        "messages": [{"role": "user", "content": [
+            {"type": "text", "text": stable, "cache_control": CACHE},
+            {"type": "text", "text": f"{in_flight}\n\nThe owner's request:\n{request}"},
+        ]}],
+        **params,
+    }
+
+
 def _execute(conn: sqlite3.Connection, run_id: int, client) -> None:
     run = conn.execute("SELECT * FROM agent_runs WHERE id = ?", (run_id,)).fetchone()
     if run is None or run["status"] != "queued":
@@ -524,30 +568,14 @@ def _execute(conn: sqlite3.Connection, run_id: int, client) -> None:
     if client is None:
         import anthropic
         client = anthropic.Anthropic()
-    context, deck = _deck_context(conn, run["deck_id"], run["user_id"])
+    stable, in_flight, deck = _deck_context(conn, run["deck_id"], run["user_id"])
     stats = collections.Counter()
     tools, http = make_tools(conn, run_id, run["deck_id"], run["user_id"], deck, stats)
-    model, effort = run["model"], run["effort"]
-    params = {}
-    betas = list(BETAS)
-    if model in FALLBACK_MODELS:
-        betas.append(FALLBACK_BETA)
-        params["fallbacks"] = "default"
     totals = collections.Counter()
     last = None
     try:
         runner = client.beta.messages.tool_runner(
-            model=model,
-            max_tokens=16000,
-            max_iterations=MAX_ITERATIONS,
-            system=[{"type": "text", "text": SYSTEM + skill_guide()}],
-            cache_control={"type": "ephemeral"},
-            output_config={"effort": effort, "task_budget": {"type": "tokens", "total": TASK_BUDGET}},
-            betas=betas,
-            tools=tools,
-            messages=[{"role": "user", "content": f"{context}\n\nThe owner's request:\n{run['request']}"}],
-            **params,
-        )
+            **request_params(run["model"], run["effort"], tools, stable, in_flight, run["request"]))
         for message in runner:
             last = message
             u = message.usage
@@ -556,7 +584,7 @@ def _execute(conn: sqlite3.Connection, run_id: int, client) -> None:
             totals["output_tokens"] += u.output_tokens
             totals["cache_read_tokens"] += u.cache_read_input_tokens or 0
             totals["cache_write_tokens"] += u.cache_creation_input_tokens or 0
-            totals["cost_microusd"] += cost_microusd(getattr(message, "model", None) or model, u)
+            totals["cost_microusd"] += cost_microusd(getattr(message, "model", None) or run["model"], u)
             _update(conn, run_id, tool_calls=stats["tool_calls"], **totals)
     finally:
         http.close()
@@ -592,6 +620,8 @@ def arm_stats(conn: sqlite3.Connection) -> list[dict]:
         """
         SELECT arm, COUNT(*) AS runs, SUM(status = 'failed') AS failed,
                SUM(cost_microusd) AS cost_microusd,
+               1.0 * SUM(cache_read_tokens)
+                   / NULLIF(SUM(input_tokens + cache_read_tokens + cache_write_tokens), 0) AS cache_share,
                AVG(CASE WHEN status = 'done' THEN cost_microusd END) AS avg_cost_microusd,
                AVG(CASE WHEN status = 'done' THEN
                    (julianday(finished_at) - julianday(started_at)) * 86400 END) AS avg_seconds
