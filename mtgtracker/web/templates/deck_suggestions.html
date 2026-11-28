@@ -82,7 +82,7 @@
             <div class="change-actions">
               <form method="post" action="/decks/{{ deck.id }}/suggestions/{{ s.id }}/accept"><button type="submit" class="primary">Accept</button></form>
               <form method="post" action="/decks/{{ deck.id }}/suggestions/{{ s.id }}/dismiss"><button type="submit" class="link-button">Dismiss</button></form>
-              {% if s.suggested_by_name %}<span class="subtle">from {{ s.suggested_by_name }}</span>{% endif %}
+              {% if s.agent_run_id %}<span class="subtle">from Claude</span>{% elif s.suggested_by_name %}<span class="subtle">from {{ s.suggested_by_name }}</span>{% endif %}
             </div>
           </div>
         </li>

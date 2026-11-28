@@ -376,3 +376,23 @@ def test_runs_share_the_cached_prefix_byte_for_byte(world, scryfall_api, monkeyp
         _, three = _run(world, ["Done."], deck=friend[0])
         assert _cached_prefix(three.kwargs)[:2] == _cached_prefix(kw1)[:2]
         assert _cached_prefix(three.kwargs)[2] != _cached_prefix(kw1)[2]
+
+
+def test_claudes_suggestions_say_so_and_accepts_follow_the_live_change(world, scryfall_api):
+    from mtgtracker import deckmods
+    keen = world["keen"]
+    row, _ = _run(world, [[("post_suggestions", {"theme": "T", "items": [
+        {"name": ANGEL, "replaces": "Counterspell", "reason": "x"}]})], "Done."])
+    owner = person(world)
+    assert "from Claude" in owner.get(f"/decks/{keen}/suggestions").text
+    sid = next(s["id"] for s in owner.get(f"/api/v1/decks/{keen}/suggestions").json()["suggestions"]
+               if s["card_name"] == ANGEL)
+    assert owner.post(f"/api/v1/decks/{keen}/suggestions/{sid}/accept").status_code == 200
+    conn = db.connect(world["db_path"])
+    stats = {s["arm"]: s for s in deckagent.arm_stats(conn)}[row["arm"]]
+    assert (stats["accepted"], stats["good"]) == (1, 1)
+    change_id = conn.execute("SELECT change_id FROM deck_suggestions WHERE id = ?", (sid,)).fetchone()[0]
+    deckmods.remove_change(conn, keen, change_id)  # undone on the Modify page: open again
+    stats = {s["arm"]: s for s in deckagent.arm_stats(conn)}[row["arm"]]
+    conn.close()
+    assert (stats["accepted"], stats["good"], stats["decided"]) == (0, 0, 0)

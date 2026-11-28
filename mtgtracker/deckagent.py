@@ -613,8 +613,9 @@ def spawn(db_path: str | Path, run_id: int) -> threading.Thread:
 # -- the A/B report ------------------------------------------------------------
 
 def arm_stats(conn: sqlite3.Connection) -> list[dict]:
-    """Per arm: runs, failures, cost, time, and how its suggestions fared with
-    the owners. A suggestion is good once liked or accepted, bad once passed
+    """Per arm: runs, failures, cost, time, cache share, and how its
+    suggestions fared with the owners. A suggestion is good once liked,
+    accepted (queued or applied) or on the list another way, bad once passed
     or dismissed; the hit rate is good over decided."""
     rows = conn.execute(
         """
@@ -628,21 +629,27 @@ def arm_stats(conn: sqlite3.Connection) -> list[dict]:
         FROM agent_runs GROUP BY arm ORDER BY arm
         """
     ).fetchall()
-    out = []
-    for row in rows:
-        counts = collections.Counter()
-        for s in conn.execute(
-            "SELECT s.vote, s.status, s.change_id FROM deck_suggestions s"
-            " JOIN agent_runs r ON r.id = s.agent_run_id WHERE r.arm = ?",
-            (row["arm"],),
-        ):
+    # Score from the suggestions' derived state, so a change removed on
+    # Modify (the suggestion is open again) no longer counts as accepted.
+    by_arm: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
+    arm_of = {r["id"]: r["arm"] for r in conn.execute("SELECT id, arm FROM agent_runs")}
+    decks = [r[0] for r in conn.execute(
+        "SELECT DISTINCT deck_id FROM deck_suggestions WHERE agent_run_id IS NOT NULL ORDER BY deck_id")]
+    for deck_id in decks:
+        for s in suggestions.list_for(conn, deck_id):
+            if s["agent_run_id"] not in arm_of:
+                continue
+            counts = by_arm[arm_of[s["agent_run_id"]]]
             counts["suggested"] += 1
             counts["liked"] += s["vote"] == "up"
-            counts["accepted"] += s["change_id"] is not None
-            if s["change_id"] is not None or s["vote"] == "up":
+            counts["accepted"] += s["state"] in ("queued", "applied")
+            if s["vote"] == "up" or s["state"] in ("queued", "applied", "on_list"):
                 counts["good"] += 1
-            elif s["status"] == "dismissed" or s["vote"] == "down":
+            elif s["vote"] == "down" or s["state"] == "dismissed":
                 counts["bad"] += 1
+    out = []
+    for row in rows:
+        counts = by_arm[row["arm"]]
         decided = counts["good"] + counts["bad"]
         out.append({**dict(row), "suggested": counts["suggested"], "liked": counts["liked"],
                     "accepted": counts["accepted"], "good": counts["good"], "bad": counts["bad"],

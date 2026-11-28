@@ -183,6 +183,7 @@ def _as_dict(row: sqlite3.Row, on_list: list[str]) -> dict:
         "change_id": row["live_change_id"], "applied_version": row["applied_version"],
         "created_at": row["created_at"], "decided_at": row["decided_at"],
         "vote": row["vote"], "vote_note": row["vote_note"], "voted_at": row["voted_at"],
+        "agent_run_id": row["agent_run_id"],
     }
 
 
