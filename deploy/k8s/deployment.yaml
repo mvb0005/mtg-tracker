@@ -104,6 +104,19 @@ spec:
                   name: cloudflare-api
                   key: accountId
                   optional: true
+            # Ask Claude (mtgtracker/deckagent.py): the API key from the Secret anthropic-api (key key;
+            # never committed, written by `deploy/minikube.sh anthropic-secret`). Unset turns it off.
+            # Runs pick an arm from AGENT_ARMS at random (the A/B test, report at /agent/runs).
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: anthropic-api
+                  key: key
+                  optional: true
+            - name: AGENT_ARMS
+              value: claude-opus-5-5:medium,claude-sonnet-5-5:medium,claude-haiku-5-5:medium
+            - name: AGENT_MONTHLY_CAP_CENTS
+              value: "2500"
           ports:
             - name: http
               containerPort: 8000

@@ -12,6 +12,7 @@
 #   deploy/minikube.sh tunnel             expose the app via Cloudflare Tunnel (token from stdin, .env, or a prompt)
 #   deploy/minikube.sh tunnel-down        stop the tunnel connector and delete its token
 #   deploy/minikube.sh agents-secret      store the Cloudflare API token that mints people's agent credentials (stdin, .env CF_API_TOKEN, or a prompt)
+#   deploy/minikube.sh anthropic-secret   store the Anthropic API key for Ask Claude (stdin, .env ANTHROPIC_API_KEY, or a prompt)
 #   deploy/minikube.sh down               delete the app but keep the data volume
 #   deploy/minikube.sh destroy            delete everything, including the data volume
 set -euo pipefail
@@ -314,6 +315,29 @@ cmd_agents_secret() {
   echo "Stored. Run 'deploy/minikube.sh up' (or a rollout restart) so the app picks it up."
 }
 
+cmd_anthropic_secret() {
+  # The API key Ask Claude runs on (mtgtracker/deckagent.py). Like the tunnel token: stdin, .env,
+  # or a hidden prompt; never argv or a tracked file. Without it the feature is off.
+  local key=""
+  if [[ ! -t 0 ]]; then
+    read -r key || true
+  fi
+  if [[ -z $key ]]; then
+    key=$(env_value ANTHROPIC_API_KEY)
+  fi
+  if [[ -z $key && -t 0 ]]; then
+    read -rsp "Anthropic API key: " key
+    echo
+  fi
+  if [[ -z $key ]]; then
+    echo "no key given. Set ANTHROPIC_API_KEY in .env, pipe it in, or run this in a terminal." >&2
+    exit 1
+  fi
+  printf '%s' "$key"     | "${KUBECTL[@]}" create secret generic anthropic-api --from-file=key=/dev/stdin       --dry-run=client -o yaml     | "${KUBECTL_BASE[@]}" apply -f -
+  unset key
+  echo "Stored. Run 'deploy/minikube.sh up' (or a rollout restart) so the app picks it up."
+}
+
 cmd_tunnel_down() {
   "${KUBECTL_BASE[@]}" delete -k deploy/k8s/tunnel --ignore-not-found
   "${KUBECTL[@]}" delete secret cloudflared-token --ignore-not-found
@@ -338,6 +362,7 @@ case ${1:-} in
   forward) shift; cmd_forward "$@" ;;
   tunnel) cmd_tunnel ;;
   agents-secret) cmd_agents_secret ;;
+  anthropic-secret) cmd_anthropic_secret ;;
   tunnel-down) cmd_tunnel_down ;;
   down) cmd_down ;;
   destroy) cmd_destroy ;;
