@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Claude's deck runs{% endblock %}
+{% block content %}
+<h1>Claude's deck runs</h1>
+<p class="subtle">Each request runs on one arm (model and effort), picked at random. An arm's hit rate is the share of its decided suggestions that owners liked or accepted, out of those liked, accepted, passed or dismissed.{% if not enabled %} Asking Claude is off: no API key.{% endif %}</p>
+<dl class="ledger">
+  <div><dt>This month</dt><dd>{{ month_microusd | usd_micro }}</dd></div>
+  <div><dt>Monthly cap</dt><dd>{{ cap_microusd | usd_micro }}</dd></div>
+  <div><dt>Runs shown</dt><dd>{{ recent | length }}</dd></div>
+</dl>
+
+<h2>Arms</h2>
+{% if arms %}
+<div class="table-scroll"><table>
+  <thead><tr><th>Arm</th><th>Runs</th><th>Failed</th><th>Avg cost</th><th>Avg time</th><th>Suggested</th><th>Liked</th><th>Accepted</th><th>Decided</th><th>Hit rate</th></tr></thead>
+  <tbody>
+  {% for a in arms %}
+  <tr><td>{{ a.arm }}</td><td>{{ a.runs }}</td><td>{{ a.failed or 0 }}</td><td>{{ a.avg_cost_microusd | usd_micro }}</td>
+    <td>{{ "%.0fs" | format(a.avg_seconds) if a.avg_seconds is not none else "—" }}</td>
+    <td>{{ a.suggested }}</td><td>{{ a.liked }}</td><td>{{ a.accepted }}</td><td>{{ a.decided }}</td>
+    <td>{{ "%.0f%%" | format(a.hit_rate * 100) if a.hit_rate is not none else "—" }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+<p class="subtle">No runs yet.</p>
+{% endif %}
+
+<h2>Recent runs</h2>
+{% if recent %}
+<div class="table-scroll"><table>
+  <thead><tr><th>When</th><th>Who</th><th>Deck</th><th>Request</th><th>Arm</th><th>Status</th><th>Turns</th><th>Suggested</th><th>Cost</th></tr></thead>
+  <tbody>
+  {% for r in recent %}
+  <tr><td>{{ r.created_at[:16] | replace("T", " ") }}</td><td>{{ r.person }}</td>
+    <td><a href="/decks/{{ r.deck_id }}">{{ r.deck_name }}</a></td><td>{{ r.request | truncate(80) }}</td>
+    <td>{{ r.arm }}</td><td>{{ r.status }}{% if r.error %} <span class="subtle">({{ r.error }})</span>{% endif %}</td>
+    <td>{{ r.turns }}</td><td>{{ r.suggested }}</td><td>{{ r.cost_microusd | usd_micro }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endif %}
+{% endblock %}

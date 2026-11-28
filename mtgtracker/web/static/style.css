@@ -1271,3 +1271,18 @@ pre.export-text { box-sizing: border-box; margin: 0 0 12px; white-space: pre-wra
 @media (max-width: 600px) {
   .milestone-dates { margin-left: 0; width: 100%; }
 }
+
+/* Ask Claude (suggestions page) */
+.ask-claude { margin: 8px 0 24px; }
+.ask-form { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.ask-form textarea {
+  display: block; width: 100%; box-sizing: border-box; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface); color: var(--text); font: inherit;
+}
+.ask-form .btn { font: inherit; font-weight: 600; cursor: pointer; }
+.ask-result { margin-bottom: 14px; }
+.ask-result p { margin: 4px 0; }
+.ask-summary { white-space: pre-wrap; }
+.ask-status { font-style: italic; }
+.table-scroll { overflow-x: auto; }

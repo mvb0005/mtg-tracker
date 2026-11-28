@@ -26,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 
-from mtgtracker import cloudflare, confirm, db
+from mtgtracker import cloudflare, confirm, db, deckagent
 from mtgtracker.cardinfo import BASIC_LAND_NAMES, SECTION_ORDER
 from mtgtracker.discord import routes as discord_routes
 from mtgtracker.money import format_cents
@@ -36,6 +36,7 @@ from mtgtracker.web.api import v1 as api_v1
 from mtgtracker.web.auth import DEV_COOKIE, AccessVerifier, AuthConfig
 from mtgtracker.web.deps import require_person
 from mtgtracker.web.routes import (
+    ask,
     assemble,
     decks,
     exports,
@@ -105,6 +106,8 @@ def identity_pips(identity) -> Markup:
 templates.env.globals["theme_attrs"] = theme_attrs
 templates.env.globals["borrow_summary"] = queries.borrow_summary
 templates.env.globals["identity_pips"] = identity_pips
+templates.env.globals["ask_enabled"] = deckagent.enabled
+templates.env.filters["usd_micro"] = lambda micro: format_cents((int(micro or 0) + 5_000) // 10_000)
 
 
 @functools.cache
@@ -186,7 +189,8 @@ def create_app(
             response.set_cookie(DEV_COOKIE, str(user_id), httponly=True, samesite="lax")
             return response
 
-    for module in (pages, decks, people, modify, assemble, exports, printings, purchases, suggestions):
+    app.state.agent_spawn = deckagent.spawn  # tests swap in their own
+    for module in (pages, decks, people, modify, assemble, exports, printings, purchases, suggestions, ask):
         app.include_router(module.router)
     app.include_router(play_routes.router)
     discord_routes.install(app)

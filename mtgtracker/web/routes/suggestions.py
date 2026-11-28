@@ -11,7 +11,7 @@ from collections.abc import Callable
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 
-from mtgtracker import cardinfo, deckmods, suggestions
+from mtgtracker import cardinfo, deckagent, deckmods, suggestions
 from mtgtracker.services import ServiceError
 from mtgtracker.services import suggestions as service
 from mtgtracker.web import queries
@@ -96,6 +96,7 @@ def deck_suggestions(
         themes=theme_list, open_count=len(open_items), decided=decided,
         to_review=sum(1 for s in open_items if s["vote"] is None),
         pending=len(deckmods.pending_changes(conn, deck_id)), notice=notice, error=error,
+        ask_run=deckagent.latest_for(conn, deck_id),
     )
 
 

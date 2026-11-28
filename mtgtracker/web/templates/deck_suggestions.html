@@ -14,8 +14,32 @@
 {% include "_flash.html" %}
 {% if to_review %}<p><a class="btn primary" href="/decks/{{ deck.id }}/suggestions/review">Review <span class="btn-count">{{ to_review }}</span></a> <span class="subtle">one card at a time: like or pass, with a note if you want.</span></p>{% endif %}
 
+{% if ask_enabled() %}
+{% set busy = ask_run and ask_run.status in ("queued", "running") %}
+<section class="ask-claude" id="ask">
+  <h2>Ask Claude</h2>
+  {% if busy %}
+  <p class="ask-status" data-poll="/decks/{{ deck.id }}/ask/{{ ask_run.id }}">Claude is working on “{{ ask_run.request }}”. This takes a minute or two; the page updates when it's done.</p>
+  {% else %}
+  {% if ask_run %}
+  <div class="ask-result">
+    <h3>Last request{% if ask_run.suggested %} · {{ ask_run.suggested }} suggested{% endif %}</h3>
+    <p class="subtle">“{{ ask_run.request }}”</p>
+    {% if ask_run.summary %}<p class="ask-summary">{{ ask_run.summary }}</p>{% endif %}
+    {% if ask_run.error %}<div class="flash err">{{ ask_run.error }}</div>{% endif %}
+  </div>
+  {% endif %}
+  <form method="post" action="/decks/{{ deck.id }}/ask" class="ask-form">
+    <label for="ask-request" class="subtle">What would you like changed? Claude reads the deck and its notes, researches cards, and posts suggestions here for you to compare. Nothing changes until you accept and apply.</label>
+    <textarea id="ask-request" name="request" rows="3" maxlength="1000" required placeholder="More card draw under $3 · Cut the clunky six-drops · Help against fliers"></textarea>
+    <button class="btn primary" type="submit">Ask Claude</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
 {% if not themes %}
-<p class="subtle">No open suggestions. Ask Claude for ideas and they'll show up here to compare.</p>
+<p class="subtle">No open suggestions{% if ask_enabled() %} yet{% endif %}.</p>
 {% endif %}
 
 {% for theme in themes %}
@@ -86,4 +110,5 @@
   {% endfor %}
 </ul>
 {% endif %}
+<script src="{{ url_for('static', path='ask.js') }}?v={{ static_version('ask.js') }}" defer></script>
 {% endblock %}
