@@ -87,7 +87,7 @@ def deck_suggestions(
         theme_list.append({
             "title": title, "summary": _theme_summary(items, picks),
             # Which of Claude's runs posted this batch, for its "From Claude" line.
-            "runs": deckagent.runs_for(conn, (s["agent_run_id"] for s in items)),
+            "runs": deckagent.runs_for(conn, (s["id"] for s in items)),
             "slots": [{"cut_card_name": cut, "cut_row": group[0]["cut_row"], "cut": group[0]["cut"],
                        "items": group} for cut, group in ordered],
         })

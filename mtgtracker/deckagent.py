@@ -293,10 +293,17 @@ def elapsed_seconds(since: str) -> int:
     return max(0, int((datetime.now(UTC) - datetime.fromisoformat(since)).total_seconds()))
 
 
-def runs_for(conn: sqlite3.Connection, run_ids) -> list[dict]:
-    """The runs that posted some suggestions, each with its request's text,
-    in run order (for the "From Claude" line on a theme of suggestions)."""
-    ids = sorted({i for i in run_ids if i is not None})
+def runs_for(conn: sqlite3.Connection, suggestion_ids) -> list[dict]:
+    """Every run that proposed any of these suggestions, each with its
+    request's text, in run order (the "From Claude" line on a theme). From
+    agent_proposals, not agent_run_id: a card two arms picked was created by
+    whichever posted first, and the other must still show up."""
+    sids = sorted(set(suggestion_ids))
+    if not sids:
+        return []
+    ids = sorted({r[0] for r in conn.execute(
+        "SELECT DISTINCT run_id FROM agent_proposals"
+        f" WHERE suggestion_id IN ({','.join('?' * len(sids))})", sids)})
     if not ids:
         return []
     marks = ",".join("?" * len(ids))
