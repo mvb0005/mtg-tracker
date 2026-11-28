@@ -32,6 +32,20 @@ async def ask(deck_id: int, request: Request, conn: sqlite3.Connection = Depends
     return redirect(back, notice="Claude is on it. Suggestions show up here when it's done.")
 
 
+@router.post("/decks/{deck_id}/ask/{request_id}/more")
+def ask_more(deck_id: int, request_id: int, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
+    user = me(request)
+    require_own_deck(conn, deck_id, user)
+    back = f"/decks/{deck_id}/suggestions"
+    try:
+        new_id = deckagent.more(conn, deck_id, user.id, request_id)
+    except ServiceError as exc:
+        return redirect(back, error=str(exc))
+    request.state.audit_notice = "Asked Claude for more suggestions"
+    request.app.state.agent_spawn(request.app.state.db_path, new_id)
+    return redirect(back, notice="Claude is looking for more cards.")
+
+
 @router.get("/decks/{deck_id}/ask/{request_id}")
 def request_status(deck_id: int, request_id: int, request: Request,
                    conn: sqlite3.Connection = Depends(get_conn)):

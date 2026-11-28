@@ -640,6 +640,30 @@ def request_params(model: str, effort: str, tools: list, stable: str, in_flight:
     }
 
 
+MORE = ("The owner asked for more suggestions for this same request. Suggest cards that differ from the "
+        "earlier suggestions listed above; don't repeat any of them.")
+
+
+def _asked(conn: sqlite3.Connection, run) -> str:
+    """The request as the model reads it. The same text asked again on the
+    deck ("Generate more suggestions") asks for different cards; the earlier
+    picks are already in the in-flight block."""
+    again = conn.execute("SELECT 1 FROM agent_requests WHERE deck_id = ? AND request = ? AND id < ?",
+                         (run["deck_id"], run["request"], run["request_id"])).fetchone()
+    return f"{run['request']}\n\n{MORE}" if again else run["request"]
+
+
+def more(conn: sqlite3.Connection, deck_id: int, user_id: int, request_id: int, *,
+         commit: bool = True) -> int:
+    """Ask the same thing again for different cards: a new request with the
+    earlier one's text, under the same limits."""
+    earlier = conn.execute("SELECT request FROM agent_requests WHERE id = ? AND deck_id = ?",
+                           (request_id, deck_id)).fetchone()
+    if earlier is None:
+        raise AgentError("No such request for this deck.")
+    return start(conn, deck_id, user_id, earlier["request"], commit=commit)
+
+
 def _execute(conn: sqlite3.Connection, run_id: int, client, context: tuple | None) -> None:
     run = conn.execute(
         "SELECT r.*, q.deck_id, q.user_id, q.request FROM agent_runs r"
@@ -649,7 +673,9 @@ def _execute(conn: sqlite3.Connection, run_id: int, client, context: tuple | Non
     _update(conn, run_id, status="running", started_at=_now())
     if client is None:
         import anthropic
-        client = anthropic.Anthropic()
+        # A key pasted or piped from Windows can carry a CR, which fails every call as a bare
+        # "Connection error".
+        client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"].strip())
     stable, in_flight, deck = context or _deck_context(conn, run["deck_id"], run["user_id"])
     stats = collections.Counter()
     tools, http = make_tools(conn, run_id, run["deck_id"], run["user_id"], deck, stats)
@@ -657,7 +683,7 @@ def _execute(conn: sqlite3.Connection, run_id: int, client, context: tuple | Non
     last = None
     try:
         runner = client.beta.messages.tool_runner(
-            **request_params(run["model"], run["effort"], tools, stable, in_flight, run["request"]))
+            **request_params(run["model"], run["effort"], tools, stable, in_flight, _asked(conn, run)))
         for message in runner:
             last = message
             u = message.usage

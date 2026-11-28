@@ -251,6 +251,7 @@ cmd_tunnel() {
   local token=""
   if [[ ! -t 0 ]]; then
     read -r token || true  # piped in; no trailing newline is fine
+    token=${token%$'\r'}  # Windows pipes end lines with CRLF
   fi
   if [[ -z $token ]]; then
     token=$(env_value CLOUDFLARE_TUNNEL_TOKEN)
@@ -284,6 +285,7 @@ cmd_agents_secret() {
   local token=""
   if [[ ! -t 0 ]]; then
     read -r token || true
+    token=${token%$'\r'}  # Windows pipes end lines with CRLF
   fi
   if [[ -z $token ]]; then
     token=$(env_value CF_API_TOKEN)
@@ -321,6 +323,7 @@ cmd_anthropic_secret() {
   local key=""
   if [[ ! -t 0 ]]; then
     read -r key || true
+    key=${key%$'\r'}  # Windows pipes end lines with CRLF; a CR in the key breaks every API call
   fi
   if [[ -z $key ]]; then
     key=$(env_value ANTHROPIC_API_KEY)

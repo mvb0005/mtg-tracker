@@ -514,3 +514,49 @@ def test_no_fallback_when_haiku_succeeds_or_none_is_set(world, scryfall_api, mon
     conn = db.connect(world["db_path"])
     assert len(deckagent.get(conn, request_id)["runs"]) == 1
     conn.close()
+
+
+def test_generate_more_reruns_the_request_for_different_cards(world, scryfall_api):
+    keen = world["keen"]
+    owner, spawned = _owner(world)
+    owner.post(f"/decks/{keen}/ask", data={"request": "More card draw"}, follow_redirects=False)
+    first = spawned[0]
+    one = FakeClient([[("post_suggestions", {"theme": "Draw", "items": [
+        {"name": ANGEL, "replaces": None, "reason": "x"}]})], "One card."])
+    deckagent.run_request(world["db_path"], first, client=one)
+    page = owner.get(f"/decks/{keen}/suggestions").text
+    assert f'action="/decks/{keen}/ask/{first}/more"' in page
+    assert deckagent.MORE not in one.kwargs["messages"][0]["content"][1]["text"]
+
+    resp = owner.post(f"/decks/{keen}/ask/{first}/more", follow_redirects=False)
+    assert "notice=" in resp.headers["location"]
+    second = spawned[1]
+    two = FakeClient([[("post_suggestions", {"theme": "Draw", "items": [
+        {"name": LYRA, "replaces": None, "reason": "y"}]})], "Another."])
+    deckagent.run_request(world["db_path"], second, client=two)
+    tail = two.kwargs["messages"][0]["content"][1]["text"]
+    assert tail.endswith("More card draw\n\n" + deckagent.MORE)
+    assert ANGEL in tail  # the earlier pick is listed, so it can avoid it
+    # The cached prefix (tools, system, deck block) is the same as the first round's.
+    assert _cached_prefix(one.kwargs) == _cached_prefix(two.kwargs)
+
+    friend, _ = _owner(world, world["friend"].id)
+    assert friend.post(f"/decks/{keen}/ask/{first}/more", follow_redirects=False).status_code == 403
+    other = owner.post(f"/decks/{world['friend_deck']}/ask/{first}/more", follow_redirects=False)
+    assert other.status_code == 403  # not their deck either
+
+
+def test_a_key_with_a_carriage_return_still_works(world, scryfall_api, monkeypatch):
+    import anthropic
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test\r")
+    seen = {}
+
+    class Recording:
+        def __init__(self, api_key=None, **kw):
+            seen["key"] = api_key
+            self.beta = FakeClient(["Done."]).beta
+
+    monkeypatch.setattr(anthropic, "Anthropic", Recording)
+    request_id = _queue(world)
+    deckagent.run_request(world["db_path"], request_id)
+    assert seen["key"] == "sk-test"

@@ -41,6 +41,10 @@
       {% endfor %}
       </tbody>
     </table></div>
+    <form method="post" action="/decks/{{ deck.id }}/ask/{{ ask_run.id }}/more" class="ask-more">
+      <button class="btn" type="submit">Generate more suggestions</button>
+      <span class="subtle">Same request, different cards.</span>
+    </form>
   </div>
   {% endif %}
   <form method="post" action="/decks/{{ deck.id }}/ask" class="ask-form">

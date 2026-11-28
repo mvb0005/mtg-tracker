@@ -1288,3 +1288,5 @@ pre.export-text { box-sizing: border-box; margin: 0 0 12px; white-space: pre-wra
 .table-scroll { overflow-x: auto; }
 .ask-compare td { vertical-align: top; }
 .ask-picks { margin: 6px 0 0; padding-left: 18px; font-size: 0.9rem; }
+.ask-more { margin-top: 10px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.ask-more .btn { font: inherit; font-weight: 600; cursor: pointer; }
