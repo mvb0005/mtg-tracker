@@ -521,9 +521,22 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
                               (run_id,)).fetchone()[0]
         if so_far + len(items) > MAX_SUGGESTIONS:
             raise ToolError(f"At most {MAX_SUGGESTIONS} suggestions per request; {so_far} posted so far.")
+        items = [i if isinstance(i, Suggestion) else Suggestion.model_validate(i) for i in items]
+        # The search filters by the deck's colors, but a model can name any card.
+        allowed = set() if deck["identity"] == "colorless" else set(deck["identity"])
+        problems = []
+        found = _retrying(lambda: scryfall.fetch_collection([{"name": i.name} for i in items]))
+        for card in filter(None, found):
+            outside = set(card.get("color_identity") or ()) - allowed
+            legal = (card.get("legalities") or {}).get("commander")
+            if outside:
+                problems.append(f"{card['name']} is outside the deck's colors ({''.join(sorted(outside))})")
+            elif legal is not None and legal != "legal":
+                problems.append(f"{card['name']} isn't Commander-legal ({legal})")
+        if problems:
+            raise ToolError("Nothing was posted. " + "; ".join(problems) + ". Drop those and post again.")
         batch = []
         for item in items:
-            item = item if isinstance(item, Suggestion) else Suggestion.model_validate(item)
             usd = None if item.name in common.BASICS else _retrying(
                 lambda n=item.name: common.cheapest_usd(http, n))
             batch.append({"name": item.name, "replaces": item.replaces or None, "reason": item.reason,
@@ -546,16 +559,32 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
                 conn.execute(f"UPDATE deck_suggestions SET agent_run_id = ? WHERE id IN ({marks})",
                              (run_id, *created))
             # Record every proposal, including cards already suggested (by another
-            # arm, or before), so each arm is scored on everything it picked.
+            # arm, or before), so each arm is scored on everything it picked. A
+            # card another arm of this request posted first counts as posted
+            # here too: the arms work independently and shouldn't hear of it.
+            siblings = {r[0] for r in conn.execute(
+                "SELECT id FROM agent_runs WHERE request_id ="
+                " (SELECT request_id FROM agent_runs WHERE id = ?)",
+                (run_id,))}
+            posted, from_sibling = len(created), set()
             for item in batch:
                 sid = _proposal_target(conn, deck_id, item, set(created))
-                if sid is not None:
-                    conn.execute(
-                        "INSERT OR IGNORE INTO agent_proposals (run_id, suggestion_id, reason, created_at)"
-                        " VALUES (?, ?, ?, ?)", (run_id, sid, item["reason"], _now()))
+                if sid is None:
+                    continue
+                conn.execute(
+                    "INSERT OR IGNORE INTO agent_proposals (run_id, suggestion_id, reason, created_at)"
+                    " VALUES (?, ?, ?, ?)", (run_id, sid, item["reason"], _now()))
+                if sid not in created:
+                    owner = conn.execute("SELECT agent_run_id FROM deck_suggestions WHERE id = ?",
+                                         (sid,)).fetchone()[0]
+                    if owner in siblings:
+                        posted += 1
+                        from_sibling |= scryfall.name_keys(item["name"])
             conn.commit()
-        skipped = "; ".join(f"{s['name']} ({s['reason']})" for s in result["skipped"])
-        return f"Posted {len(created)}." + (f" Skipped: {skipped}." if skipped else "")
+        skipped = "; ".join(f"{s['name']} ({s['reason']})" for s in result["skipped"]
+                            if not (s["reason"] == "already suggested"
+                                    and scryfall.name_keys(s["name"]) & from_sibling))
+        return f"Posted {posted}." + (f" Skipped: {skipped}." if skipped else "")
 
     return [card_text, search_cards, prices, who_owns, check_list, post_suggestions], http
 

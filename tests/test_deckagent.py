@@ -15,7 +15,9 @@ from tests.test_api import world as _world
 from tests.test_multiuser import two_users  # noqa: F401
 
 world, scryfall_api = _world, _scryfall_api
-ANGEL, LYRA = "Angel of Vitality", "Lyra Dawnbringer"  # in the fixture cache, not on Keen's list
+# Colorless, in the fixture cache, not on Keen Engineering's (mono-blue) list.
+ANGEL, LYRA = "Endless Atlas", "Herald's Horn"
+WHITE = "Angel of Vitality"  # outside Keen's colors
 
 
 @pytest.fixture(autouse=True)
@@ -26,7 +28,7 @@ def configured(monkeypatch, tmp_path):
     monkeypatch.delenv("AGENT_DAILY_RUNS", raising=False)
     # Prices never download the bulk file in tests.
     common = deckagent.skill("_common")
-    monkeypatch.setattr(common, "_prices", {"names": {"angel of vitality": 0.27, "lyra dawnbringer": 3.5},
+    monkeypatch.setattr(common, "_prices", {"names": {"endless atlas": 0.27, "heralds horn": 3.5},
                                             "faces": {}})
 
 
@@ -120,7 +122,7 @@ def test_a_run_posts_suggestions_and_leaves_the_deck_alone(world, scryfall_api):
     assert row["tool_calls"] == 3
     assert row["cost_microusd"] == 3 * deckagent.cost_microusd(row["model"], _usage())
     text = dict(client.results)
-    assert "Angel of Vitality" in text["card_text"]
+    assert ANGEL in text["card_text"]
     assert "commander:" in text["card_text"]
     assert "ramp:" in text["check_list"]
     assert text["post_suggestions"] == "Posted 2."
@@ -420,6 +422,8 @@ def test_every_arm_answers_the_same_request_and_shared_picks_score_each(world, s
     sent = [client.calls[m]["messages"] for m in ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")]
     assert sent[0] == sent[1] == sent[2]
     assert client.calls["claude-haiku-5-5"]["output_config"]["effort"] == "low"
+    # Whichever arm posted Angel second still hears "Posted", not "already suggested".
+    assert sorted(r for name, r in client.results if name == "post_suggestions") == ["Posted 1.", "Posted 2."]
 
     conn = db.connect(world["db_path"])
     req = deckagent.get(conn, request_id)
@@ -448,3 +452,16 @@ def test_every_arm_answers_the_same_request_and_shared_picks_score_each(world, s
     assert (stats["claude-opus-5-5:medium"]["good"], stats["claude-opus-5-5:medium"]["decided"]) == (1, 1)
     assert (stats["claude-sonnet-5-5:medium"]["good"], stats["claude-sonnet-5-5:medium"]["shared"]) == (1, 1)
     assert stats["claude-haiku-5-5:low"]["suggested"] == 0
+
+
+def test_off_color_cards_are_refused(world, scryfall_api):
+    row, client = _run(world, [
+        [("post_suggestions", {"theme": "T", "items": [
+            {"name": WHITE, "replaces": None, "reason": "x"},
+            {"name": ANGEL, "replaces": None, "reason": "y"}]})],
+        "Done.",
+    ])
+    (_, result), = client.results
+    assert result.startswith("ERROR")
+    assert f"{WHITE} is outside the deck's colors (W)" in result
+    assert row["suggested"] == 0
