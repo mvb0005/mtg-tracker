@@ -74,7 +74,41 @@
 <p class="subtle">No open suggestions{% if ask_enabled() %} yet{% endif %}.</p>
 {% endif %}
 
-{% if themes %}<datalist id="deck-list-names">{% for name in list_names %}<option value="{{ name }}"></option>{% endfor %}</datalist>{% endif %}
+{% if themes %}<datalist id="deck-list-names">{% for name in list_names %}<option value="{{ name }}"></option>{% endfor %}</datalist>
+{#- One shared picker for every suggestion (recut.js opens it and points the
+    form at that suggestion). Without JS, each suggestion's own text box works. -#}
+<dialog id="recut-dialog" class="recut-dialog" aria-labelledby="recut-title">
+  <form method="post" class="recut-form">
+    <div class="recut-head">
+      <h2 id="recut-title" class="recut-title">What should <span data-recut-name></span> replace?</h2>
+      <input type="search" class="recut-filter" placeholder="Filter by name" aria-label="Filter cards by name" autocomplete="off">
+      <button type="submit" name="replaces" value="" class="pick-none">Nothing: just add it</button>
+      <button type="button" class="link-button" data-recut-close>Close</button>
+    </div>
+    <p class="recut-hint subtle">Tap the card it should replace. <span data-recut-current></span></p>
+    <div class="recut-main">
+    <div class="recut-body">
+      {% for label, rows, count in recut_sections %}
+      <section class="recut-section">
+        <h3>{{ label }} <span class="subtle">({{ count }})</span></h3>
+        <div class="tile-grid recut-grid">
+          {% for r in rows %}
+          <button type="submit" name="replaces" value="{{ r.card_name }}" class="pick-tile" data-name="{{ r.card_name | lower }}" aria-label="Replace {{ r.card_name }}">
+            {{ cards.card_face(r, "deck") }}
+          </button>
+          {% endfor %}
+        </div>
+      </section>
+      {% endfor %}
+      <p class="recut-empty subtle" hidden>No card on the list matches.</p>
+    </div>
+    <aside class="dialog-card-panel recut-preview" aria-live="polite" aria-label="Card details">
+      <p class="card-panel-empty subtle">Hover over a card to see its details.</p>
+    </aside>
+    </div>
+  </form>
+</dialog>
+{% endif %}
 {% for theme in themes %}
 <section class="suggest-theme">
   <h2>{{ theme.title }}</h2>
@@ -118,7 +152,7 @@
               {% if s.agent_run_id %}<span class="subtle">from Claude</span>{% elif s.suggested_by_name %}<span class="subtle">from {{ s.suggested_by_name }}</span>{% endif %}
             </div>
             <details class="suggest-recut">
-              <summary>{{ "Replace a different card" if s.cut_card_name else "Replace a card with it" }}</summary>
+              <summary data-recut="/decks/{{ deck.id }}/suggestions/{{ s.id }}/replaces" data-card-name="{{ s.card_name }}" data-current="{{ s.cut_card_name or "" }}">{{ "Replace a different card" if s.cut_card_name else "Replace a card with it" }}</summary>
               <form method="post" action="/decks/{{ deck.id }}/suggestions/{{ s.id }}/replaces">
                 <label for="recut-{{ s.id }}" class="subtle">Card on the list it replaces{% if s.cut_card_name %} (leave empty for none){% endif %}</label>
                 <input id="recut-{{ s.id }}" name="replaces" list="deck-list-names" value="{{ s.cut_card_name or "" }}" autocomplete="off">
@@ -152,4 +186,5 @@
 </ul>
 {% endif %}
 <script src="{{ url_for('static', path='ask.js') }}?v={{ static_version('ask.js') }}" defer></script>
+<script src="{{ url_for('static', path='recut.js') }}?v={{ static_version('recut.js') }}" defer></script>
 {% endblock %}

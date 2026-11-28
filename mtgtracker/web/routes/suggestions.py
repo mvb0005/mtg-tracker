@@ -98,6 +98,8 @@ def deck_suggestions(
         pending=len(deckmods.pending_changes(conn, deck_id)), notice=notice, error=error,
         ask_run=deckagent.latest_for(conn, deck_id),
         list_names=sorted(by_name, key=str.casefold),
+        # The replace picker: each card on the list once, as tiles by type.
+        recut_sections=queries.sections_by_type([{**g, "qty": 1} for g in by_name.values()]),
     )
 
 
@@ -158,8 +160,11 @@ async def vote(
 async def replaces(
     deck_id: int, suggestion_id: int, request: Request, conn: sqlite3.Connection = Depends(get_conn)
 ):
-    return await _act(request, conn, deck_id, lambda form: service.set_replaces(
+    response = await _act(request, conn, deck_id, lambda form: service.set_replaces(
         conn, deck_id, suggestion_id, str(form.get("replaces", ""))))
+    # Back to the suggestion, which may have moved to another slot.
+    response.headers["location"] += f"#suggestion-{suggestion_id}"
+    return response
 
 
 @router.post("/decks/{deck_id}/suggestions/{suggestion_id}/accept")

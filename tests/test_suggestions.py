@@ -306,3 +306,22 @@ def test_friends_cannot_repoint_a_suggestion(world, scryfall_api):
                        follow_redirects=False).status_code == 403
     assert friend.post(f"{API}/decks/{keen}/suggestions/{sid}/replaces",
                        json={"replaces": "Counterspell"}).status_code == 403
+
+
+def test_the_replace_picker_offers_every_card_on_the_list(world, scryfall_api):
+    client, keen = person(world), world["keen"]
+    sid = _suggest(client, keen, {"name": ANGEL, "replaces": "Island"}).json()["created"][0]
+    page = client.get(f"/decks/{keen}/suggestions").text
+    assert '<dialog id="recut-dialog"' in page
+    assert f'data-recut="/decks/{keen}/suggestions/{sid}/replaces"' in page
+    assert 'data-current="Island"' in page
+    picker = page.split('<dialog id="recut-dialog"', 1)[1].split("</dialog>", 1)[0]
+    assert picker.count('value="Island"') == 1  # each card once, however many copies
+    assert 'value="Counterspell"' in picker
+    assert 'name="replaces" value=""' in picker  # "Nothing: just add it"
+    assert "recut.js?v=" in page
+    # A tile is a plain form submit, so the same route saves it.
+    resp = client.post(f"/decks/{keen}/suggestions/{sid}/replaces", data={"replaces": "Counterspell"},
+                       follow_redirects=False)
+    assert "notice=" in resp.headers["location"]
+    assert resp.headers["location"].endswith(f"#suggestion-{sid}")

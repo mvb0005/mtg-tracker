@@ -14,6 +14,9 @@
   const dialog = document.getElementById("card-dialog");
   if (!panel) return;
   const wide = window.matchMedia("(hover: hover) and (min-width: 1480px)");
+  // A modal picker can carry its own preview pane (.dialog-card-panel): a card
+  // hovered inside it shows there, beside the tiles, not behind the backdrop.
+  const dialogWide = window.matchMedia("(hover: hover) and (min-width: 900px)");
   let current = null;
 
   const el = (tag, className, text) => {
@@ -227,13 +230,14 @@
   };
 
   const show = (target) => {
-    if (!wide.matches) return;
     const source = target instanceof Element ? target.closest("[data-card]") : null;
     if (!source || source === current) return;
+    const pane = source.closest("dialog")?.querySelector(".dialog-card-panel");
+    if (pane ? !dialogWide.matches : !wide.matches) return;
     const card = parse(source);
     if (!card) return;
     current = source;
-    panel.replaceChildren(render(card, { flipped: source.classList.contains("flipped") }));
+    (pane || panel).replaceChildren(render(card, { flipped: source.classList.contains("flipped") }));
   };
 
   // Tap-to-open sheet when there's no side panel.
