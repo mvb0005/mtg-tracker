@@ -1,0 +1,339 @@
+"""Asking Claude for deck changes: a run posts suggestions through the
+skill's helpers and never touches the deck. The Anthropic client is faked;
+no test spends money or reaches the network."""
+
+import random
+from types import SimpleNamespace
+
+import pytest
+from anthropic.lib.tools import ToolError
+
+from mtgtracker import db, deckagent
+from tests.test_api import person
+from tests.test_api import scryfall_api as _scryfall_api
+from tests.test_api import world as _world
+from tests.test_multiuser import two_users  # noqa: F401
+
+world, scryfall_api = _world, _scryfall_api
+ANGEL, LYRA = "Angel of Vitality", "Lyra Dawnbringer"  # in the fixture cache, not on Keen's list
+
+
+@pytest.fixture(autouse=True)
+def configured(monkeypatch, tmp_path):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.delenv("AGENT_ARMS", raising=False)
+    monkeypatch.delenv("AGENT_MONTHLY_CAP_CENTS", raising=False)
+    monkeypatch.delenv("AGENT_DAILY_RUNS", raising=False)
+    # Prices never download the bulk file in tests.
+    common = deckagent.skill("_common")
+    monkeypatch.setattr(common, "_prices", {"names": {"angel of vitality": 0.27, "lyra dawnbringer": 3.5},
+                                            "faces": {}})
+
+
+def _usage(i=1000, o=200, read=0, write=0):
+    return SimpleNamespace(input_tokens=i, output_tokens=o, cache_read_input_tokens=read,
+                           cache_creation_input_tokens=write)
+
+
+def _message(text="", stop="end_turn", model="claude-opus-5-5", usage=None):
+    return SimpleNamespace(content=[SimpleNamespace(type="text", text=text)] if text else [],
+                           stop_reason=stop, model=model, usage=usage or _usage())
+
+
+class FakeClient:
+    """`script` is a list of turns: a list of (tool, input) calls, or the
+    closing text. Tool results (or ToolError text) land in `results`."""
+
+    def __init__(self, script):
+        self.script, self.results, self.kwargs = script, [], None
+        self.beta = SimpleNamespace(messages=SimpleNamespace(tool_runner=self._runner))
+
+    def _runner(self, **kwargs):
+        self.kwargs = kwargs
+        tools = {t.name: t for t in kwargs["tools"]}
+
+        def run():
+            for turn in self.script:
+                if isinstance(turn, str):
+                    yield _message(turn, model=kwargs["model"])
+                    return
+                yield _message(stop="tool_use", model=kwargs["model"])
+                for name, args in turn:
+                    try:
+                        self.results.append((name, tools[name].call(args)))
+                    except ToolError as exc:
+                        self.results.append((name, f"ERROR {exc.content}"))
+        return run()
+
+
+def _queue(world, request="More lifegain please.", user=1, deck=None):
+    conn = db.connect(world["db_path"])
+    run_id = deckagent.start(conn, deck or world["keen"], user, request, rng=random.Random(0))
+    conn.close()
+    return run_id
+
+
+def _run(world, script, **kw):
+    run_id = _queue(world, **kw)
+    client = FakeClient(script)
+    deckagent.execute(world["db_path"], run_id, client=client)
+    conn = db.connect(world["db_path"])
+    row = deckagent.get(conn, run_id)
+    conn.close()
+    return row, client
+
+
+def _deck_rows(world, deck_id):
+    conn = db.connect(world["db_path"])
+    out = (
+        [tuple(r) for r in conn.execute(
+            "SELECT lot_id, equipped FROM deck_cards WHERE deck_id = ? ORDER BY 1", (deck_id,))],
+        [tuple(r) for r in conn.execute("SELECT card_name FROM deck_wants WHERE deck_id = ? ORDER BY 1",
+                                        (deck_id,))],
+        conn.execute("SELECT version FROM decks WHERE id = ?", (deck_id,)).fetchone()[0],
+    )
+    conn.close()
+    return out
+
+
+def test_a_run_posts_suggestions_and_leaves_the_deck_alone(world, scryfall_api):
+    keen = world["keen"]
+    before = _deck_rows(world, keen)
+    row, client = _run(world, [
+        [("card_text", {"names": [ANGEL]}), ("check_list", {"adds": [ANGEL], "cuts": ["Counterspell"]})],
+        [("post_suggestions", {"theme": "Lifegain", "items": [
+            {"name": ANGEL, "replaces": "counterspell", "reason": "Lifegain payoff."},
+            {"name": LYRA, "replaces": None, "reason": "Big lifelink flier."},
+        ]})],
+        "Suggested two lifegain cards.",
+    ])
+    assert row["status"] == "done", row
+    assert row["suggested"] == 2
+    assert row["summary"] == "Suggested two lifegain cards."
+    assert row["turns"] == 3
+    assert row["tool_calls"] == 3
+    assert row["cost_microusd"] == 3 * deckagent.cost_microusd(row["model"], _usage())
+    text = dict(client.results)
+    assert "Angel of Vitality" in text["card_text"]
+    assert "commander:" in text["card_text"]
+    assert "ramp:" in text["check_list"]
+    assert text["post_suggestions"] == "Posted 2."
+    assert _deck_rows(world, keen) == before
+
+    conn = db.connect(world["db_path"])
+    posted = conn.execute("SELECT card_name, cut_card_name, theme, price_cents, agent_run_id"
+                          " FROM deck_suggestions WHERE agent_run_id = ? ORDER BY id",
+                          (row["id"],)).fetchall()
+    conn.close()
+    assert [tuple(r) for r in posted] == [
+        (ANGEL, "Counterspell", "Lifegain", 27, row["id"]), (LYRA, None, "Lifegain", 350, row["id"]),
+    ]
+
+
+def test_the_request_carries_the_deck_the_arm_and_the_guards(world, scryfall_api):
+    row, client = _run(world, ["Nothing to add."])
+    kw = client.kwargs
+    assert (kw["model"], kw["output_config"]["effort"]) == (row["model"], row["effort"])
+    assert kw["output_config"]["task_budget"]["total"] == deckagent.TASK_BUDGET
+    assert kw["max_iterations"] == deckagent.MAX_ITERATIONS
+    prompt = kw["messages"][0]["content"]
+    assert "Keen" in prompt
+    assert "Counterspell" in prompt
+    assert prompt.endswith("More lifegain please.")
+    assert "Fundamentals checklist" in kw["system"][0]["text"]  # SKILL.md section 2
+    if row["model"] in deckagent.FALLBACK_MODELS:
+        assert kw["fallbacks"] == "default"
+        assert deckagent.FALLBACK_BETA in kw["betas"]
+    else:
+        assert "fallbacks" not in kw
+    assert row["status"] == "done"
+    assert row["suggested"] == 0
+
+
+def test_tool_schemas_are_strict(world, scryfall_api):
+    conn = db.connect(world["db_path"])
+    deck = {"identity": "U", "counts": {}, "commander": None}
+    tools, http = deckagent.make_tools(conn, 0, world["keen"], 1, deck,
+                                       {"tool_calls": 0})
+    http.close()
+    conn.close()
+
+    def closed(schema):
+        if schema.get("type") == "object":
+            assert schema.get("additionalProperties") is False, schema
+        for value in schema.values():
+            for sub in value if isinstance(value, list) else [value]:
+                if isinstance(sub, dict):
+                    closed(sub)
+
+    for tool in tools:
+        spec = tool.to_dict()
+        assert spec["strict"] is True
+        closed(spec["input_schema"])
+
+
+def test_a_bad_batch_posts_nothing_and_says_why(world, scryfall_api):
+    row, client = _run(world, [
+        [("post_suggestions", {"theme": "T", "items": [
+            {"name": ANGEL, "replaces": None, "reason": "x"},
+            {"name": "Not A Real Card", "replaces": None, "reason": "x"},
+        ]})],
+        [("post_suggestions", {"theme": "T", "items": [
+            {"name": ANGEL, "replaces": "Llanowar Elves", "reason": "x"}]})],
+        "Gave up.",
+    ])
+    first, second = (r for _, r in client.results)
+    assert first.startswith("ERROR")
+    assert "Not A Real Card" in first
+    assert second.startswith("ERROR")
+    assert "isn't on this deck's list" in second
+    assert row["suggested"] == 0
+    assert row["status"] == "done"
+
+
+def test_failures_land_in_the_row(world, scryfall_api):
+    run_id = _queue(world)
+
+    class Broken:
+        beta = SimpleNamespace(messages=SimpleNamespace(
+            tool_runner=lambda **kw: iter([_message(stop="refusal")])))
+
+    deckagent.execute(world["db_path"], run_id, client=Broken())
+    conn = db.connect(world["db_path"])
+    row = deckagent.get(conn, run_id)
+    assert (row["status"], row["error"]) == ("failed", "Claude declined this request.")
+
+    run_id = deckagent.start(conn, world["keen"], 1, "again")
+
+    def boom(**kw):
+        raise RuntimeError("network down")
+
+    deckagent.execute(world["db_path"], run_id, client=SimpleNamespace(
+        beta=SimpleNamespace(messages=SimpleNamespace(tool_runner=boom))))
+    row = deckagent.get(conn, run_id)
+    conn.close()
+    assert row["status"] == "failed"
+    assert "network down" in row["error"]
+
+
+def test_start_guards(world, monkeypatch):
+    conn = db.connect(world["db_path"])
+    keen = world["keen"]
+    with pytest.raises(deckagent.AgentError, match="Say what"):
+        deckagent.start(conn, keen, 1, "  ")
+    run_id = deckagent.start(conn, keen, 1, "first")
+    with pytest.raises(deckagent.AgentLimit, match="already working"):
+        deckagent.start(conn, keen, 1, "second")
+    conn.execute("UPDATE agent_runs SET status = 'done', cost_microusd = 25000000 WHERE id = ?", (run_id,))
+    conn.commit()
+    with pytest.raises(deckagent.AgentLimit, match="budget"):
+        deckagent.start(conn, keen, 1, "over the cap")
+    monkeypatch.setenv("AGENT_MONTHLY_CAP_CENTS", "5000")
+    monkeypatch.setenv("AGENT_DAILY_RUNS", "1")
+    with pytest.raises(deckagent.AgentLimit, match="last day"):
+        deckagent.start(conn, keen, 1, "too many")
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    with pytest.raises(deckagent.AgentError, match="isn't set up"):
+        deckagent.start(conn, keen, 1, "off")
+    conn.close()
+
+
+def test_arms_and_costs(monkeypatch):
+    monkeypatch.setenv("AGENT_ARMS", "claude-haiku-5-5:low, claude-sonnet-5-5")
+    assert deckagent.arms() == [("claude-haiku-5-5", "low"), ("claude-sonnet-5-5", "medium")]
+    monkeypatch.setenv("AGENT_ARMS", "gpt-5:high")
+    with pytest.raises(ValueError, match="unknown arm"):
+        deckagent.arms()
+    # Sonnet 5.5: $2 in, $10 out, $0.10 cache reads, writes at 1.25x input.
+    assert deckagent.cost_microusd("claude-sonnet-5-5", _usage(1000, 100, read=10000, write=2000)) == (
+        2000 + 1000 + 1000 + 5000)
+    # Haiku's long-prompt rate past 100K tokens.
+    assert deckagent.cost_microusd("claude-haiku-5-5", _usage(120_000, 0)) == 60_000
+
+
+def test_arm_stats_score_runs_by_the_owners_votes(world, scryfall_api):
+    row, _ = _run(world, [
+        [("post_suggestions", {"theme": "T", "items": [
+            {"name": ANGEL, "replaces": None, "reason": "x"},
+            {"name": LYRA, "replaces": None, "reason": "y"}]})],
+        "Done.",
+    ])
+    owner = person(world)
+    ids = [s["id"] for s in owner.get(f"/api/v1/decks/{world['keen']}/suggestions").json()["suggestions"]
+           if s["card_name"] in (ANGEL, LYRA)]
+    for sid, vote in zip(ids, ("up", "down"), strict=True):
+        resp = owner.post(f"/api/v1/decks/{world['keen']}/suggestions/{sid}/vote", json={"vote": vote})
+        assert resp.status_code == 200
+    conn = db.connect(world["db_path"])
+    stats = {s["arm"]: s for s in deckagent.arm_stats(conn)}
+    conn.close()
+    arm = stats[row["arm"]]
+    assert (arm["runs"], arm["suggested"], arm["good"], arm["bad"], arm["hit_rate"]) == (1, 2, 1, 1, 0.5)
+
+
+# -- the web -------------------------------------------------------------------
+
+def _owner(world, user_id=1):
+    client = person(world, user_id)
+    spawned = []
+    client.app.state.agent_spawn = lambda path, run_id: spawned.append(run_id)
+    return client, spawned
+
+
+def test_the_owner_asks_and_the_page_follows_the_run(world, scryfall_api):
+    keen = world["keen"]
+    client, spawned = _owner(world)
+    page = client.get(f"/decks/{keen}/suggestions")
+    assert f'action="/decks/{keen}/ask"' in page.text
+    assert "Ask Claude" in client.get(f"/decks/{keen}").text
+
+    resp = client.post(f"/decks/{keen}/ask", data={"request": "More lifegain"}, follow_redirects=False)
+    assert resp.status_code == 303
+    assert "notice=" in resp.headers["location"]
+    assert len(spawned) == 1
+    run_id = spawned[0]
+    page = client.get(f"/decks/{keen}/suggestions").text
+    assert f'data-poll="/decks/{keen}/ask/{run_id}"' in page
+    assert "ask-form" not in page
+    assert client.get(f"/decks/{keen}/ask/{run_id}").json()["status"] == "queued"
+
+    again = client.post(f"/decks/{keen}/ask", data={"request": "More"}, follow_redirects=False)
+    assert "already+working" in again.headers["location"]
+    assert len(spawned) == 1
+
+    deckagent.execute(world["db_path"], run_id, client=FakeClient(["Nothing needed."]))
+    assert client.get(f"/decks/{keen}/ask/{run_id}").json()["status"] == "done"
+    page = client.get(f"/decks/{keen}/suggestions").text
+    assert "Nothing needed." in page
+    assert "ask-form" in page
+
+    conn = db.connect(world["db_path"])
+    audit = conn.execute(
+        "SELECT summary_json FROM audit_log WHERE action = 'ask' ORDER BY id DESC LIMIT 1").fetchone()
+    conn.close()
+    assert "Asked Claude: More lifegain" in audit[0]
+
+
+def test_friends_cant_ask_or_peek(world, scryfall_api):
+    keen = world["keen"]
+    owner, _ = _owner(world)
+    owner.post(f"/decks/{keen}/ask", data={"request": "x"}, follow_redirects=False)
+    friend, spawned = _owner(world, world["friend"].id)
+    assert friend.post(f"/decks/{keen}/ask", data={"request": "x"}, follow_redirects=False).status_code == 403
+    assert friend.get(f"/decks/{keen}/ask/1").status_code == 403
+    assert friend.get("/agent/runs").status_code == 403
+    assert spawned == []
+    report = owner.get("/agent/runs")
+    assert report.status_code == 200
+    assert "Keen" in report.text
+
+
+def test_off_without_a_key(world, scryfall_api, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    keen = world["keen"]
+    client, spawned = _owner(world)
+    assert "ask-form" not in client.get(f"/decks/{keen}/suggestions").text
+    assert "Ask Claude</a>" not in client.get(f"/decks/{keen}").text
+    resp = client.post(f"/decks/{keen}/ask", data={"request": "x"}, follow_redirects=False)
+    assert "error=" in resp.headers["location"]
+    assert spawned == []
