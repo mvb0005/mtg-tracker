@@ -706,15 +706,20 @@ def _red():
 def test_a_new_commander_is_a_suggestion_and_opens_its_colors(world, scryfall_api):
     keen = world["keen"]
     before = _deck_rows(world, keen)
-    row, client = _run(world, [[_red()], [_propose()], [_red(), ("check_list", {"adds": [], "cuts": []})],
+    row, client = _run(world, [[_red()], [_propose()], [_red(), ("check_list", {"adds": [], "cuts": []}),
+                                                         ("check_list", {"adds": [SAHEELI],
+                                                                         "cuts": ["Misleading Signpost"]})],
                                "Rebuilt for Saheeli."])
-    refused, proposed, posted, checked = (r for _, r in client.results)
+    refused, proposed, posted, checked, counted_in = (r for _, r in client.results)
     assert f"{RED} is outside the deck's colors (R)" in refused
     assert proposed.startswith("Posted 1.")
     assert "(colors UR)" in proposed
     assert posted == "Posted 1."
     assert checked.startswith(f"Counted with the proposed commander {SAHEELI} in for Misleading Signpost.")
     assert "outside the commander's colors" not in checked
+    assert "Not on the list" not in checked
+    assert "101 cards" not in checked
+    assert counted_in.split("\n\n", 1)[1] == checked.split("\n\n", 1)[1]  # same list either way
     assert _deck_rows(world, keen) == before  # suggestions only
     assert row["suggested"] == 2
 

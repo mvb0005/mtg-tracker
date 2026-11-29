@@ -597,8 +597,11 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
             counts[key(name)] += qty
             names[key(name)] = name
         missing, swap = [], deck["new_commander"]
-        if swap and counts[key(swap["name"])] == 0:
-            adds, cuts = [swap["name"], *adds], ([swap["replaces"]] if swap["replaces"] else []) + list(cuts)
+        # Count the proposed commander in, unless the model already did.
+        if swap and counts[key(swap["name"])] == 0 and key(swap["name"]) not in {key(a) for a in adds}:
+            adds = [swap["name"], *adds]
+            if swap["replaces"] and key(swap["replaces"]) not in {key(c) for c in cuts}:
+                cuts = [swap["replaces"], *cuts]
         for c in cuts:
             if counts[key(c)] > 0:
                 counts[key(c)] -= 1
@@ -634,7 +637,8 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
             outside = set(card.get("color_identity") or ()) - allowed
             legal = (card.get("legalities") or {}).get("commander")
             if outside:
-                problems.append(f"{card['name']} is outside the deck's colors ({''.join(sorted(outside))})")
+                problems.append(f"{card['name']} is outside the deck's colors ({''.join(sorted(outside))});"
+                                " if the owner wants a new commander, call propose_commander first")
             elif legal is not None and legal != "legal":
                 problems.append(f"{card['name']} isn't Commander-legal ({legal})")
         if problems:
