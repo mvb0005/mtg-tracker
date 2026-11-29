@@ -752,6 +752,11 @@ def test_a_commander_must_be_a_legendary_creature_and_not_dismissed(world, scryf
     assert result.startswith("ERROR")
     assert "isn't a legendary creature" in result
 
+    _, client = _run(world, [[_propose(replaces="Sai, Master Thopterist")], "No."], request="Swap Sai")
+    (_, result), = client.results
+    assert result.startswith("ERROR")
+    assert "Keep Sai, Master Thopterist in the 99" in result
+
     keen = world["keen"]
     _run(world, [[_propose()], "Posted."], request="Saheeli please")
     owner = person(world)

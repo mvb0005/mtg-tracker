@@ -381,8 +381,9 @@ shows what past versions added and cut; don't undo a recent decision without say
 - When the owner asks for a different commander, call propose_commander first. It posts the \
 commander swap as a suggestion (the owner accepts it like any other), and from then on \
 search_cards, check_list and post_suggestions use the new commander's colors, so you can \
-rebuild around it. Give the old commander a slot of its own: keep it in the 99 if it still \
-fits, or suggest a replacement for it.
+rebuild around it. The old commander stays in the 99, no longer the commander: the new \
+one takes the slot of another card (the weakest fit), never the old commander's. Suggest \
+cutting the old commander separately only if it no longer works in the deck.
 - Give each batch a short theme ("Cheaper card draw") and each card a one- or two-sentence \
 reason drawn from its real text and this deck's plan.
 - Be economical: a focused request usually needs 3 to 12 suggestions, not dozens. Stop \
@@ -710,11 +711,11 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
         other (the owner accepts it, and applying it makes the card the commander), and
         from then on this run's search_cards, check_list and post_suggestions use the
         new commander's color identity. Call it before researching cards for the new
-        colors. The current commander stays on the list unless you suggest cutting it.
+        colors. The current commander stays in the 99, no longer the commander.
 
         Args:
             name: The new commander, its exact English name (a legendary creature).
-            replaces: The card on the list it takes the place of, or null.
+            replaces: The card on the list it takes the place of (not the current commander), or null.
             theme: The theme the rest of the rebuild will post under, so they show together.
             reason: One or two sentences: why this commander, for this deck.
             replaces_reason: One sentence: why the replaced card is the one to cut, or null.
@@ -730,6 +731,10 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
             raise ToolError(f"{card['name']} isn't Commander-legal ({legal}).")
         if scryfall.name_keys(card["name"]) & scryfall.name_keys(deck["commander"] or ""):
             raise ToolError(f"{card['name']} is already the commander.")
+        current = scryfall.name_keys(deck["commander"]) if deck["commander"] else set()
+        if replaces and scryfall.name_keys(replaces) & current:
+            raise ToolError(f"Keep {deck['commander']} in the 99: the new commander replaces another card."
+                            " Suggest cutting the old commander separately only if it no longer fits.")
         item = Suggestion(name=card["name"], replaces=replaces, reason=reason,
                           replaces_reason=replaces_reason)
         text, result = post(theme, [item], as_commander=True)
@@ -741,7 +746,7 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
         deck.update(commander=card["name"], identity=identity,
                     new_commander=None if on_list else {"name": card["name"], "replaces": item.replaces})
         return (f"{text} From now on this run builds for {card['name']} (colors {identity}): searches,"
-                f" check_list and post_suggestions use them. {old or 'The old commander'} stays on the list"
+                f" check_list and post_suggestions use them. {old or 'The old commander'} stays in the 99"
                 " unless you suggest a replacement for it. Run check_list to see what is now outside"
                 " the colors.")
 

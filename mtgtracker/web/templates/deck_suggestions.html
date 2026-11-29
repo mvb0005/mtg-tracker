@@ -187,7 +187,7 @@
               </tbody>
             </table>
             {% if s.reason %}<p class="suggest-reason">{{ s.reason }}</p>{% endif %}
-            {% if s.as_commander %}<p class="subtle">Applying this change makes {{ s.card_name }} the commander{% if deck.commander %} instead of {{ deck.commander }}{% endif %}.</p>{% endif %}
+            {% if s.as_commander %}<p class="subtle">Applying this change makes {{ s.card_name }} the commander{% if deck.commander %} instead of {{ deck.commander }}{% if s.cut_card_name != deck.commander %}, which stays in the deck{% endif %}{% endif %}.</p>{% endif %}
             {% if s.cut_reason and s.cut_card_name %}<p class="suggest-cut-reason"><span>Why cut {{ s.cut_card_name }}:</span> {{ s.cut_reason }}</p>{% endif %}
             {% if s.vote == "up" %}<p class="suggest-vote-note"><span class="tag ok">liked</span>{% if s.vote_note %} {{ s.vote_note }}{% endif %}</p>{% endif %}
             <div class="change-actions">
