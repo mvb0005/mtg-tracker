@@ -688,3 +688,110 @@ def test_step_cards_keep_commas_and_show_on_hover(world, scryfall_api):
     assert "data-card=" in page.split("What it did", 1)[1]
     assert "Why cut Counterspell:" in page
     assert "UU is hard to cast early here." in page
+
+
+SAHEELI, RED = "Saheeli, the Sun's Brilliance", "Abrade"
+
+
+def _propose(replaces="Misleading Signpost"):
+    return ("propose_commander", {"name": SAHEELI, "replaces": replaces, "theme": "Saheeli rebuild",
+                                  "reason": "Copies the deck's artifacts.", "replaces_reason": "Slow."})
+
+
+def _red():
+    return ("post_suggestions", {"theme": "Saheeli rebuild", "items": [
+        {"name": RED, "replaces": "Pull from Tomorrow", "reason": "Removal.", "replaces_reason": None}]})
+
+
+def test_a_new_commander_is_a_suggestion_and_opens_its_colors(world, scryfall_api):
+    keen = world["keen"]
+    before = _deck_rows(world, keen)
+    row, client = _run(world, [[_red()], [_propose()], [_red(), ("check_list", {"adds": [], "cuts": []})],
+                               "Rebuilt for Saheeli."])
+    refused, proposed, posted, checked = (r for _, r in client.results)
+    assert f"{RED} is outside the deck's colors (R)" in refused
+    assert proposed.startswith("Posted 1.")
+    assert "(colors UR)" in proposed
+    assert posted == "Posted 1."
+    assert checked.startswith(f"Counted with the proposed commander {SAHEELI} in for Misleading Signpost.")
+    assert "outside the commander's colors" not in checked
+    assert _deck_rows(world, keen) == before  # suggestions only
+    assert row["suggested"] == 2
+
+    owner = person(world)
+    page = owner.get(f"/decks/{keen}/suggestions").text
+    assert "new commander" in page
+    assert "the commander instead of Sai, Master Thopterist" in page
+    rows = owner.get(f"/api/v1/decks/{keen}/suggestions").json()["suggestions"]
+    sah = next(s for s in rows if s["card_name"] == SAHEELI)
+    assert sah["as_commander"]
+    assert sah["cut_card_name"] == "Misleading Signpost"
+    assert not next(s for s in rows if s["card_name"] == RED)["as_commander"]
+
+    from mtgtracker import deckmods
+    assert owner.post(f"/api/v1/decks/{keen}/suggestions/{sah['id']}/accept").status_code == 200
+    assert "new commander" in owner.get(f"/decks/{keen}/modify").text
+    conn = db.connect(world["db_path"])
+    deckmods.apply_changes(conn, keen)
+    commander = conn.execute("SELECT commander FROM decks WHERE id = ?", (keen,)).fetchone()[0]
+    wants = [r[0] for r in conn.execute("SELECT card_name FROM deck_wants WHERE deck_id = ?", (keen,))]
+    conn.close()
+    assert commander == SAHEELI
+    assert SAHEELI in wants
+
+
+def test_a_commander_must_be_a_legendary_creature_and_not_dismissed(world, scryfall_api):
+    _, client = _run(world, [[("propose_commander", {
+        "name": ANGEL, "replaces": None, "theme": "T", "reason": "x", "replaces_reason": None})], "No."])
+    (_, result), = client.results
+    assert result.startswith("ERROR")
+    assert "isn't a legendary creature" in result
+
+    keen = world["keen"]
+    _run(world, [[_propose()], "Posted."], request="Saheeli please")
+    owner = person(world)
+    sid = next(s["id"] for s in owner.get(f"/api/v1/decks/{keen}/suggestions").json()["suggestions"]
+               if s["card_name"] == SAHEELI)
+    assert owner.post(f"/api/v1/decks/{keen}/suggestions/{sid}/dismiss").status_code == 200
+    _, client = _run(world, [[_propose(), _red()], "Again."], request="Saheeli again")
+    (_, again), (_, red) = client.results
+    assert again.startswith("ERROR")
+    assert "dismissed" in again
+    assert "outside the deck's colors" in red  # still building for Sai
+
+
+def test_two_new_commanders_cant_apply_together(world, scryfall_api):
+    from mtgtracker import deckmods, suggestions
+    keen = world["keen"]
+    conn = db.connect(world["db_path"])
+    with pytest.raises(suggestions.SuggestionError, match="one new commander"):
+        suggestions.create(conn, keen, [{"name": SAHEELI, "as_commander": True},
+                                        {"name": "Rhystic Study", "as_commander": True}], suggested_by=1)
+    with pytest.raises(suggestions.SuggestionError, match="legendary creature"):
+        suggestions.create(conn, keen, [{"name": "Rhystic Study", "as_commander": True}], suggested_by=1)
+    sid, = suggestions.create(conn, keen, [{"name": SAHEELI, "as_commander": True}],
+                              suggested_by=1)["created"]
+    suggestions.accept(conn, keen, sid)
+    change = deckmods.add_planned_card(conn, keen, "Rhystic Study", None)
+    conn.execute("UPDATE deck_changes SET as_commander = 1 WHERE id = ?", (change,))
+    conn.commit()
+    with pytest.raises(deckmods.ChangeError, match="more than one"):
+        deckmods.apply_changes(conn, keen)
+    conn.close()
+
+
+def test_deck_history_lists_versions_and_their_swaps(world, scryfall_api):
+    owner = person(world)
+    keen = world["keen"]
+    resp = owner.post(f"/api/v1/decks/{keen}/changes", json={
+        "adds": [{"name": "Rhystic Study"}], "cuts": [{"name": "Pull from Tomorrow"}], "note": "More draw",
+        "expect_version": 1})
+    assert resp.status_code == 200, resp.text
+    _, client = _run(world, [[("deck_history", {"limit": 5})], "Read it."])
+    (_, history), = client.results
+    newest, *older = history.split("\nv")
+    assert newest.startswith("v2 (")
+    assert ": More draw" in newest
+    assert "+1 Rhystic Study; -1 Pull from Tomorrow" in newest
+    assert older
+    assert older[-1].startswith("1 (")

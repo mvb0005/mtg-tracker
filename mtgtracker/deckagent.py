@@ -108,6 +108,10 @@ def describe(tool: str, args: dict) -> str | None:
     if tool == "post_suggestions":
         n = len(args.get("items") or [])
         return f"Posting {n} suggestion{'s' if n != 1 else ''}: {args.get('theme', '')}"
+    if tool == "propose_commander":
+        return f"Proposing a new commander: {args.get('name', '')}"
+    if tool == "deck_history":
+        return "Reading the deck's version history"
     return tool  # one request at a time: Scryfall's limits and the budget
 
 
@@ -372,7 +376,13 @@ same slot are fine and show side by side. Say in `replaces_reason` why that card
 cut (one sentence, from its real text and role here). Leave `replaces` empty only when the deck is \
 short of 100 or the owner asked for a pool of candidates.
 - Earlier suggestions are listed with their state and the owner's votes and notes. Never \
-re-suggest a dismissed card, and treat dismissals and pass notes as feedback.
+re-suggest a dismissed card, and treat dismissals and pass notes as feedback. deck_history \
+shows what past versions added and cut; don't undo a recent decision without saying why.
+- When the owner asks for a different commander, call propose_commander first. It posts the \
+commander swap as a suggestion (the owner accepts it like any other), and from then on \
+search_cards, check_list and post_suggestions use the new commander's colors, so you can \
+rebuild around it. Give the old commander a slot of its own: keep it in the 99 if it still \
+fits, or suggest a replacement for it.
 - Give each batch a short theme ("Cheaper card draw") and each card a one- or two-sentence \
 reason drawn from its real text and this deck's plan.
 - Be economical: a focused request usually needs 3 to 12 suggestions, not dozens. Stop \
@@ -422,7 +432,8 @@ def _deck_context(conn: sqlite3.Connection, deck_id: int, user_id: int) -> tuple
             vote = {"up": ", liked", "down": ", passed"}.get(s.get("vote") or "", "")
             note = f", note: {s['vote_note']}" if s.get("vote_note") else ""
             cut = f" for {s['cut_card_name']}" if s["cut_card_name"] else ""
-            rows.append(f"- {s['card_name']}{cut}: {s['state']}{vote}{note}")
+            as_cmd = " (as the new commander)" if s["as_commander"] else ""
+            rows.append(f"- {s['card_name']}{as_cmd}{cut}: {s['state']}{vote}{note}")
         parts.append("Earlier suggestions:\n" + "\n".join(rows))
     in_flight = "\n\n".join(parts) or "No queued changes and no earlier suggestions."
     return stable, in_flight, {"counts": counts, "commander": deck["commander"], "identity": identity}
@@ -485,6 +496,9 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
 
     common = skill("_common")
     http = common.scryfall_client()
+    # This arm's own copy: propose_commander changes its colors, and the
+    # arms share one snapshot.
+    deck = {**deck, "new_commander": None}
 
     def counted(fn):
         @functools.wraps(fn)
@@ -582,7 +596,9 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
         for name, qty in deck["counts"].items():
             counts[key(name)] += qty
             names[key(name)] = name
-        missing = []
+        missing, swap = [], deck["new_commander"]
+        if swap and counts[key(swap["name"])] == 0:
+            adds, cuts = [swap["name"], *adds], ([swap["replaces"]] if swap["replaces"] else []) + list(cuts)
         for c in cuts:
             if counts[key(c)] > 0:
                 counts[key(c)] -= 1
@@ -594,6 +610,9 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
         report = _retrying(lambda: skill("check_list").check(+counts, names, deck["commander"]))
         if missing:
             report = "Not on the list, so not cut: " + ", ".join(missing) + "\n\n" + report
+        if swap:
+            for_ = f" for {swap['replaces']}" if swap["replaces"] else ""
+            report = f"Counted with the proposed commander {swap['name']} in{for_}.\n\n" + report
         return report
 
     @beta_tool(strict=True)
@@ -606,10 +625,6 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
             theme: A short title for the batch, e.g. "Cheaper card draw".
             items: The suggestions.
         """
-        so_far = conn.execute("SELECT COUNT(*) FROM agent_proposals WHERE run_id = ?",
-                              (run_id,)).fetchone()[0]
-        if so_far + len(items) > MAX_SUGGESTIONS:
-            raise ToolError(f"At most {MAX_SUGGESTIONS} suggestions per request; {so_far} posted so far.")
         items = [i if isinstance(i, Suggestion) else Suggestion.model_validate(i) for i in items]
         # The search filters by the deck's colors, but a model can name any card.
         allowed = set() if deck["identity"] == "colorless" else set(deck["identity"])
@@ -624,12 +639,19 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
                 problems.append(f"{card['name']} isn't Commander-legal ({legal})")
         if problems:
             raise ToolError("Nothing was posted. " + "; ".join(problems) + ". Drop those and post again.")
+        return post(theme, items)[0]
+
+    def post(theme: str, items: list[Suggestion], *, as_commander: bool = False) -> tuple[str, dict]:
+        so_far = conn.execute("SELECT COUNT(*) FROM agent_proposals WHERE run_id = ?",
+                              (run_id,)).fetchone()[0]
+        if so_far + len(items) > MAX_SUGGESTIONS:
+            raise ToolError(f"At most {MAX_SUGGESTIONS} suggestions per request; {so_far} posted so far.")
         batch = []
         for item in items:
             usd = None if item.name in common.BASICS else _retrying(
                 lambda n=item.name: common.cheapest_usd(http, n))
             batch.append({"name": item.name, "replaces": item.replaces or None, "reason": item.reason,
-                          "replaces_reason": item.replaces_reason,
+                          "replaces_reason": item.replaces_reason, "as_commander": as_commander,
                           "theme": theme, "price_cents": common.to_cents(usd)})
         with _post_lock:  # the arms post in parallel; create() reads, then writes
             try:
@@ -674,9 +696,74 @@ def make_tools(conn: sqlite3.Connection, run_id: int, deck_id: int, user_id: int
         skipped = "; ".join(f"{s['name']} ({s['reason']})" for s in result["skipped"]
                             if not (s["reason"] == "already suggested"
                                     and scryfall.name_keys(s["name"]) & from_sibling))
-        return f"Posted {posted}." + (f" Skipped: {skipped}." if skipped else "")
+        return f"Posted {posted}." + (f" Skipped: {skipped}." if skipped else ""), result
 
-    return [card_text, search_cards, prices, check_list, post_suggestions], http
+    @beta_tool(strict=True)
+    @counted
+    def propose_commander(name: str, replaces: str | None, theme: str, reason: str,
+                          replaces_reason: str | None) -> str:
+        """Suggest a new commander for the deck. It is posted as a suggestion like any
+        other (the owner accepts it, and applying it makes the card the commander), and
+        from then on this run's search_cards, check_list and post_suggestions use the
+        new commander's color identity. Call it before researching cards for the new
+        colors. The current commander stays on the list unless you suggest cutting it.
+
+        Args:
+            name: The new commander, its exact English name (a legendary creature).
+            replaces: The card on the list it takes the place of, or null.
+            theme: The theme the rest of the rebuild will post under, so they show together.
+            reason: One or two sentences: why this commander, for this deck.
+            replaces_reason: One sentence: why the replaced card is the one to cut, or null.
+        """
+        card, = _retrying(lambda: scryfall.fetch_collection([{"name": name}]))
+        if card is None:
+            raise ToolError(f"{name}: not found on Scryfall")
+        front = (card.get("type_line") or "").split("//")[0]
+        if "Legendary" not in front or "Creature" not in front:
+            raise ToolError(f"{card['name']} isn't a legendary creature, so it can't be the commander.")
+        legal = (card.get("legalities") or {}).get("commander")
+        if legal is not None and legal != "legal":
+            raise ToolError(f"{card['name']} isn't Commander-legal ({legal}).")
+        if scryfall.name_keys(card["name"]) & scryfall.name_keys(deck["commander"] or ""):
+            raise ToolError(f"{card['name']} is already the commander.")
+        item = Suggestion(name=card["name"], replaces=replaces, reason=reason,
+                          replaces_reason=replaces_reason)
+        text, result = post(theme, [item], as_commander=True)
+        if any(s["reason"] == "dismissed before" for s in result["skipped"]):
+            raise ToolError(f"The owner dismissed {card['name']} before; don't build around it.")
+        old = deck["commander"]
+        identity = "".join(c for c in "WUBRG" if c in (card.get("color_identity") or ())) or "colorless"
+        on_list = deck["counts"].get(card["name"], 0) > 0
+        deck.update(commander=card["name"], identity=identity,
+                    new_commander=None if on_list else {"name": card["name"], "replaces": item.replaces})
+        return (f"{text} From now on this run builds for {card['name']} (colors {identity}): searches,"
+                f" check_list and post_suggestions use them. {old or 'The old commander'} stays on the list"
+                " unless you suggest a replacement for it. Run check_list to see what is now outside"
+                " the colors.")
+
+    @beta_tool(strict=True)
+    @counted
+    def deck_history(limit: int) -> str:
+        """The deck's recorded versions, newest first: when, the owner's note, and the
+        cards each version added and cut.
+
+        Args:
+            limit: How many versions, at most 30.
+        """
+        rows = deckmods.versions(conn, deck_id)[:max(1, min(limit, 30))]
+        if not rows:
+            return "No versions recorded."
+        out = []
+        for v in rows:
+            head = f"v{v['version']} ({v['created_at'][:10]}, {v['card_count']} cards)"
+            if v["note"]:
+                head += f": {v['note']}"
+            diff = [f"+{n} {name}" for name, n in v["added"]] + [f"-{n} {name}" for name, n in v["removed"]]
+            out.append(head + ("\n  " + "; ".join(diff) if diff else ""))
+        return "\n".join(out)
+
+    tools = [card_text, search_cards, prices, check_list, post_suggestions, propose_commander, deck_history]
+    return tools, http
 
 
 # -- running -------------------------------------------------------------------
