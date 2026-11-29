@@ -81,7 +81,9 @@ def create(
     commit: bool = True,
 ) -> dict:
     """Add suggestions: items are {name, replaces?, reason?, theme?,
-    price_cents?}. Every card must resolve on Scryfall (cache first) or the
+    price_cents?, as_commander?}. An `as_commander` one (at most one per
+    batch, a legendary creature, Commander decks only) becomes the commander
+    when its change is applied. Every card must resolve on Scryfall (cache first) or the
     whole batch is refused (CardsNotFound), and every `replaces` must be on
     the list. A card already on the list, already suggested for the same
     slot, or dismissed before is skipped, not refused. Returns {created: [ids],
@@ -106,12 +108,23 @@ def create(
             "reason": _text(item, "reason", MAX_REASON), "theme": _text(item, "theme", MAX_THEME),
             # Why the replaced card goes; meaningless without one.
             "cut_reason": _text(item, "replaces_reason", MAX_REASON) if replaces else None,
+            "as_commander": bool(item.get("as_commander")),
         })
+    if sum(c["as_commander"] for c in cleaned) > 1:
+        raise SuggestionError("only one new commander at a time")
 
     found = scryfall.fetch_collection([{"name": c["name"]} for c in cleaned])
     missing = [c["name"] for c, card in zip(cleaned, found, strict=True) if card is None]
     if missing:
         raise CardsNotFound(missing)
+    for c, card in zip(cleaned, found, strict=True):
+        if c["as_commander"]:
+            fmt = conn.execute("SELECT format FROM decks WHERE id = ?", (deck_id,)).fetchone()[0]
+            if fmt != "Commander":
+                raise SuggestionError(f"{fmt} decks don't have a commander")
+            front = (card.get("type_line") or "").split("//")[0]
+            if "Legendary" not in front or "Creature" not in front:
+                raise SuggestionError(f"{card['name']} isn't a legendary creature, so it can't be commander")
     on_list = _list_names(conn, deck_id)
     for c in cleaned:
         if c["replaces"]:
@@ -129,7 +142,10 @@ def create(
         keys = scryfall.name_keys(name)
         slot = (scryfall._normalize(name), scryfall._normalize(c["replaces"] or ""))
         if _matching(name, on_list):
-            skipped.append({"name": name, "reason": "already on the list"})
+            reason = "already on the list"
+            if c["as_commander"]:
+                reason += " (pick it as commander on the deck page)"
+            skipped.append({"name": name, "reason": reason})
             continue
         if any(r["status"] == "dismissed" and scryfall.name_keys(r["card_name"]) & keys for r in earlier):
             skipped.append({"name": name, "reason": "dismissed before"})
@@ -144,9 +160,10 @@ def create(
         seen.add(slot)
         cur = conn.execute(
             "INSERT INTO deck_suggestions (deck_id, card_name, scryfall_id, cut_card_name, cut_reason, theme,"
-            " reason, price_cents, suggested_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " reason, price_cents, suggested_by, created_at, as_commander)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (deck_id, name, card["id"], c["replaces"], c["cut_reason"], c["theme"], c["reason"],
-             c["price_cents"], suggested_by, _now()),
+             c["price_cents"], suggested_by, _now(), int(c["as_commander"])),
         )
         created.append(cur.lastrowid)
     if commit:
@@ -187,7 +204,7 @@ def _as_dict(row: sqlite3.Row, on_list: list[str]) -> dict:
         "change_id": row["live_change_id"], "applied_version": row["applied_version"],
         "created_at": row["created_at"], "decided_at": row["decided_at"],
         "vote": row["vote"], "vote_note": row["vote_note"], "voted_at": row["voted_at"],
-        "agent_run_id": row["agent_run_id"],
+        "agent_run_id": row["agent_run_id"], "as_commander": bool(row["as_commander"]),
     }
 
 
@@ -225,6 +242,8 @@ def accept(conn: sqlite3.Connection, deck_id: int, suggestion_id: int, *, commit
         change_id = deckmods.add_planned_card(
             conn, deck_id, suggestion["card_name"], suggestion["scryfall_id"], commit=False
         )
+        if suggestion["as_commander"]:
+            conn.execute("UPDATE deck_changes SET as_commander = 1 WHERE id = ?", (change_id,))
         if cut is not None:
             deckmods.set_cut(conn, deck_id, change_id, cut.get("lot_id"), cut_want_id=cut.get("want_id"),
                              commit=False)

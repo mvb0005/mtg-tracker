@@ -38,11 +38,15 @@
         {% if not c.ready %}<span class="tag acquire">to acquire</span>
         {% elif c.add_from_deck_id is not none %}<span class="tag away">takes it from {{ c.add_from_deck_name }}</span>
         {% else %}<span class="tag">from your collection</span>{% endif %}
+        {% if c.as_commander %}<span class="tag ok">new commander</span>{% endif %}
       </div>
+      {% if c.as_commander %}
+      <p class="subtle change-hint">Applying makes {{ c.add_card_name }} the commander.</p>
+      {% endif %}
       {% if c.ready and c.add_from_deck_id is not none %}
       <p class="subtle change-hint">It stays on the {{ c.add_from_deck_name }} list, so reassembling that deck will ask for it back.</p>
       {% endif %}
-      {% if c.cut_card_name and c.cut_card_name == deck.commander %}
+      {% if c.cut_card_name and c.cut_card_name == deck.commander and not c.as_commander %}
       <p class="subtle change-hint">This replaces the commander; the deck will have no commander until you choose one.</p>
       {% endif %}
       <div class="change-actions">

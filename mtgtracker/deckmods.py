@@ -729,7 +729,8 @@ def apply_changes(
     """Apply every pending change as one new version. Owned inserts put that
     copy on the list (equipped here, borrowed if another deck held it);
     planned inserts put the card on the list as wanted ("to acquire").
-    All or nothing: any problem raises ChangeError and nothing is written.
+    A change flagged `as_commander` (from a suggestion) makes its card the
+    commander. All or nothing: any problem raises ChangeError and nothing is written.
     Returns the version."""
     deck = _deck(conn, deck_id)
     changes = pending_changes(conn, deck_id)
@@ -759,6 +760,12 @@ def apply_changes(
             raise ChangeError(f"{change['cut_card_name']} is no longer on this deck's list")
         if change["cut_want_id"] is not None and change["cut_card_name"] is None:
             raise ChangeError("a card being replaced is no longer on this deck's to-acquire list")
+    new_commanders = [c["add_card_name"] for c in changes if c["as_commander"]]
+    if len(new_commanders) > 1:
+        raise ChangeError("more than one of these changes makes a new commander: "
+                          + ", ".join(new_commanders))
+    if new_commanders and deck["format"] != "Commander":
+        raise ChangeError(f"{deck['format']} decks don't have a commander")
 
     now = _now()
     try:
@@ -787,6 +794,8 @@ def apply_changes(
                 )
         if deck["commander"] and not _keeps_card(conn, deck_id, deck["commander"]):
             conn.execute("UPDATE decks SET commander = NULL WHERE id = ?", (deck_id,))
+        if new_commanders:
+            conn.execute("UPDATE decks SET commander = ? WHERE id = ?", (new_commanders[0], deck_id))
         version = record_version(conn, deck_id, (note or "").strip() or None, commit=False)
         conn.executemany(
             "UPDATE deck_changes SET applied_version = ? WHERE id = ?", [(version, c["id"]) for c in changes]

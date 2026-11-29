@@ -26,6 +26,7 @@ class SuggestionIn(BaseModel):
     reason: str | None = None
     theme: str | None = None
     price_cents: int | None = Field(default=None, ge=0)
+    as_commander: bool = False  # applying it makes this card the commander
 
 
 class SuggestionsIn(BaseModel):

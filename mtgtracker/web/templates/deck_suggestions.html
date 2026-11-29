@@ -175,6 +175,7 @@
           <div class="suggest-art">{{ cards.card_face(s.add_row, "cards") }}</div>
           <div class="change-body">
             <div class="change-title"><strong>{{ s.card_name }}</strong> {{ s.add.mana_cost | mana_symbols }}
+              {% if s.as_commander %}<span class="tag ok">new commander</span>{% endif %}
               {% if s.owned %}<span class="tag ok">you have {{ s.owned }}</span> <span class="subtle">in {{ s.owned_in | join(" and ") }}{% if s.owned_in != ["your collection"] %}; using it takes it from there{% endif %}</span>{% endif %}
               {% if s.add_row.friends %}<span class="tag">a friend has it</span>{% endif %}
             </div>
@@ -186,6 +187,7 @@
               </tbody>
             </table>
             {% if s.reason %}<p class="suggest-reason">{{ s.reason }}</p>{% endif %}
+            {% if s.as_commander %}<p class="subtle">Applying this change makes {{ s.card_name }} the commander{% if deck.commander %} instead of {{ deck.commander }}{% endif %}.</p>{% endif %}
             {% if s.cut_reason and s.cut_card_name %}<p class="suggest-cut-reason"><span>Why cut {{ s.cut_card_name }}:</span> {{ s.cut_reason }}</p>{% endif %}
             {% if s.vote == "up" %}<p class="suggest-vote-note"><span class="tag ok">liked</span>{% if s.vote_note %} {{ s.vote_note }}{% endif %}</p>{% endif %}
             <div class="change-actions">
