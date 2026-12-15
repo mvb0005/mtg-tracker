@@ -2,7 +2,7 @@
 new version, through the JSON API: a dry run first (printed), then the real
 call with expect_version, then a check that the deck matches.
 
-    python3 scripts/apply_list.py DECK_ID --target LIST [--note TEXT] [--plan]
+    python3 scripts/apply_list.py DECK_ID --target LIST [--note TEXT] [--plan] [--shrink]
     python3 scripts/apply_list.py DECK_ID --pairs PAIRS.json [--note TEXT] [--plan]
         # PAIRS.json: {"adds": [...], "cuts": [...]}
 
@@ -34,14 +34,10 @@ def current_counts(deck: dict) -> tuple[collections.Counter, dict]:
 def diff_lists(current, cnames, target, tnames) -> dict:
     """The changes that turn `current` into `target` (Counters by key, with
     display names): {"adds": [...], "cuts": [...]}, the cuts paired with the
-    first adds. Extra adds are fine (e.g. filling a new deck that has only its
-    commander); more cuts than adds raises ValueError, since the API has no
-    pure cuts."""
+    first adds. The two needn't match in number: extra adds grow the deck (e.g.
+    a new one that has only its commander), extra cuts shrink it."""
     adds = [tnames[k] for k, q in (target - current).items() for _ in range(q)]
     cuts = [cnames[k] for k, q in (current - target).items() for _ in range(q)]
-    if len(cuts) > len(adds):
-        raise ValueError(f"target has {sum(target.values())} cards, deck has {sum(current.values())}:"
-                         " that needs more cuts than adds, which the API can't do")
     return {"adds": adds, "cuts": cuts}
 
 
@@ -72,6 +68,7 @@ def main(argv: list[str]) -> None:
     ap.add_argument("--target", help="decklist to match")
     ap.add_argument("--pairs", help="JSON with adds/cuts instead of a target")
     ap.add_argument("--plan", action="store_true", help="print the dry run and stop")
+    ap.add_argument("--shrink", action="store_true", help="allow a target with fewer cards than the deck")
     ap.add_argument("--note", default="Updated with the deckbuilding skill")
     args = ap.parse_args(argv)
     path = f"/decks/{args.deck_id}"
@@ -87,19 +84,19 @@ def main(argv: list[str]) -> None:
     elif args.target:
         target, tnames, _ = read_list(args.target)
         current, cnames = current_counts(deck)
-        try:
-            plan = diff_lists(current, cnames, target, tnames)
-        except ValueError as exc:
-            sys.exit(str(exc))
+        have, want = sum(current.values()), sum(target.values())
+        if want < have and not args.shrink:
+            sys.exit(f"target has {want} cards, deck has {have}: pass --shrink to make the deck smaller")
+        plan = diff_lists(current, cnames, target, tnames)
     else:
         sys.exit("give --target LIST or --pairs JSON")
-    if len(plan["cuts"]) > len(plan["adds"]):
-        sys.exit("more cuts than adds: every cut needs an add to replace it")
     print(f"{len(plan['adds'])} adds, {len(plan['cuts'])} cuts (deck version {deck['version']})")
     for i, add in enumerate(plan["adds"]):
         cut = plan["cuts"][i] if i < len(plan["cuts"]) else None
         print(f"  + {describe(add)}" + (f"   - {describe(cut)}" if cut is not None else ""))
-    if not plan["adds"]:
+    for cut in plan["cuts"][len(plan["adds"]):]:
+        print(f"  - {describe(cut)}")
+    if not plan["adds"] and not plan["cuts"]:
         return
 
     body = request_body(plan, args.note, deck["version"])

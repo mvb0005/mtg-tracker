@@ -220,6 +220,27 @@
   </form>
 {% endif %}
 
+{% if removable %}
+<h2>Remove cards</h2>
+{% if pending %}
+<p class="subtle">Apply or remove the queued changes above first.</p>
+{% else %}
+<form class="remove-form" method="post" action="/decks/{{ deck.id }}/remove">
+  <input type="hidden" name="expect_version" value="{{ deck.version }}">
+  <p class="subtle">Take cards off the list without adding any. This makes v{{ deck.version + 1 }} right away. Cards you own go back to your collection; where the list has several copies, one is removed.</p>
+  <details>
+    <summary>Choose cards</summary>
+    <ul class="remove-list">
+      {% for r in removable %}
+      <li><label><input type="checkbox" name="card" value="{{ r.value }}"> {{ r.card_name }}{% if r.qty > 1 %} <span class="subtle">(1 of {{ r.qty }})</span>{% endif %}{% if not r.owned %} <span class="subtle">· to acquire</span>{% endif %}</label></li>
+      {% endfor %}
+    </ul>
+    <button type="submit">Remove ticked cards</button>
+  </details>
+</form>
+{% endif %}
+{% endif %}
+
 <h2>Import a list</h2>
 <form class="import-form" method="post" action="/decks/{{ deck.id }}/import">
   <p class="subtle">Paste a decklist from Moxfield, Archidekt, Arena or similar: one card per line, e.g. “1 Sol Ring”. Cards already on the deck's list (owned or to acquire) or already queued are skipped; cards you own are used first and the rest are queued to acquire. Sideboard/maybeboard sections are ignored.</p>

@@ -175,15 +175,15 @@ def test_diff_lists_pairs_adds_and_cuts_by_front_face_name():
     assert plan == {"adds": ["Rhystic Study"], "cuts": ["Island"]}
 
 
-def test_diff_lists_with_nothing_to_do_extra_adds_and_too_many_cuts():
+def test_diff_lists_with_nothing_to_do_extra_adds_and_extra_cuts():
     same, names = _counts("Sol Ring", "Island")
     assert apply_list.diff_lists(same, names, same, names) == {"adds": [], "cuts": []}
     # Filling out a new deck: adds only (the API allows more adds than cuts).
     bigger, bnames = _counts("Sol Ring", "Island", "Command Tower", "Forest")
     plan = apply_list.diff_lists(same, names, bigger, bnames)
     assert plan == {"adds": ["Command Tower", "Forest"], "cuts": []}
-    with pytest.raises(ValueError, match="target has 2 cards, deck has 4: that needs more cuts"):
-        apply_list.diff_lists(bigger, bnames, same, names)
+    plan = apply_list.diff_lists(bigger, bnames, same, names)
+    assert plan == {"adds": [], "cuts": ["Command Tower", "Forest"]}
 
 
 def test_current_counts_include_wants_and_request_body_accepts_names_or_ids():
@@ -227,9 +227,15 @@ def test_apply_list_dry_runs_then_applies_and_verifies(world, scryfall_api, tmp_
     assert rows(world, "SELECT version, note FROM deck_versions WHERE deck_id = ? AND version = 2", keen) == [
         (2, "swap")]
 
-    target.write_text("1 Island\n")  # would need 99 cuts and no adds
-    with pytest.raises(SystemExit, match="needs more cuts than adds"):
+    # Trimming the deck needs --shrink, so a cut-off file can't gut it.
+    target.write_text("\n".join(line for line in lines if line != "1 Rhystic Study"))
+    with pytest.raises(SystemExit, match="target has 99 cards, deck has 100: pass --shrink"):
         apply_list.main([str(keen), "--target", str(target)])
+    apply_list.main([str(keen), "--target", str(target), "--shrink"])
+    out = capsys.readouterr().out
+    assert "  - Rhystic Study" in out
+    assert "version 2 -> 3" in out
+    assert "deck now matches the target: True" in out
 
 
 def test_apply_list_refuses_a_deck_with_pending_changes(world, scryfall_api, tmp_path):  # noqa: F811

@@ -103,7 +103,7 @@ Run `scripts/check_list.py` on any candidate list. It checks the count, singleto
   - It only adds cards to the collection and never changes a deck. `wanted_by` says which decks want them; putting them in a deck is a separate step.
   - To pin printings afterwards, dry-run, then call `POST /api/v1/purchases/<id>/printings`.
     - `cart`: the store's list again, with sets. Each line pins its card's unpinned copies when the set has one printing of it.
-    - `pins`: `[{lot_id, set, collector_number, finish?}]` for the ones a set can't settle, like two Sol Rings in one set. The lot ids come from `GET /api/v1/purchases/<id>`.
+    - `pins`: `[{lot_id, set, collector_number, finish?}]` for the ones a set can't settle, like two Sol Rings in one set. The lot ids come from `GET /api/v1/purchases/<id>`. To correct a printing that's already set, add `replace: true`. For a precon, take the printings from its published decklist.
   - An undo is `DELETE /api/v1/purchases/<id>` and needs a confirm.
 - **After recording a purchase, assemble the deck.**
   - `GET /api/v1/decks/<id>/assembly` is the plan:
@@ -128,7 +128,7 @@ Run `scripts/check_list.py` on any candidate list. It checks the count, singleto
      1. Create the deck with only its commander (`POST /api/v1/decks`, dry run first).
      2. Post every plausible card as themed suggestions with no `replaces`; more than 100 is fine. Cover reveal targets, engine, ramp, draw, removal, protection, lands and over-budget upgrades. Skip basics.
      3. Once the user has swiped, build the 100 from the liked cards, and fill the gaps, asking about any pass that leaves a hole.
-     4. Apply it with `apply_list.py --target`, which allows adds without cuts for this. Liked cards that reach the list show as `on_list`.
+     4. Apply it with `apply_list.py --target`, which allows adds without cuts for this. To trim a deck that is over 100, add `--shrink` (cuts without adds). Liked cards that reach the list show as `on_list`.
 2. **When the user agrees, change the live deck through the API.** Use `scripts/apply_list.py DECK_ID --target LIST`:
    - It diffs the deck against the target list (or takes explicit `--pairs`), then posts one request to `POST /api/v1/decks/<id>/changes` with `expect_version`. Each add is queued as a planned ("to acquire") change, paired with a cut, and everything is applied as **one version** with a note, all or nothing.
    - **It dry-runs first and prints the plan and the diff** (`?dry_run=1` runs the real code and rolls back, leaving no trace). Run it with `--plan` to stop there, show the swaps to the user, and apply only after they agree.

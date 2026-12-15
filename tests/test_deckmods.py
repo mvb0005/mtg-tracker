@@ -244,6 +244,50 @@ def test_modify_pages_end_to_end(client, db_path):
     assert client.post(f"/decks/{keen}/apply", headers={"Origin": "https://evil.example"}).status_code == 403
 
 
+def test_remove_cards_from_the_modify_page(client, db_path):
+    conn = db.connect(db_path)
+    keen = _deck(conn, "Keen Engineering")["id"]
+    commander = conn.execute("SELECT commander FROM decks WHERE id = ?", (keen,)).fetchone()[0]
+    counterspell, boss = _lot(conn, keen, "Counterspell"), _lot(conn, keen, commander)
+    conn.execute("INSERT INTO deck_wants (deck_id, card_name, created_at) VALUES (?, 'Rhystic Study', 'now')",
+                 (keen,))
+    conn.commit()
+    want = conn.execute("SELECT id FROM deck_wants WHERE deck_id = ?", (keen,)).fetchone()[0]
+    url = f"/decks/{keen}/remove"
+
+    page = client.get(f"/decks/{keen}/modify").text
+    assert f'value="lot:{counterspell}"' in page
+    assert f'value="want:{want}"' in page
+
+    def post(**data):
+        return client.post(url, data=data, follow_redirects=False).headers["location"]
+
+    assert "Tick+at+least+one" in post(expect_version="1")
+    assert "error=" in post(card="lot:x", expect_version="1")
+    assert "error=" in post(card=f"lot:{counterspell}", expect_version="9")
+    assert "notice=" in post(card=[f"lot:{counterspell}", f"want:{want}"], expect_version="1")
+    assert conn.execute("SELECT version FROM decks WHERE id = ?", (keen,)).fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM deck_wants WHERE deck_id = ?", (keen,)).fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM deck_cards WHERE deck_id = ?", (keen,)).fetchone()[0] == 99
+    assert conn.execute("SELECT 1 FROM lots WHERE id = ?", (counterspell,)).fetchone()  # still owned
+
+    assert "notice=" in post(card=f"lot:{boss}", expect_version="2")
+    assert conn.execute("SELECT commander FROM decks WHERE id = ?", (keen,)).fetchone()[0] is None
+
+
+def test_list_size_preview_counts_a_replaced_wanted_card(client, db_path):
+    conn = db.connect(db_path)
+    keen, reign = _deck(conn, "Keen Engineering")["id"], _deck(conn, "Reign of Dragons")["id"]
+    conn.execute("INSERT INTO deck_wants (deck_id, card_name, created_at) VALUES (?, 'Rhystic Study', 'now')",
+                 (keen,))
+    conn.commit()
+    want = conn.execute("SELECT id FROM deck_wants WHERE deck_id = ?", (keen,)).fetchone()[0]
+    deckmods.add_swap(conn, keen, _lot(conn, reign, "Blasphemous Act"), want)
+    page = client.get(f"/decks/{keen}/modify").text
+    assert "list 101 → 101 cards" in page
+    assert "Apply or remove the queued changes above first" in page
+
+
 def test_modify_page_shows_readable_cards_and_one_shared_picker(client, db_path):
     import json
     import re

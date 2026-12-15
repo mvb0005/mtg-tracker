@@ -85,10 +85,6 @@ class PendingChanges(CodedError):
     status = 409
 
 
-class PureCuts(CodedError):
-    code = "pure_cuts_unsupported"
-
-
 def _pick_cut(conn: sqlite3.Connection, deck_id: int, name: str, used_wants: set, used_lots: set) -> dict:
     """The entry a `{"name": ...}` cut means (deckmods.pick_cut), or a refusal."""
     cut = deckmods.pick_cut(conn, deck_id, name, used_wants, used_lots)
@@ -103,18 +99,12 @@ def apply_batch(
 ) -> dict:
     """Queue each add (`{"name"}`: to acquire; `{"lot_id"}`: an owned copy),
     pair adds[i] with cuts[i] (`{"lot_id"}`, `{"want_id"}` or `{"name"}`; extra
-    adds just grow the deck), and apply them all as ONE new version. Refuses
-    if the deck isn't at expect_version (409 version_conflict), already has
-    pending Modify-page changes (409 pending_changes), or has more cuts than
-    adds (the change model needs an insert per cut). All or nothing. The caller
-    owns the guards on the deck and on every lot id. Returns
-    {version, added, removed, counts}."""
-    if len(cuts) > len(adds):
-        raise PureCuts(
-            f"{len(cuts)} cuts but only {len(adds)} adds: every cut needs an add to replace it"
-            " (a change inserts a card, optionally replacing one)"
-        )
-    if not adds:
+    adds just grow the deck, extra cuts just shrink it), and apply them all as
+    ONE new version. Refuses if the deck isn't at expect_version (409
+    version_conflict) or already has pending Modify-page changes (409
+    pending_changes). All or nothing. The caller owns the guards on the deck
+    and on every lot id. Returns {version, added, removed, counts}."""
+    if not adds and not cuts:
         raise ServiceError("nothing to change")
     version = conn.execute("SELECT version FROM decks WHERE id = ?", (deck_id,)).fetchone()["version"]
     if version != expect_version:
@@ -177,4 +167,24 @@ def _queue_and_apply(conn: sqlite3.Connection, deck_id: int, adds: list[dict], c
     for change_id, cut in zip(change_ids, resolved, strict=False):
         deckmods.set_cut(conn, deck_id, change_id, cut.get("lot_id"), cut_want_id=cut.get("want_id"),
                          commit=False)
-    return deckmods.apply_changes(conn, deck_id, note, commit=False)
+    extra = resolved[len(adds):]  # cuts with no add: plain removals
+    return deckmods.apply_changes(
+        conn, deck_id, note, commit=False,
+        remove_lots=[c["lot_id"] for c in extra if c.get("lot_id") is not None],
+        remove_wants=[c["want_id"] for c in extra if c.get("want_id") is not None],
+    )
+
+
+def remove_cards(
+    conn: sqlite3.Connection, deck_id: int, cuts: list[dict], note: str, expect_version: int | None,
+    *, commit: bool = True,
+) -> str:
+    """Take these entries (`{"lot_id"}` / `{"want_id"}`) off the list as one
+    new version: apply_batch with no adds, so the same refusals hold."""
+    if not cuts:
+        raise ServiceError("Tick at least one card to remove")
+    if expect_version is None:
+        raise ServiceError("Reload the page and try again")
+    result = apply_batch(conn, deck_id, adds=[], cuts=cuts, note=note, expect_version=expect_version,
+                         commit=commit)
+    return f"Removed {', '.join(result['removed'])} (version {result['version']})."

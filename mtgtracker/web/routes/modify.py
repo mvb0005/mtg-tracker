@@ -112,9 +112,16 @@ def modify_page(
         request, "deck_modify.html", status_code=status_code, can_edit=True,
         identity=identity,
         deck=deck, pending=pending, ready_count=len(ready),
-        size=size, size_after=size + len(pending) - sum(1 for c in pending if c["cut_lot_id"]),
+        size=size,
+        size_after=size + sum(1 for c in pending if not (c["cut_lot_id"] or c["cut_want_id"])),
         cut_options=deckmods.cut_options(conn, deck_id),
         cut_sections=queries.sections_by_type(cut_choices),
+        removable=sorted(
+            [{"value": f"lot:{r['cut_lot_id']}", "card_name": r["card_name"], "qty": r["qty"], "owned": True}
+             for r in cut_choices]
+            + [{"value": f"want:{w['want_id']}", "card_name": w["card_name"], "qty": w["qty"], "owned": False}
+               for w in wanted if w["want_id"] is not None],
+            key=lambda r: r["card_name"].casefold()),
         wanted=[w for w in wanted if w["want_id"] is not None],
         wanted_total=sum(w["qty"] for w in wanted),
         own_sections=queries.sections_by_type(owned_rows), own_count=len(owned_rows),
@@ -212,6 +219,27 @@ def deck_change_delete(
 ):
     return change_action(deck_id, conn, lambda: modify_service.remove_change(conn, deck_id, change_id),
                          user=me(request))
+
+
+@router.post("/decks/{deck_id}/remove")
+async def deck_remove_cards(deck_id: int, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
+    """Take the ticked cards (`card=lot:ID` or `card=want:ID`) off the list
+    as one new version, with nothing added in their place."""
+    user = me(request)
+    form = await request.form()
+    cuts = []
+    for value in form.getlist("card"):
+        kind, _, raw = str(value).partition(":")
+        number = form_int(raw)
+        if kind not in ("lot", "want") or number is None:
+            return redirect(f"/decks/{deck_id}/modify", error="That isn't a card on this deck's list")
+        if kind == "lot":
+            require_own_lot(conn, number, user)
+        cuts.append({f"{kind}_id": number})
+    version, note = form_int(form.get("expect_version")), str(form.get("note", ""))
+    return change_action(
+        deck_id, conn, lambda: modify_service.remove_cards(conn, deck_id, cuts, note, version), user=user
+    )
 
 
 @router.post("/decks/{deck_id}/apply")

@@ -188,7 +188,7 @@ class Cut(BaseModel):
 
 class Changes(BaseModel):
     model_config = _strict()
-    adds: list[Add]
+    adds: list[Add] = []
     cuts: list[Cut] = []
     note: str = ""
     expect_version: int
@@ -199,9 +199,10 @@ def apply_changes(
     deck_id: int, body: Changes, request: Request, conn: sqlite3.Connection = Depends(get_conn)
 ):
     """Add cards (by name, planned, or an owned lot_id), pair adds[i] with
-    cuts[i], and apply the lot as ONE new version. 409 version_conflict if
+    cuts[i], and apply the lot as ONE new version. Adds and cuts needn't
+    match in number: extra cuts just leave the list. 409 version_conflict if
     the deck isn't at expect_version, 409 pending_changes if the Modify page
-    has a queue, 422 pure_cuts_unsupported if cuts outnumber adds."""
+    has a queue."""
     user = me(request)
     require_own_deck(conn, deck_id, user)
     for item in (*body.adds, *body.cuts):

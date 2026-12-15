@@ -25,6 +25,7 @@ from __future__ import annotations
 import contextlib
 import sqlite3
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -724,22 +725,24 @@ def _keeps_card(conn: sqlite3.Connection, deck_id: int, card_name: str) -> bool:
 
 def apply_changes(
     conn: sqlite3.Connection, deck_id: int, note: str | None = None,
-    *, commit: bool = True,
+    *, remove_lots: Sequence[int] = (), remove_wants: Sequence[int] = (), commit: bool = True,
 ) -> int:
     """Apply every pending change as one new version. Owned inserts put that
     copy on the list (equipped here, borrowed if another deck held it);
     planned inserts put the card on the list as wanted ("to acquire").
-    A change flagged `as_commander` (from a suggestion) makes its card the
+    `remove_lots` / `remove_wants` also leave the list, with nothing added in
+    their place (a deck_changes row always inserts a card, so a plain removal
+    is never queued). A change flagged `as_commander` (from a suggestion) makes its card the
     commander. All or nothing: any problem raises ChangeError and nothing is written.
     Returns the version."""
     deck = _deck(conn, deck_id)
     changes = pending_changes(conn, deck_id)
-    if not changes:
+    if not changes and not remove_lots and not remove_wants:
         raise ChangeError("no changes to apply")
     ready = [c for c in changes if c["ready"]]
 
     adds = [c["add_lot_id"] for c in ready]
-    cuts = [c["cut_lot_id"] for c in changes if c["cut_lot_id"] is not None]
+    cuts = [*(c["cut_lot_id"] for c in changes if c["cut_lot_id"] is not None), *remove_lots]
     if len(set(adds)) != len(adds) or len(set(cuts)) != len(cuts) or set(adds) & set(cuts):
         raise ChangeError("the same copy is used twice in these changes")
     for change in ready:
@@ -752,9 +755,13 @@ def apply_changes(
             raise ChangeError(f"{change['add_card_name']} is no longer in your collection")
         if _on_list(conn, deck_id, change["add_lot_id"]):
             raise ChangeError(f"that copy of {change['add_card_name']} is already on this deck's list")
-    want_cuts = [c["cut_want_id"] for c in changes if c["cut_want_id"] is not None]
+    want_cuts = [*(c["cut_want_id"] for c in changes if c["cut_want_id"] is not None), *remove_wants]
     if len(set(want_cuts)) != len(want_cuts):
         raise ChangeError("the same card is replaced twice in these changes")
+    if any(not _on_list(conn, deck_id, lot_id) for lot_id in remove_lots):
+        raise ChangeError("a card being removed isn't on this deck's list")
+    for want_id in remove_wants:
+        _check_want(conn, deck_id, want_id)
     for change in changes:
         if change["cut_lot_id"] is not None and not _on_list(conn, deck_id, change["cut_lot_id"]):
             raise ChangeError(f"{change['cut_card_name']} is no longer on this deck's list")
@@ -792,6 +799,10 @@ def apply_changes(
                 conn.execute(
                     "DELETE FROM deck_wants WHERE id = ? AND deck_id = ?", (change["cut_want_id"], deck_id)
                 )
+        conn.executemany("DELETE FROM deck_cards WHERE deck_id = ? AND lot_id = ?",
+                         [(deck_id, lot_id) for lot_id in remove_lots])
+        conn.executemany("DELETE FROM deck_wants WHERE deck_id = ? AND id = ?",
+                         [(deck_id, want_id) for want_id in remove_wants])
         if deck["commander"] and not _keeps_card(conn, deck_id, deck["commander"]):
             conn.execute("UPDATE decks SET commander = NULL WHERE id = ?", (deck_id,))
         if new_commanders:

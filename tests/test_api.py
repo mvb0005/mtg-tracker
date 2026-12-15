@@ -372,12 +372,9 @@ def test_changes_refusals(world, scryfall_api):
     assert error(stale)["code"] == "version_conflict"
     assert error(stale)["current_version"] == 1
 
-    pure = client.post(f"{API}/decks/{keen}/changes", json={
-        "adds": [{"name": "Rhystic Study"}], "cuts": [{"name": "Island"}, {"name": "Island"}],
-        "expect_version": 1})
-    assert pure.status_code == 422
-    assert error(pure)["code"] == "pure_cuts_unsupported"
-    assert "insert" in error(pure)["message"]
+    nothing = client.post(f"{API}/decks/{keen}/changes", json={"expect_version": 1})
+    assert nothing.status_code == 422
+    assert error(nothing)["message"] == "nothing to change"
 
     other = client.post(f"{API}/decks/{keen}/changes", json={
         "adds": [{"lot_id": world["friend_lots"][1]}], "expect_version": 1})
@@ -394,6 +391,34 @@ def test_changes_refusals(world, scryfall_api):
     ):
         assert client.post(f"{API}/decks/{keen}/changes", json=bad).status_code == 422
     assert snapshot(world) == before
+
+
+def test_extra_cuts_leave_the_list_with_nothing_in_their_place(world, scryfall_api):
+    client, keen = person(world), world["keen"]
+    url = f"{API}/decks/{keen}/changes"
+    client.post(url, json={"adds": [{"name": "Rhystic Study"}] * 2, "expect_version": 1})
+    # a wanted copy and an owned one, no adds
+    before = snapshot(world)
+    cut = {"cuts": [{"name": "Rhystic Study"}, {"name": "Counterspell"}], "expect_version": 2, "note": "trim"}
+    assert client.post(f"{url}?dry_run=1", json=cut).json()["removed"] == ["Counterspell", "Rhystic Study"]
+    assert snapshot(world) == before
+    done = client.post(url, json=cut)
+    assert done.status_code == 200, done.text
+    assert (done.json()["version"], done.json()["added"]) == (3, [])
+    assert done.json()["removed"] == ["Counterspell", "Rhystic Study"]
+    assert done.json()["counts"]["wanted"] == 1
+    # the owned copy is only off the list: still in the collection
+    assert rows(world, "SELECT 1 FROM lots WHERE card_name = 'Counterspell' AND owner_id = 1")
+    # one add paired with the first cut, the second cut on its own
+    mixed = client.post(url, json={"adds": [{"name": "Rhystic Study"}],
+                                   "cuts": [{"name": "Island"}, {"name": "Island"}], "expect_version": 3})
+    assert mixed.json()["removed"] == ["Island", "Island"]
+    assert mixed.json()["added"] == ["Rhystic Study"]
+    # the same entry twice, and an entry of another deck's list
+    [(want,)] = rows(world, "SELECT MIN(id) FROM deck_wants WHERE deck_id = ?", keen)
+    for bad in ([{"want_id": want}, {"want_id": want}], [{"want_id": 99999}]):
+        assert client.post(url, json={"cuts": bad, "expect_version": 4}).status_code == 422
+    assert rows(world, "SELECT version FROM decks WHERE id = ?", keen) == [(4,)]
 
 
 def test_changes_are_all_or_nothing(world, scryfall_api):

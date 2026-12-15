@@ -989,6 +989,9 @@ body:has(.card-dialog[open]) { overflow: hidden; }
 }
 .import-form { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 .import-form p { margin: 0; }
+.remove-list { list-style: none; margin: 10px 0; padding: 0; columns: 240px; column-gap: 24px; }
+.remove-list li { break-inside: avoid; }
+.remove-list label { display: block; padding: 4px 0; }
 .import-form textarea {
   width: 100%;
   padding: 10px 12px;
