@@ -132,6 +132,7 @@ class PinIn(BaseModel):
 class PrintingsIn(BaseModel):
     cart: str | None = Field(None, description="the cart again, with sets: pins each line's unpinned copies")
     pins: list[PinIn] = Field(default_factory=list, description="exact printings for single lots")
+    replace: bool = Field(False, description="let `pins` change lots that already have a printing")
 
 
 @router.post("/purchases/{purchase_id}/printings")
@@ -144,12 +145,14 @@ def pin_printings(
     sets: each line pins that card's unpinned copies when its set holds
     exactly one printing of it (a set that isn't cached is searched for the
     card), and `lines` says why any line stayed unpinned. Lots that already
-    have a printing are never changed. `?dry_run=1` previews."""
+    have a printing are left alone, unless `replace` is true: then `pins`
+    (never `cart`) may correct them. `?dry_run=1` previews."""
     _owned(conn, request, purchase_id)
 
     def run() -> dict:
         result = service.pin_printings(
-            conn, purchase_id, cart=body.cart, pins=[p.model_dump() for p in body.pins], commit=False)
+            conn, purchase_id, cart=body.cart, pins=[p.model_dump() for p in body.pins],
+            replace=body.replace, commit=False)
         verb = "Would pin" if deps.is_dry_run(request) else "Pinned"
         notice = (f"{verb} {result['pinned']} card{'s' if result['pinned'] != 1 else ''}; "
                   f"{result['unpinned']} still need{'s' if result['unpinned'] == 1 else ''} a printing.")

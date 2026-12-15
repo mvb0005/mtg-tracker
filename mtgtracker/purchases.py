@@ -405,34 +405,43 @@ def record(conn: sqlite3.Connection, plan_: PurchasePlan, *, commit: bool = True
 
 # --- pinning a recorded purchase later ------------------------------------------------------
 
-def _unpinned_lots(conn: sqlite3.Connection, transaction_id: int) -> list[sqlite3.Row]:
+def _unpinned_lots(
+    conn: sqlite3.Connection, transaction_id: int, *, pinned_too: bool = False
+) -> list[sqlite3.Row]:
     return conn.execute(
-        "SELECT id, card_name, finish FROM lots WHERE transaction_id = ? AND scryfall_id IS NULL ORDER BY id",
-        (transaction_id,),
+        "SELECT id, card_name, finish FROM lots WHERE transaction_id = ?"
+        " AND (scryfall_id IS NULL OR ?) ORDER BY id",
+        (transaction_id, pinned_too),
     ).fetchall()
 
 
-def _set_printing(conn: sqlite3.Connection, lot_ids: list[int], card: dict, finish: str) -> None:
+def _set_printing(
+    conn: sqlite3.Connection, lot_ids: list[int], card: dict, finish: str, *, replace: bool = False
+) -> None:
     for lot_id in lot_ids:
         conn.execute(
             "UPDATE lots SET scryfall_id = ?, set_code = ?, collector_number = ?, finish = ?"
-            " WHERE id = ? AND scryfall_id IS NULL",
-            (card["id"], card["set"], card["collector_number"], finish, lot_id),
+            " WHERE id = ? AND (scryfall_id IS NULL OR ?)",
+            (card["id"], card["set"], card["collector_number"], finish, lot_id, replace),
         )
 
 
-def pin_lots(conn: sqlite3.Connection, transaction_id: int, pins: list[dict]) -> list[dict]:
+def pin_lots(
+    conn: sqlite3.Connection, transaction_id: int, pins: list[dict], *, replace: bool = False
+) -> list[dict]:
     """Pin named lots of this purchase: each pin is {lot_id, set, collector_number,
     finish (optional: the lot's own)}. Every pin is checked before anything is
     written -- the lot is this purchase's and still unpinned, the printing exists
     under the lot's card name and comes in the finish -- and PurchaseError names
-    the first one that fails."""
-    free = {row["id"]: row for row in _unpinned_lots(conn, transaction_id)}
+    the first one that fails. `replace` also corrects lots that already have a
+    printing."""
+    free = {row["id"]: row for row in _unpinned_lots(conn, transaction_id, pinned_too=replace)}
     wanted = []
     for pin in pins:
         lot = free.pop(pin["lot_id"], None)
         if lot is None:
-            raise PurchaseError(f"lot {pin['lot_id']} isn't an unpinned card of this purchase")
+            kind = "a" if replace else "an unpinned"
+            raise PurchaseError(f"lot {pin['lot_id']} isn't {kind} card of this purchase")
         wanted.append((pin, lot, pin["set"].strip().lower(), pin["collector_number"].strip()))
     # One collection lookup for them all, then one more for the misses as the store padded them.
     found_by: list[dict | None] = scryfall.fetch_collection(
@@ -452,7 +461,7 @@ def pin_lots(conn: sqlite3.Connection, transaction_id: int, pins: list[dict]) ->
             raise PurchaseError(f"{code.upper()} #{number} doesn't come in {finish}")
         checked.append((lot, found, finish))
     for lot, found, finish in checked:
-        _set_printing(conn, [lot["id"]], found, finish)
+        _set_printing(conn, [lot["id"]], found, finish, replace=replace)
     return [{"lot_id": lot["id"], "card": lot["card_name"], "set_code": found["set"],
              "collector_number": found["collector_number"], "finish": finish}
             for lot, found, finish in checked]

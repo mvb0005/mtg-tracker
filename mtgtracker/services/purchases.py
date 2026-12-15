@@ -122,17 +122,19 @@ def delete_purchase(
 
 
 def pin_printings(
-    conn: sqlite3.Connection, purchase_id: int, *, cart: str | None, pins: list[dict], commit: bool = True,
+    conn: sqlite3.Connection, purchase_id: int, *, cart: str | None, pins: list[dict],
+    replace: bool = False, commit: bool = True,
 ) -> dict:
     """Pin a recorded purchase's unpinned cards: explicit `pins` first, then
-    the `cart` lines. A pin that doesn't check out refuses the whole call."""
+    the `cart` lines. A pin that doesn't check out refuses the whole call.
+    `replace` lets `pins` correct cards that already have a printing."""
     get_purchase(conn, purchase_id)
     if not cart and not pins:
         raise ServiceError("Send a cart, pins, or both")
     if cart and len(cart.encode()) > MAX_CART_BYTES:
         raise ServiceError("That cart is too big (512 KB at most)")
     with _translated():
-        pinned = purchases.pin_lots(conn, purchase_id, pins)
+        pinned = purchases.pin_lots(conn, purchase_id, pins, replace=replace)
         lines = purchases.pin_from_cart(conn, purchase_id, cart) if cart else []
     left = conn.execute(
         "SELECT COUNT(*) FROM lots WHERE transaction_id = ? AND scryfall_id IS NULL", (purchase_id,)

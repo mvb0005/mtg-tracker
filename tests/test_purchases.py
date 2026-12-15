@@ -680,6 +680,18 @@ def test_api_pins_set_single_lots_and_one_bad_pin_refuses_them_all(world, shop):
                              "collector_number": "45", "finish": "nonfoil"}]
     again = client.post(f"{API}/purchases/{pid}/printings", json={"pins": [good]})
     assert "isn't an unpinned card of this purchase" in error(again)["message"]
+    # `replace` corrects one that's already set, with the same checks
+    assert client.post(f"{API}/purchases/{pid}/printings", json={
+        "pins": [{**bad, "lot_id": rhystic, "collector_number": "1"}], "replace": True}).status_code == 422
+    with db.connect(world["db_path"]) as conn:
+        conn.execute("UPDATE lots SET scryfall_id = 'wrong', set_code = 'xxx' WHERE id = ?", (rhystic,))
+    fixed = client.post(f"{API}/purchases/{pid}/printings", json={"pins": [good], "replace": True})
+    assert fixed.status_code == 200, fixed.text
+    [(scryfall_id, code)] = rows(world, "SELECT scryfall_id, set_code FROM lots WHERE id = ?", rhystic)
+    assert (scryfall_id != "wrong", code) == (True, "pcy")
+    other = client.post(f"{API}/purchases/{pid}/printings",
+                        json={"pins": [{**good, "lot_id": 1}], "replace": True})
+    assert "lot 1 isn't a card of this purchase" in error(other)["message"]
     empty = client.post(f"{API}/purchases/{pid}/printings", json={})
     assert error(empty)["message"] == "Send a cart, pins, or both"
 
