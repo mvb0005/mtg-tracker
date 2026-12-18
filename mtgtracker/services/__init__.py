@@ -52,5 +52,12 @@ def translate_errors() -> Iterator[None]:
         raise ServiceError(str(exc)) from exc
     except scryfall.RateLimited as exc:
         raise UpstreamError(str(exc)) from exc
+    except httpx.HTTPStatusError as exc:  # it answered, and said no: say what it said
+        try:
+            details = exc.response.json().get("details")
+        except (ValueError, AttributeError):
+            details = None
+        refused = f"Scryfall refused the request ({exc.response.status_code})"
+        raise UpstreamError(f"{refused}: {details}" if details else refused) from exc
     except httpx.HTTPError as exc:
         raise UpstreamError("Couldn't reach Scryfall") from exc
