@@ -173,6 +173,9 @@ def fetch_named_card(name: str) -> dict:
 
 
 MAX_QUERY = 900  # characters per search query, well inside what Scryfall accepts
+# Scryfall answers 400 to a search with more than 20 nested conditions, and
+# each `(e:set (!"A" or !"B"))` clause is two of them.
+MAX_CLAUSES = 10
 
 
 def _prints_path(name: str, set_code: str) -> Path:
@@ -184,8 +187,8 @@ def fetch_prints_in_sets(pairs: list[tuple[str, str]]) -> dict[tuple[str, str], 
     """Every printing of each (card name, set code) pair, so counting a card's
     printings in a set doesn't need the whole set cached. Pairs not already
     answered (CACHE_DIR/prints/) are asked in as few searches as fit
-    MAX_QUERY: `(e:soc (!"A" or !"B")) or (e:fic !"C")`, unique=prints, every
-    page. Each answer is cached, so a dry run and the real run after it ask
+    MAX_QUERY and MAX_CLAUSES: `(e:soc (!"A" or !"B")) or (e:fic (!"C"))`,
+    unique=prints, every page. Each answer is cached, so a dry run and the real run after it ask
     once. Keyed by (normalized name, set code); every card found is cached as
     a single."""
     out: dict[tuple[str, str], list[dict]] = {}
@@ -208,7 +211,8 @@ def fetch_prints_in_sets(pairs: list[tuple[str, str]]) -> dict[tuple[str, str], 
             clauses.append((code, group, f"(e:{code} ({' or '.join(group)}))"))
     queries, current = [], []
     for clause in clauses:
-        if current and len(" or ".join(c[2] for c in [*current, clause])) > MAX_QUERY:
+        if current and (len(current) >= MAX_CLAUSES
+                        or len(" or ".join(c[2] for c in [*current, clause])) > MAX_QUERY):
             queries.append(current)
             current = []
         current.append(clause)
