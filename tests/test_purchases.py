@@ -719,6 +719,26 @@ def test_api_pins_are_looked_up_in_one_collection_request(world, shop, cache_dir
     assert [len(a["collection"]) for a in shop] == [3]  # "040" is asked as "40" first, and found
 
 
+def test_a_search_never_has_more_set_clauses_than_scryfall_allows(shop):
+    """Scryfall refuses more than 20 nested conditions (400), two per set clause."""
+    pairs = [("Truce", f"s{i:02}") for i in range(23)] + [("Windborn Muse", "voc")]
+    found = scryfall.fetch_prints_in_sets(pairs)
+    assert [c["id"] for c in found[("windborn muse", "voc")]] == ["voc-40"]
+    assert [len({code for code, _ in a["search"]}) for a in shop] == [10, 10, 4]
+    assert sorted(p for a in shop for p in a["search"]) == sorted((code, name) for name, code in pairs)
+
+
+def test_a_refusal_from_scryfall_says_what_scryfall_said():
+    from mtgtracker.services import UpstreamError, translate_errors
+    request = httpx.Request("GET", "https://api.scryfall.com/cards/search")
+    refusal = httpx.Response(400, json={"details": "too many nested conditions"}, request=request)
+    said = r"refused the request \(400\): too many nested conditions"
+    with pytest.raises(UpstreamError, match=said), translate_errors():
+        refusal.raise_for_status()
+    with pytest.raises(UpstreamError, match="Couldn't reach Scryfall"), translate_errors():
+        raise httpx.ConnectError("down")
+
+
 def test_long_searches_split_over_several_queries(shop, monkeypatch):
     monkeypatch.setattr(scryfall, "MAX_QUERY", 60)
     pairs = [("Truce", "hml"), ("Rhystic Study", "pcy"), ("Windborn Muse", "voc"),
