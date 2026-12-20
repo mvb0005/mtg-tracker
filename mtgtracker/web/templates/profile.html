@@ -15,6 +15,9 @@
   <li>Member since {{ (person.created_at or "")[:10] or "unknown" }}</li>
 </ul>
 <p class="subtle">Only an admin can change a sign-in email.</p>
+{% if team_domain %}
+<p>{% include "_sign_out.html" %}</p>
+{% endif %}
 <p class="deck-meta"><a href="/people/{{ person.id }}">Your page and recent activity</a></p>
 {% if agents_shown %}
 <h2>Your tokens</h2>

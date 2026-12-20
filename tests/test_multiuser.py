@@ -238,6 +238,10 @@ def test_admin_adds_people(db_path, two_users):
     assert "hasn&#39;t signed in" in me.get("/people").text or "hasn't signed in" in me.get("/people").text
 
 
+def test_single_mode_has_no_sign_out(db_path, two_users):
+    assert 'id="sign-out"' not in _client(db_path, 1).get("/profile").text
+
+
 def test_single_mode_cannot_add_people(db_path, cache_dir):
     """In single mode every visitor is the admin, so the web can't touch the
     sign-in allowlist (use `mtg add-user`)."""
@@ -286,6 +290,9 @@ def test_cloudflare_sign_in(db_path, two_users, signer):
     assert friend_page.status_code == 200
     assert "Alex Blue" in friend_page.text
     assert re.search(r'class="whoami"[^>]*>Alex<', friend_page.text)
+    profile = client.get("/profile", headers={"Cf-Access-Jwt-Assertion": signer("alex@example.com")}).text
+    assert 'id="sign-out"' in profile, "the profile page signs you out"
+    assert f"https://{TEAM}/cdn-cgi/access/logout" in profile
 
     # MTG_OWNER_EMAIL claims user 1 on first sign-in; the cookie works too.
     client.cookies.set("CF_Authorization", signer("Me@Example.com"))

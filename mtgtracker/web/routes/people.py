@@ -63,6 +63,8 @@ def profile(
     person = users.get(conn, me(request).id)
     return render(request, "profile.html", person=person, notice=notice, error=error,
                   site=_public_base(request),
+                  team_domain=(request.app.state.auth.team_domain
+                               if request.app.state.auth.mode == "cloudflare" else None),
                   agents_shown=request.app.state.auth.mode != "single",
                   agents_ready=request.app.state.agent_issuer is not None,
                   agents_editable=deps.actor(request).kind == "person",
