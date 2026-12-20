@@ -66,7 +66,6 @@
           </label>
           <span class="subtle">{{ it.where }}</span>
           {% if it.line.printing %}<span class="subtle">{{ it.line.printing }}{% if it.line.finish != "nonfoil" %}, {{ it.line.finish }}{% endif %}</span>{% endif %}
-          {% if it.line.needs_printing %}<span><span class="tag warn">needs printing</span></span>{% endif %}
           {% if key == "pull" %}<span><span class="tag away">takes it from {{ it.line.from_deck_name }}</span></span>{% endif %}
         </div>
       </li>

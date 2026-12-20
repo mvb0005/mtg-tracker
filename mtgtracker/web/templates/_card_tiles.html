@@ -9,6 +9,19 @@
 {%- else -%}
   {%- set where = (c.disposition_type | capitalize) if c.disposition_type else (c.current_deck_name or "Not in any deck") -%}
 {%- endif -%}
+{#- The printing shown: the one chosen for the copy, else the card's default
+    (c.art, flagged so the panel can say so). Owners get a link to change it. -#}
+{%- set printing_default = false -%}
+{%- if c.printing is defined and c.printing -%}
+  {%- set printing = c.printing -%}
+{%- elif c.set_code -%}
+  {%- set printing = c.set_code | upper ~ " #" ~ c.collector_number -%}
+{%- elif not c.wanted and c.art.printing -%}
+  {%- set printing = c.art.printing -%}
+  {%- set printing_default = not c.art.exact -%}
+{%- else -%}
+  {%- set printing = none -%}
+{%- endif -%}
 {{ {
   "name": c.card_name,
   "wanted": c.wanted or false,
@@ -19,7 +32,9 @@
   "rarity": c.art.rarity,
   "set_name": c.art.set_name,
   "artist": c.art.artist,
-  "printing": c.printing if c.printing is defined else ((c.set_code | upper ~ " #" ~ c.collector_number) if c.set_code else none),
+  "printing": printing,
+  "printing_default": printing_default,
+  "printing_url": ("/printings/" ~ c.lot_id) if (can_edit and not c.wanted and c.mine is not false and c.lot_id is defined and c.lot_id) else none,
   "finish": c.finish,
   "qty": c.qty,
   "where": where,
@@ -70,8 +85,6 @@
       <span class="tile-flag borrow">From {{ friends[0].name if friends | length == 1 else (friends | length) ~ " friends" }}</span>
     {% elif c.wanted and mode != 'deck' %}
       <span class="tile-flag acquire">To acquire</span>
-    {% elif mode != 'deck' and not c.wanted and can_edit and c.mine is not false and not c.set_code and c.card_name not in basic_names %}
-      <a class="tile-flag" href="/printings/{{ c.lot_id }}">needs printing</a>
     {% endif %}
   </div>
   {#- Deck pages mark what you own in a corner, off the card's text: filled
@@ -80,8 +93,6 @@
   {% if mode == 'deck' %}
     {% if c.wanted and friends %}
       <span class="tile-own borrow" title="{{ borrow_summary(friends) }}" aria-hidden="true">{{ friends[0].name[:1] if friends | length == 1 else friends | length }}</span>
-    {% elif not c.wanted and can_edit and c.mine is not false and not c.set_code and c.card_name not in basic_names %}
-      <a class="tile-own needs-printing{% if away %} away{% endif %}" href="/printings/{{ c.lot_id }}" title="{{ 'Yours, not in this deck right now' if away else 'In this deck' }}; pick its printing" aria-label="Pick the printing of {{ c.card_name }}">✓</a>
     {% elif not c.wanted %}
       <span class="tile-own{% if away %} away{% endif %}" title="{{ 'Yours, not in this deck right now' if away else 'In this deck' }}" aria-hidden="true">✓</span>
     {% endif %}
@@ -109,8 +120,7 @@
         <span class="deck-row-qty">{{ c.qty }}</span>
         <span class="deck-row-name">{{ c.card_name }}
           {%- if c.wanted and friends %} <span class="tag borrow">from {{ friends[0].name if friends | length == 1 else (friends | length) ~ " friends" }}</span>
-          {%- elif c.wanted %} <span class="tag acquire">to acquire</span>
-          {%- elif can_edit and c.mine is not false and not c.set_code and c.card_name not in basic_names %} <a class="tag warn" href="/printings/{{ c.lot_id }}">needs printing</a>{% endif %}
+          {%- elif c.wanted %} <span class="tag acquire">to acquire</span>{% endif %}
           {%- if away %}<span class="visually-hidden"> (not here)</span>{% endif %}</span>
         <span class="deck-row-cost">{{ c.art.faces[0].mana_cost | mana_symbols if c.art.faces }}</span>
       </li>

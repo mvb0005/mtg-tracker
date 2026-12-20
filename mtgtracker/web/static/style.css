@@ -331,8 +331,6 @@ h3 { font-size: 1rem; margin: 24px 0 10px; }
   pointer-events: auto;
 }
 .tile-own.away { background: var(--bg); color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 2px var(--bg); }
-.tile-own.needs-printing { outline: 1.5px dashed var(--accent); outline-offset: 2px; text-decoration: none; }
-.tile-own.needs-printing:hover { text-decoration: none; filter: brightness(1.1); }
 .tile-own.borrow { background: var(--bg); color: var(--muted); box-shadow: inset 0 0 0 1.5px var(--muted), 0 0 0 2px var(--bg); }
 .tile-art {
   position: relative;
@@ -1201,7 +1199,6 @@ pre.export-text { box-sizing: border-box; margin: 0 0 12px; white-space: pre-wra
 .purchase-form .form-row { display: flex; flex-wrap: wrap; gap: 12px; }
 .purchase-form .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .resolution.pinned { color: var(--ok); }
-.resolution.needs { color: var(--away); }
 .reason { display: block; font-size: 0.8rem; color: var(--muted); }
 
 /* Assemble: each step is a card plus the words about it; the checkbox is the choice. */

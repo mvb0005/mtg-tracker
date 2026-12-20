@@ -10,8 +10,9 @@ When the file has a purchase price, that copy's cost basis is that price
 (private to its owner, like all money). Cards are resolved on Scryfall by
 the most exact thing the file gives: a Scryfall ID or set + collector
 number pins the printing. A card matched only by name -- or not found at
-all -- still gets a lot, honestly unpinned (scryfall_id NULL), for the
-printings queue: resolution never guesses a printing.
+all -- still gets a lot with no printing chosen (scryfall_id NULL), which
+shows its card's default printing: resolution never writes a guessed
+printing to a lot.
 
 A file is imported once per user (by sha256); importing it again is an
 error rather than a duplicate collection.
@@ -90,7 +91,7 @@ class ImportSummary:
     priced: int
     cost_cents: int
     unresolved: list[str] = field(default_factory=list)  # not found on Scryfall at all
-    unpinned: int = 0  # copies (found or not) still needing their printing picked
+    unpinned: int = 0  # copies (found or not) with no printing chosen: they show the default
 
     def message(self) -> str:
         parts = [f"Imported {self.copies} card{'s' if self.copies != 1 else ''}"
@@ -99,7 +100,7 @@ class ImportSummary:
             shown = ", ".join(self.unresolved[:5]) + ("…" if len(self.unresolved) > 5 else "")
             parts.append(f"{len(self.unresolved)} couldn't be found on Scryfall: {shown}.")
         if self.unpinned:
-            parts.append(f"{self.unpinned} need{'s' if self.unpinned == 1 else ''} a printing picked"
+            parts.append(f"{self.unpinned} show{'s' if self.unpinned == 1 else ''} the default printing"
                          " (the file didn't say which).")
         return " ".join(parts)
 

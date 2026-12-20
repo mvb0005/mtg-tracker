@@ -191,9 +191,18 @@
     }
 
     const meta = el("dl", "card-panel-meta");
-    const printing = card.printing
-      ? `${card.printing}${card.set_name ? ` · ${card.set_name}` : ""}`
-      : "Not picked yet";
+    // The printing chosen for the copy, or the card's default one ("default").
+    // Owners get a link to pick another on the Printings page.
+    const printingText = card.printing
+      ? `${card.printing}${card.set_name ? ` · ${card.set_name}` : ""}${card.printing_default ? " (default)" : ""}`
+      : card.wanted || !card.printing_url ? null : "Default";
+    let printing = printingText;
+    if (printingText && card.printing_url) {
+      printing = el("span", null, `${printingText} · `);
+      const change = el("a", null, "Change");
+      change.href = card.printing_url;
+      printing.append(change);
+    }
     for (const item of [
       // Merged cards on /cards can mix finishes: "2 (1 foil, 1 nonfoil)".
       // No qty: a card shown for reference (one Claude looked at), not a copy anyone holds.
@@ -215,10 +224,6 @@
       row("Artist", card.artist),
     ]) if (item) meta.append(item);
     body.append(meta);
-
-    if (!card.exact && card.image && card.qty != null) {
-      body.append(el("p", "card-panel-note subtle", "Image shows a likely printing; pick the exact one on the Printings page."));
-    }
     return body;
   };
 

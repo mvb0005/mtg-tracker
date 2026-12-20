@@ -23,7 +23,6 @@ def dashboard(request: Request, conn: sqlite3.Connection = Depends(get_conn)):
         stats=queries.dashboard_stats(conn, user.id),
         transactions=queries.list_transactions(conn, user.id)[:5],
         decks=queries.list_decks(conn, user.id),
-        needs_input=queries.needs_input(conn, user.id),
     )
 
 

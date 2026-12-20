@@ -35,7 +35,6 @@
   <div><dt>Tax</dt><dd>{{ plan.tax_cents | money }}</dd></div>
   <div><dt>Shipping</dt><dd>{{ plan.shipping_cents | money }}</dd></div>
   <div><dt>Total</dt><dd>{{ plan.total_cents | money }}</dd></div>
-  <div><dt>Need a printing</dt><dd>{{ summary.unpinned }}</dd></div>
 </dl>
 <p class="subtle">The lines add up to {{ plan.subtotal_cents | money }}; with tax and shipping that is {{ (plan.subtotal_cents + plan.tax_cents + plan.shipping_cents) | money }}, which matches what you paid. Tax and shipping are spread over the lines by price.</p>
 
@@ -47,7 +46,7 @@
     <tr>
       <td class="name">{{ p.card_name }}{% if p.line.finish != "nonfoil" %} <span class="tag">{{ p.line.finish }}</span>{% endif %}{% if p.line.notes %}<span class="reason">{{ p.line.notes }}</span>{% endif %}</td>
       <td class="num">{{ p.line.qty }}</td>
-      <td>{% if p.pinned %}<span class="resolution pinned">{{ p.set_code | upper }} #{{ p.collector_number }}</span>{% else %}<span class="resolution needs">needs printing</span><span class="reason">{{ p.reason }}</span>{% endif %}</td>
+      <td>{% if p.pinned %}<span class="resolution pinned">{{ p.set_code | upper }} #{{ p.collector_number }}</span>{% else %}<span class="subtle">default printing</span><span class="reason">{{ p.reason }}</span>{% endif %}</td>
       <td class="num">{{ p.line.total_cents | money }}</td>
       <td class="num">{{ p.share_cents | money }}</td>
       <td class="num">{{ (p.copy_costs | min) | money }}{% if p.copy_costs | min != p.copy_costs | max %}–{{ (p.copy_costs | max) | money }}{% endif %}</td>

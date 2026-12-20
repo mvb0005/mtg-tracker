@@ -56,7 +56,7 @@
   {% for lot in lots %}
     <tr>
       <td class="name">{{ lot.card_name }}</td>
-      <td>{% if lot.scryfall_id %}{{ lot.set_code | upper }} #{{ lot.collector_number }}{% else %}<a href="/printings">needs printing</a>{% endif %}</td>
+      <td>{% if lot.scryfall_id %}{{ lot.set_code | upper }} #{{ lot.collector_number }}{% else %}{{ lot.shown.printing or "Default" }} <span class="subtle">(default)</span>{% endif %} <a href="/printings/{{ lot.id }}">Change</a></td>
       <td>{{ lot.finish }}</td>
       <td class="num">{{ lot.allocated_cost_cents | money(txn.currency) }}</td>
       <td>{{ lot.notes or "" }}</td>

@@ -222,13 +222,14 @@ def record_purchase(
     except httpx.HTTPError as exc:
         raise typer.BadParameter("couldn't reach Scryfall; nothing was recorded") from exc
     for p in plan.lines:
-        where = f"{p.set_code.upper()} #{p.collector_number}" if p.pinned else f"needs printing ({p.reason})"
+        where = (f"{p.set_code.upper()} #{p.collector_number}" if p.pinned
+                 else f"default printing ({p.reason})")
         typer.echo(f"{p.line.qty} x {p.card_name}  {where}  {format_cents(p.cost_basis_cents)}")
     for w in plan.wanted_by:
         typer.echo(f"Wanted by {w['deck']}: {w['copies']} of these (nothing added to it)")
     head = "Would record" if dry_run else f"Recorded purchase {summary.transaction_id}:"
     typer.echo(f"{head} {summary.copies} cards on {summary.lines} lines, {format_cents(summary.total_cents)}"
-               f" ({summary.unpinned} need a printing).")
+               f" ({summary.unpinned} on the default printing).")
 
 
 @app.command("import-order")
@@ -268,9 +269,9 @@ def import_order(
         typer.echo(f"  Seeded deck '{product['display_name']}' -> deck {deck_id}")
         if report.has_issues():
             typer.echo(
-                f"    Needs your input: {len(report.ambiguous)} ambiguous, "
+                f"    No printing chosen (the default is shown): {len(report.ambiguous)} ambiguous, "
                 f"{len(report.not_found)} not found, "
-                f"basics not printing-resolved: {report.basics_unresolved}"
+                f"basics: {report.basics_unresolved}"
             )
             for entry in report.ambiguous:
                 reason = entry.get("reason", "multiple printings in set")

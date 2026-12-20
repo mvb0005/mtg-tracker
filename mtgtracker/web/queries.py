@@ -36,7 +36,6 @@ def dashboard_stats(conn: sqlite3.Connection, owner_id: int) -> dict:
         "total_spent_cents": spend["total"],
         "card_count": cards,
         "deck_count": decks,
-        "needs_input_count": sum(row["qty"] for row in needs_input(conn, owner_id)),
     }
 
 
@@ -80,6 +79,11 @@ def get_transaction(conn: sqlite3.Connection, transaction_id: int) -> dict | Non
         " scryfall_id FROM lots WHERE transaction_id = ? ORDER BY id",
         (transaction_id,),
     ).fetchall()
+    # Each lot with the printing it is shown as (`shown`): its own, else the card's default.
+    lots = [
+        {**dict(lot), "shown": cardinfo.lookup(lot["scryfall_id"], lot["card_name"], lot["finish"])}
+        for lot in lots
+    ]
     return {"txn": txn, "products": products, "receipts": receipts, "lots": lots}
 
 
@@ -158,6 +162,7 @@ def get_deck(
     groups = conn.execute(
         f"""
         SELECT lots.card_name, lots.set_code, lots.collector_number, lots.finish,
+               -- no printing chosen (a non-basic): the API's `needs_printing`. Nothing nags about it.
                lots.scryfall_id IS NULL AND lots.card_name NOT IN ({_BASICS_SQL}) AS needs_input,
                deck_cards.equipped,
                current.deck_id AS current_deck_id,
@@ -527,9 +532,9 @@ def collapse_by_name(rows: list[dict]) -> list[dict]:
     """Merge rows for the same card into one, whatever deck or printing each
     copy is in (2x Sol Ring, one per deck). Quantities and cost add up;
     `where`, `printing` and `finish` summarize the copies for the hover panel.
-    `lot_id` points at an unresolved copy when there is one, so "needs
-    printing" links to a lot that actually needs it. A merged card only counts
-    as disposed if every copy is."""
+    Copies with no printing chosen show the card's default (the row's `art`)
+    and are counted as "on the default" beside any chosen printings. A merged
+    card only counts as disposed if every copy is."""
     by_name: dict[str, list[dict]] = {}
     for row in rows:
         by_name.setdefault(row["card_name"], []).append(row)
@@ -550,7 +555,7 @@ def collapse_by_name(rows: list[dict]) -> list[dict]:
         base = (pinned or copies)[0]
         printing_text = ", ".join(f"{s.upper()} #{n}" for s, n in sorted(printings))
         if unresolved and printing_text:
-            printing_text += f" + {sum(c['qty'] for c in unresolved)} not picked"
+            printing_text += f" + {sum(c['qty'] for c in unresolved)} on the default"
         merged.append({
             **base,
             "qty": sum(c["qty"] for c in copies),
@@ -638,23 +643,6 @@ def _merge_decks(copies: list[dict]) -> list[dict]:
             into["count"] += deck["count"]
             into["current"] = into["current"] or deck["current"]
     return sorted(merged.values(), key=lambda d: d["name"].casefold())
-
-
-def needs_input(conn: sqlite3.Connection, owner_id: int) -> list[sqlite3.Row]:
-    """The user's non-basic lots with no resolved printing (ambiguous or not
-    found during precon seeding) -- they have to check the physical card."""
-    return conn.execute(
-        f"""
-        SELECT lots.card_name, lots.finish, COUNT(*) AS qty,
-               products.display_name AS product_name
-        FROM lots
-        LEFT JOIN products ON products.id = lots.product_id
-        WHERE lots.owner_id = ? AND lots.scryfall_id IS NULL AND lots.card_name NOT IN ({_BASICS_SQL})
-        GROUP BY lots.card_name, lots.finish, lots.product_id
-        ORDER BY lots.card_name COLLATE NOCASE
-        """,
-        (owner_id, *BASIC_LAND_NAMES),
-    ).fetchall()
 
 
 def _escape_like(text: str) -> str:
