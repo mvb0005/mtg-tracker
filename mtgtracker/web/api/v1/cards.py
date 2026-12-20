@@ -6,6 +6,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query, Request
 
+from mtgtracker.printings import default_json
 from mtgtracker.web import queries
 from mtgtracker.web.deps import get_conn, load_person, me
 
@@ -28,7 +29,11 @@ def collection(
     request: Request, owner: int | None = None, conn: sqlite3.Connection = Depends(get_conn)
 ):
     """A person's lots (yours by default; anyone's is readable). cost_cents
-    appears only on lots the caller owns."""
+    appears only on lots the caller owns. `scryfall_id`, `set` and
+    `collector_number` are the printing chosen for the lot and null when none
+    was: the lot then shows `default_printing` ({scryfall_id, set,
+    collector_number}; null when a printing is chosen or none is cached).
+    Change either with `POST /printings`."""
     viewer = me(request)
     person = load_person(conn, owner) if owner is not None else viewer
     lots = []
@@ -52,6 +57,7 @@ def collection(
             "set": row["set_code"], "collector_number": row["collector_number"], "finish": row["finish"],
             "where": {"id": row["deck_id"], "name": row["deck"]} if row["deck_id"] else None,
             "disposed": bool(row["disposed"]), "import_id": row["collection_import_id"],
+            "default_printing": default_json(row["scryfall_id"], row["card_name"], row["finish"]),
         }
         if row["owner_id"] == viewer.id:
             lot["cost_cents"] = row["allocated_cost_cents"]

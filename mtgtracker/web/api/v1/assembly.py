@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict
 
 from mtgtracker import assembly
 from mtgtracker.confirm import risky
+from mtgtracker.printings import default_json
 from mtgtracker.services import CodedError
 from mtgtracker.services import assembly as service
 from mtgtracker.web import deps
@@ -45,6 +46,8 @@ def _line_json(line: assembly.Line) -> dict:
         "old_lot_id": line.old_lot_id, "want_id": line.want_id, "scryfall_id": line.scryfall_id,
         "set_code": line.set_code, "collector_number": line.collector_number, "finish": line.finish,
         "needs_printing": line.needs_printing, "source": line.source, "risky": line.risky,
+        "default_printing": (default_json(line.scryfall_id, line.card_name, line.finish)
+                             if line.lot_id else None),
         "default_selected": line.default_selected,
     }
     if line.from_deck_id is not None:
@@ -78,7 +81,9 @@ def result_json(result: assembly.AssemblyResult) -> dict:
 def get_assembly(deck_id: int, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
     """The assembly plan: every entry on the list in one category (here, fill,
     swap, equip, pull, borrow, acquire), each actionable line with a stable
-    `line_id`, plus the pull list by physical place. Reads only."""
+    `line_id`, plus the pull list by physical place. A line's
+    `needs_printing` only says that its copy has no printing chosen and
+    shows `default_printing`; it never blocks a line. Reads only."""
     require_own_deck(conn, deck_id, me(request))
     return JSONResponse(jsonable_encoder(plan_json(service.plan(conn, deck_id))))
 

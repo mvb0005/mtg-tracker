@@ -73,7 +73,10 @@ async def _upload(request: Request) -> tuple[bytes, str]:
 async def add_import(person_id: int, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
     """Import a collection CSV into a collection: your own, or another
     person's when may_act_for allows (always for a system actor, which could
-    act for them anyway). Same limits and semantics as the web upload."""
+    act for them anyway). Same limits and semantics as the web upload.
+    `unpinned` counts the copies the file gave no printing for: they have
+    none chosen and show their card's default printing, so nothing needs
+    doing (`POST /printings` chooses one)."""
     person = load_person(conn, person_id)
     if not may_act_for(request, person):
         raise HTTPException(status_code=403, detail="You can't import into that collection")

@@ -8,12 +8,22 @@ from __future__ import annotations
 from fastapi import APIRouter, FastAPI
 from fastapi.openapi.utils import get_openapi
 
-from mtgtracker.web.api.v1 import assembly, cards, decks, meta, people, profile, purchases, suggestions
+from mtgtracker.web.api.v1 import (
+    assembly,
+    cards,
+    decks,
+    meta,
+    people,
+    printings,
+    profile,
+    purchases,
+    suggestions,
+)
 from mtgtracker.web.api.v1.common import install_errors
 
 PREFIX = "/api/v1"
 router = APIRouter()
-for _module in (meta, decks, cards, people, profile, purchases, assembly, suggestions):
+for _module in (meta, decks, cards, people, profile, purchases, printings, assembly, suggestions):
     router.include_router(_module.router)
 
 

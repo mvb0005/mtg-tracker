@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from mtgtracker import purchases
 from mtgtracker.confirm import risky
+from mtgtracker.printings import default_json
 from mtgtracker.services import purchases as service
 from mtgtracker.web import deps
 from mtgtracker.web.api.v1.common import Fields, write
@@ -54,8 +55,11 @@ def _owned(conn: sqlite3.Connection, request: Request, purchase_id: int) -> sqli
 def add_purchase(body: PurchaseIn, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
     """Record a purchase for the principal. Every card is resolved and the
     money reconciled before anything is written (422 `rejected` with the
-    exact difference, 422 `cards_not_found` with `names`). `?dry_run=1`
-    returns the same preview and writes nothing."""
+    exact difference, 422 `cards_not_found` with `names`). A line whose
+    printing the cart doesn't settle is still recorded, with no printing
+    chosen: its `needs_printing_because` says why and `unpinned` counts such
+    copies, which show their card's default printing (nothing needs doing).
+    `?dry_run=1` returns the same preview and writes nothing."""
     owner = me(request)
 
     def run() -> dict:
@@ -89,7 +93,10 @@ def list_purchases(request: Request, source: str | None = None, conn: sqlite3.Co
 
 @router.get("/purchases/{purchase_id}")
 def get_purchase(purchase_id: int, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
-    """One purchase: its lines, and each line's lots with their cost."""
+    """One purchase: its lines, and each line's lots with their cost. A lot's
+    `needs_printing` only says that no printing was chosen for it (nothing
+    needs doing): it is shown as `default_printing`, which is null when a
+    printing is chosen or none is cached."""
     txn = _owned(conn, request, purchase_id)
     lines = []
     for p in conn.execute("SELECT * FROM products WHERE transaction_id = ? ORDER BY id", (purchase_id,)):
@@ -110,7 +117,9 @@ def get_purchase(purchase_id: int, request: Request, conn: sqlite3.Connection = 
                 {"lot_id": lot["id"], "card": lot["card_name"], "scryfall_id": lot["scryfall_id"],
                  "set_code": lot["set_code"], "collector_number": lot["collector_number"],
                  "finish": lot["finish"], "cost_cents": lot["allocated_cost_cents"],
-                 "needs_printing": lot["scryfall_id"] is None, "notes": lot["notes"],
+                 "needs_printing": lot["scryfall_id"] is None,
+                 "default_printing": default_json(lot["scryfall_id"], lot["card_name"], lot["finish"]),
+                 "notes": lot["notes"],
                  "on_a_deck_list": bool(lot["on_a_deck_list"])}
                 for lot in lots
             ],
@@ -130,7 +139,8 @@ class PinIn(BaseModel):
 
 
 class PrintingsIn(BaseModel):
-    cart: str | None = Field(None, description="the cart again, with sets: pins each line's unpinned copies")
+    cart: str | None = Field(
+        None, description="the cart again, with sets: pins each line's copies that have no printing chosen")
     pins: list[PinIn] = Field(default_factory=list, description="exact printings for single lots")
     replace: bool = Field(False, description="let `pins` change lots that already have a printing")
 
@@ -139,7 +149,9 @@ class PrintingsIn(BaseModel):
 def pin_printings(
     purchase_id: int, body: PrintingsIn, request: Request, conn: sqlite3.Connection = Depends(get_conn),
 ):
-    """Pin the printings of a recorded purchase's cards that have none.
+    """Pin the printings of a recorded purchase's cards that have none
+    (optional: a card with none shows its default printing; `POST /printings`
+    does the same for any lot and can also go back to the default).
     `pins` set single lots exactly (all are checked first; one that doesn't
     check out refuses the call, 422). `cart` is the store's list again with
     sets: each line pins that card's unpinned copies when its set holds
@@ -155,7 +167,7 @@ def pin_printings(
             replace=body.replace, commit=False)
         verb = "Would pin" if deps.is_dry_run(request) else "Pinned"
         notice = (f"{verb} {result['pinned']} card{'s' if result['pinned'] != 1 else ''}; "
-                  f"{result['unpinned']} still need{'s' if result['unpinned'] == 1 else ''} a printing.")
+                  f"{result['unpinned']} show{'s' if result['unpinned'] == 1 else ''} the default printing.")
         return {"purchase_id": purchase_id, **result, "notice": notice}
 
     return write(request, conn, run)

@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from mtgtracker import deckmods, users
+from mtgtracker.printings import default_json
 from mtgtracker.services import decks as deck_service
 from mtgtracker.services import exports as export_service
 from mtgtracker.services import modify as modify_service
@@ -94,6 +95,7 @@ def deck_json(conn: sqlite3.Connection, deck_id: int, viewer: users.User) -> dic
                 "lot_id": lot_id, "name": g["card_name"], "scryfall_id": g["scryfall_id"],
                 "set": g["set_code"], "collector_number": g["collector_number"], "finish": g["finish"],
                 "equipped_here": here, "equipped_in": holder, "needs_printing": bool(g["needs_input"]),
+                "default_printing": default_json(g["scryfall_id"], g["card_name"], g["finish"]),
                 "friends": g["friends"],
             }
             if lot_id in mine:
@@ -152,6 +154,14 @@ def create_deck(body: NewDeck, request: Request, conn: sqlite3.Connection = Depe
 
 @router.get("/decks/{deck_id}")
 def get_deck(deck_id: int, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
+    """One deck: `cards` (one per owned copy, with `lot_id`), `wants`, counts
+    and, for its owner, `pending_changes`. A card's `scryfall_id`, `set` and
+    `collector_number` are the printing chosen for that copy, null when none
+    was: it then shows `default_printing` ({scryfall_id, set,
+    collector_number}; null when a printing is chosen or none is cached).
+    `needs_printing` is kept for older clients and only means "a non-basic
+    with no printing chosen"; nothing needs doing about it (`POST /printings`
+    changes a printing)."""
     return deck_json(conn, deck_id, me(request))
 
 
