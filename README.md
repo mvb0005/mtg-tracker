@@ -152,11 +152,14 @@ the physical box in hand:
 - Basic lands (32 Mountain, 34 Island) are never resolved to a specific art
   — there's no way to know which printing shipped in the box.
 
-Settle these from the physical cards on the web UI's **Printings** page
-(`/printings`). It lists every unresolved card and offers the candidate
-printings from locally cached Scryfall sets, with images. For basics, look
-up the set code printed on the card (bottom-left) to fetch that set once,
-then split the copies across arts.
+Nothing has to be settled: a card with no printing chosen is shown
+everywhere as its default printing (the newest regular cached printing in
+its finish). If you care which printing a card is, the web UI's
+**Printings** page (`/printings`) lists every card you own, lets you choose
+another printing and finish from locally cached Scryfall sets (with images),
+and puts a card back on the default. For basics, look up the set code
+printed on the card (bottom-left) to fetch that set once, then split the
+copies across arts.
 
 None of this blocks cost allocation (it's by count, not by card), only
 future Scryfall-id-dependent features.

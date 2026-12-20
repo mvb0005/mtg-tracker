@@ -99,10 +99,12 @@ Run `scripts/check_list.py` on any candidate list. It checks the count, singleto
 - **Cheaper routes:** TCGplayer Mass Entry plus cart Optimize is cheapest, Card Kingdom is a single seller, or split the order and buy the big-markup cards online. Ask the local store for a whole-deck discount. Proxy-test cards before buying expensive ones.
 - **After the user buys,** record the purchase so the cards become owned lots with their cost.
   - The call is `POST /api/v1/purchases` with `{vendor, date, tax_cents, shipping_cents, total_cents, cart}`. The cart is the store CSV, the checkout text or a `2 Name, $1.25` list.
-  - Run it with `?dry_run=1` first and read the reconciliation, any `cards_not_found` names and which lines `needs_printing_because`. Then post it for real.
+  - Run it with `?dry_run=1` first and read the reconciliation, any `cards_not_found` names. A line with `needs_printing_because` is still recorded: it just has no printing chosen and shows its card's default printing, which is fine. Then post it for real.
   - It only adds cards to the collection and never changes a deck. `wanted_by` says which decks want them; putting them in a deck is a separate step.
-  - To pin printings afterwards, dry-run, then call `POST /api/v1/purchases/<id>/printings`.
-    - `cart`: the store's list again, with sets. Each line pins its card's unpinned copies when the set has one printing of it.
+  - **Printings are optional.** A card with no printing chosen shows its default printing everywhere, and nothing needs doing about it: `needs_printing: true` in a deck, purchase or assembly response only means "none chosen" (`default_printing` says which one is shown). Don't treat it as a to-do and don't raise it with the user. Choose printings only when the user asks for it.
+  - To choose or change the printing of any owned card (from a purchase, an import or a precon), dry-run, then call `POST /api/v1/printings` with `{pins: [{lot_id, set, collector_number, finish?}], defaults: [lot_id, ...]}`. `pins` replace whatever printing the lot had; `defaults` put lots back on the default printing. The lot ids come from `GET /api/v1/collection`, `GET /api/v1/decks/<id>` or `GET /api/v1/purchases/<id>`.
+  - For a whole purchase there is also `POST /api/v1/purchases/<id>/printings` (dry-run first).
+    - `cart`: the store's list again, with sets. Each line pins its card's copies that have no printing chosen when the set has one printing of it.
     - `pins`: `[{lot_id, set, collector_number, finish?}]` for the ones a set can't settle, like two Sol Rings in one set. The lot ids come from `GET /api/v1/purchases/<id>`. To correct a printing that's already set, add `replace: true`. For a precon, take the printings from its published decklist.
   - An undo is `DELETE /api/v1/purchases/<id>` and needs a confirm.
 - **After recording a purchase, assemble the deck.**
