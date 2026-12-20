@@ -1,12 +1,14 @@
 """Display info (image, type) for cards, from the local Scryfall cache only.
 
-Lots pinned to a printing (scryfall_id set) get that exact printing. Unpinned
-lots (ambiguous precon cards, basics) get a representative printing of the
-same name, flagged `exact=False` so the UI can say the printing isn't picked:
-it prefers a printing that comes in the lot's finish and isn't a promo, so
-an unpinned nonfoil Sol Ring shows the regular printing, not the foil-only
-starter promo. A name whose only cached printing is digital (MTGO) falls back
-to it for display; cards with no cached printing at all get no image.
+A lot whose printing was chosen (scryfall_id set) gets that exact printing.
+Every other lot shows its card's *default printing* (`default_printing`),
+flagged `exact=False`: of the cached printings of that name, one that comes
+in the lot's finish and isn't a promo, the newest first -- so a nonfoil Sol
+Ring with no printing chosen shows the regular printing, not the foil-only
+starter promo. Nothing is stored for a default: the lot's scryfall_id stays
+NULL, which is how a choice is told from a default. A name whose only cached
+printing is digital (MTGO) falls back to it for display; cards with no cached
+printing at all get no image.
 """
 
 from __future__ import annotations
@@ -39,7 +41,7 @@ SECTION_ORDER = [label for _, label in CATEGORIES] + [OTHER]
 class CardInfo:
     image: str | None
     type_line: str | None
-    exact: bool  # True if this is the lot's own pinned printing
+    exact: bool  # True if this is the lot's own chosen printing, False for the default printing
     cmc: float | None = None  # mana value; the same for every printing of a card
     # For the hover panel: one entry per face (name, mana_cost, type_line,
     # oracle_text, stats), plus printing details.
@@ -58,6 +60,17 @@ class CardInfo:
     # single-faced cards, and for split/adventure/flip cards, which print
     # both halves on the front.
     back_image: str | None = None
+    # The printing shown (the chosen one, or the default): None when nothing is cached.
+    scryfall_id: str | None = None
+    set_code: str | None = None
+    collector_number: str | None = None
+
+    @property
+    def printing(self) -> str | None:
+        """ "FDC #286", the printing shown."""
+        if self.set_code and self.collector_number:
+            return f"{self.set_code.upper()} #{self.collector_number}"
+        return None
 
     def category(self, card_name: str) -> str:
         if self.type_line:
@@ -127,6 +140,9 @@ def _info(card: dict, *, exact: bool) -> CardInfo:
         artist=card.get("artist") or (faces[0].get("artist") if faces else None),
         colors=_colors(card),
         color_identity=tuple(card["color_identity"]) if card.get("color_identity") is not None else None,
+        scryfall_id=card.get("id"),
+        set_code=card.get("set"),
+        collector_number=card.get("collector_number"),
     )
 
 
@@ -189,29 +205,52 @@ def printings_named(card_name: str) -> list[dict]:
     return _named(index().by_name.get(key, []), key)
 
 
-def lookup(scryfall_id: str | None, card_name: str, finish: str = "nonfoil") -> CardInfo:
-    idx = index()
-    if scryfall_id and (card := idx.by_id.get(scryfall_id)):
-        return _info(card, exact=True)
+def _number_key(number: str) -> tuple[int, str]:
+    digits = "".join(ch for ch in number if ch.isdigit())
+    return (int(digits) if digits else 0, number)
 
+
+def default_printing(card_name: str, finish: str = "nonfoil") -> dict | None:
+    """The printing a card is shown as when none was chosen for a copy (the
+    raw Scryfall dict), or None when no printing of it is cached. Local cache
+    only, so it costs a page load nothing. In order: comes in `finish`, isn't
+    a promo, has an image, newest release, then set code and collector
+    number. The answer can change when more sets are cached; it is never
+    written to a lot."""
+    idx = index()
     key = scryfall._normalize(card_name)
     candidates = _named(idx.by_name.get(key) or idx.digital_by_name.get(key, []), key)
     if not candidates:
-        if card_name in BASIC_LAND_NAMES:
-            # A basic land's facts are known even with no printing cached.
-            return CardInfo(None, f"Basic Land — {card_name}", exact=False, cmc=0.0,
-                            colors=(), color_identity=())
-        return CardInfo(None, None, exact=False)
-    best = min(
+        return None
+    return min(
         candidates,
         key=lambda c: (
             finish not in c.get("finishes", []),
             bool(c.get("promo_types")),
             image_url(c) is None,
+            -_released(c),
             c["set"],
-            c["collector_number"],
+            _number_key(c["collector_number"]),
         ),
     )
+
+
+def _released(card: dict) -> int:
+    """released_at as a number (20241115), 0 when missing."""
+    digits = "".join(ch for ch in card.get("released_at") or "" if ch.isdigit())
+    return int(digits) if digits else 0
+
+
+def lookup(scryfall_id: str | None, card_name: str, finish: str = "nonfoil") -> CardInfo:
+    if scryfall_id and (card := index().by_id.get(scryfall_id)):
+        return _info(card, exact=True)
+    best = default_printing(card_name, finish)
+    if best is None:
+        if card_name in BASIC_LAND_NAMES:
+            # A basic land's facts are known even with no printing cached.
+            return CardInfo(None, f"Basic Land — {card_name}", exact=False, cmc=0.0,
+                            colors=(), color_identity=())
+        return CardInfo(None, None, exact=False)
     return _info(best, exact=False)
 
 
