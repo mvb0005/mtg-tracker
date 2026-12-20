@@ -26,8 +26,8 @@ fuzzy retries). A printing is pinned only when the cart leaves no doubt:
   card (a set that isn't cached is never fetched whole just to count).
 In both cases the printing must come in the line's finish. Anything else --
 no set, an unknown set name, several printings in the set -- keeps the card's
-name but leaves scryfall_id, set_code and collector_number NULL, for the
-printings queue.
+name but leaves scryfall_id, set_code and collector_number NULL: no printing
+chosen, so the card shows its default printing (mtgtracker/printings.py).
 """
 
 from __future__ import annotations
@@ -40,6 +40,7 @@ from datetime import date as date_type
 from mtgtracker import allocation, scryfall
 from mtgtracker.importers import cart_text
 from mtgtracker.money import format_cents, largest_remainder_split
+from mtgtracker.printings import PrintingError, check_pins, collector_numbers
 
 MAX_VENDOR = 120
 
@@ -92,7 +93,7 @@ class PlannedLine:
     scryfall_id: str | None
     set_code: str | None
     collector_number: str | None
-    reason: str | None  # why the printing is unpinned, or None when pinned
+    reason: str | None  # why no printing was chosen (the default is shown), or None when one was
     share_cents: int  # this line's share of tax + shipping
     cost_basis_cents: int
     copy_costs: tuple[int, ...]
@@ -139,19 +140,12 @@ class PurchaseSummary:
         parts = [f"{verb} {self.copies} card{'s' if self.copies != 1 else ''} on {self.lines} "
                  f"line{'s' if self.lines != 1 else ''} for {format_cents(self.total_cents)}."]
         if self.unpinned:
-            parts.append(f"{self.unpinned} need{'s' if self.unpinned == 1 else ''} a printing picked.")
+            parts.append(f"{self.unpinned} show{'s' if self.unpinned == 1 else ''} the default printing.")
         wanted = sum(w["copies"] for w in self.wanted_by)
         if wanted:
             parts.append(f"{wanted} match{'es' if wanted == 1 else ''} cards your decks want "
                          f"(nothing {'would be' if dry_run else 'was'} added to a deck).")
         return " ".join(parts)
-
-
-def _numbers(hint: str) -> list[str]:
-    """The collector number as printed, and without the zero padding stores
-    use ("0064" is Scryfall's "64")."""
-    stripped = hint.lstrip("0") or "0"
-    return [stripped] if stripped == hint else [stripped, hint]
 
 
 def _pin(
@@ -167,7 +161,7 @@ def _pin(
     names = scryfall._names(card)
     found: dict | None = None
     if line.collector_number:
-        for number in _numbers(line.collector_number):
+        for number in collector_numbers(line.collector_number):
             [hit] = scryfall.fetch_collection([{"set": code, "collector_number": number}])
             if hit is not None and scryfall._names(hit) & names:
                 found = hit
@@ -436,30 +430,16 @@ def pin_lots(
     the first one that fails. `replace` also corrects lots that already have a
     printing."""
     free = {row["id"]: row for row in _unpinned_lots(conn, transaction_id, pinned_too=replace)}
-    wanted = []
+    taken: set[int] = set()
     for pin in pins:
-        lot = free.pop(pin["lot_id"], None)
-        if lot is None:
+        if pin["lot_id"] not in free or pin["lot_id"] in taken:
             kind = "a" if replace else "an unpinned"
             raise PurchaseError(f"lot {pin['lot_id']} isn't {kind} card of this purchase")
-        wanted.append((pin, lot, pin["set"].strip().lower(), pin["collector_number"].strip()))
-    # One collection lookup for them all, then one more for the misses as the store padded them.
-    found_by: list[dict | None] = scryfall.fetch_collection(
-        [{"set": code, "collector_number": _numbers(n)[0]} for _, _, code, n in wanted]) if wanted else []
-    retry = [i for i, (_, _, _, n) in enumerate(wanted) if found_by[i] is None and len(_numbers(n)) > 1]
-    if retry:
-        hits = scryfall.fetch_collection(
-            [{"set": wanted[i][2], "collector_number": _numbers(wanted[i][3])[1]} for i in retry])
-        for i, hit in zip(retry, hits, strict=True):
-            found_by[i] = hit
-    checked = []
-    for (pin, lot, code, number), found in zip(wanted, found_by, strict=True):
-        if found is None or not scryfall._names(found) & scryfall.name_keys(lot["card_name"]):
-            raise PurchaseError(f"{code.upper()} #{number} isn't {lot['card_name']}")
-        finish = pin.get("finish") or lot["finish"]
-        if found.get("finishes") and finish not in found["finishes"]:
-            raise PurchaseError(f"{code.upper()} #{number} doesn't come in {finish}")
-        checked.append((lot, found, finish))
+        taken.add(pin["lot_id"])
+    try:
+        checked = check_pins(free, pins)
+    except PrintingError as exc:
+        raise PurchaseError(str(exc)) from exc
     for lot, found, finish in checked:
         _set_printing(conn, [lot["id"]], found, finish, replace=replace)
     return [{"lot_id": lot["id"], "card": lot["card_name"], "set_code": found["set"],

@@ -1,4 +1,4 @@
-"""Pinning unresolved lots to printings."""
+"""Choosing a printing for owned cards, and going back to the default."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import httpx
 
 from mtgtracker import printings, scryfall
-from mtgtracker.services import NotFoundError, ServiceError
+from mtgtracker.services import NotFoundError, ServiceError, translate_errors
 
 SET_CODE_RE = re.compile(r"^[a-z0-9]{2,8}$")
 
@@ -18,18 +18,19 @@ SET_CODE_RE = re.compile(r"^[a-z0-9]{2,8}$")
 @dataclass
 class Pinned:
     notice: str
-    next_lot_id: int | None  # the rest of the group still unresolved, if any
+    next_lot_id: int | None  # the rest of the group, left as it was, if any
 
 
 def assign(
     conn: sqlite3.Connection, lot_id: int, choice: str | None, quantities: Iterable[tuple[str, str]],
     *, commit: bool = True,
 ) -> Pinned:
-    """Pin lots in lot_id's group. `choice` is one "scryfall_id|finish" (one
-    copy); `quantities` are the form's ("qty|scryfall_id|finish", "n") pairs."""
+    """Set the printing of lots in lot_id's group. `choice` is one
+    "scryfall_id|finish" (one copy); `quantities` are the form's
+    ("qty|scryfall_id|finish", "n") pairs."""
     group = printings.group_for_lot(conn, lot_id)
     if group is None:
-        raise NotFoundError("No unresolved card with that id")
+        raise NotFoundError("No card with that id")
     assignments: list[tuple[str, str, int]] = []
     try:
         if choice:
@@ -45,6 +46,39 @@ def assign(
         raise ServiceError(message) from exc
     notice = f"Pinned {assigned} {group.card_name}."
     return Pinned(notice, group.lot_ids[assigned] if assigned < group.qty else None)
+
+
+def reset(conn: sqlite3.Connection, lot_id: int, *, commit: bool = True) -> str:
+    """Every copy in lot_id's group goes back to the default printing. Returns the notice."""
+    group = printings.group_for_lot(conn, lot_id)
+    if group is None:
+        raise NotFoundError("No card with that id")
+    try:
+        n = printings.reset(conn, lot_id, commit=commit)
+    except printings.PrintingError as exc:
+        raise ServiceError(str(exc)) from exc
+    return f"{n} {group.card_name} back to the default printing."
+
+
+def override(
+    conn: sqlite3.Connection, owner_id: int, *, pins: list[dict], defaults: list[int], commit: bool = True,
+) -> dict:
+    """The JSON API's override of single lots (printings.set_lots): `pins` set
+    a printing by set + collector number, `defaults` go back to the default.
+    Returns its result plus `changed` and the notice."""
+    try:
+        with translate_errors():
+            result = printings.set_lots(conn, owner_id, pins=pins, defaults=defaults, commit=commit)
+    except printings.PrintingError as exc:
+        raise ServiceError(str(exc)) from exc
+    parts = []
+    if result["pins"]:
+        n = len(result["pins"])
+        parts.append(f"Set the printing of {n} card{'s' if n != 1 else ''}.")
+    if result["defaults"]:
+        n = len(result["defaults"])
+        parts.append(f"{n} card{'s' if n != 1 else ''} back to the default printing.")
+    return {"changed": len(result["pins"]) + len(result["defaults"]), **result, "notice": " ".join(parts)}
 
 
 def fetch_set(set_code: str) -> str:
