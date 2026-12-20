@@ -87,7 +87,7 @@ def test_import_order_creates_transaction_and_seeds_both_precons(paths, tmp_path
     assert "Created transaction 1." in output
     assert "Seeded deck 'Foundations Commander Deck - Reign of Dragons' -> deck" in output
     assert "Seeded deck 'Foundations Commander Deck - Keen Engineering' -> deck" in output
-    assert "Needs your input" in output
+    assert "No printing chosen (the default is shown)" in output
     assert "ambiguous: Sol Ring (multiple printings in set) -> fdc#" in output
     assert "ambiguous: Arcane Signet" in output
 

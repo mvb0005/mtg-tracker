@@ -157,7 +157,7 @@ def test_import_never_guesses_a_printing(db_path, cache_dir, monkeypatch):
     assert summary.unpinned == 4
     assert summary.message() == (
         "Imported 5 cards (3 distinct) from a CSV export. 1 couldn't be found on Scryfall: Not A Real Card."
-        " 4 need a printing picked (the file didn't say which)."
+        " 4 show the default printing (the file didn't say which)."
     )
     rows = conn.execute(
         "SELECT card_name, scryfall_id, set_code, collector_number FROM lots"
@@ -172,10 +172,10 @@ def test_import_never_guesses_a_printing(db_path, cache_dir, monkeypatch):
     imported = {lot_id for (lot_id,) in conn.execute(
         "SELECT id FROM lots WHERE collection_import_id = ? AND scryfall_id IS NULL", (summary.import_id,)
     )}
-    queued = {i for g in printings.unresolved_groups(conn, 1)
+    listed = {i for g in printings.groups(conn, 1, show="default")
               for i in printings.group_for_lot(conn, g["lot_id"]).lot_ids}
     assert len(imported) == 4
-    assert imported <= queued  # every unpinned copy is in the printings queue
+    assert imported <= listed  # every copy with no printing is on the Printings page as "default"
     assert requests.count("/cards/named") == 1  # one fuzzy retry, for the one miss
     conn.close()
 

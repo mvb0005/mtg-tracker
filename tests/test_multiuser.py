@@ -177,6 +177,7 @@ def _routes(t):
         ("get", f"/printings/{mine}", {}),
         ("post", f"/printings/{mine}", {"choice": "x|nonfoil"}),
         ("post", f"/printings/{mine}/fetch-set", {"set_code": "fdc"}),
+        ("post", f"/printings/{mine}/default", {}),
         # Their own deck, but your card: taking it without a loan is refused.
         ("post", f"/decks/{t['friend_deck']}/changes", {"lot_id": str(mine)}),
         ("post", "/people", {"display_name": "Mallory"}),

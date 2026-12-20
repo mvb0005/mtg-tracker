@@ -542,7 +542,9 @@ def test_web_preview_then_record(client, shop, db_path):
     preview = client.post("/purchases/preview", data=FORM)
     assert preview.status_code == 200
     text = preview.text
-    assert "needs printing" in text
+    assert "needs printing" not in text
+    assert "Need a printing" not in text
+    assert "default printing" in text
     assert "$1.30" in text
     assert "Record this purchase" in text
     assert re.search(r"The lines add up to \$1\.20", text)
@@ -609,7 +611,7 @@ def test_cli_dry_run_then_record(db_path, shop, tmp_path, monkeypatch):
     runner = CliRunner()
     dry = runner.invoke(cli_app, [*args, "--dry-run"])
     assert dry.exit_code == 0, dry.output
-    assert "Would record 3 cards on 2 lines, $1.30 (3 need a printing)" in dry.output
+    assert "Would record 3 cards on 2 lines, $1.30 (3 on the default printing)" in dry.output
     assert rows_of(db_path, "SELECT COUNT(*) FROM transactions WHERE source = 'manual'") == 0
     done = runner.invoke(cli_app, args)
     assert done.exit_code == 0, done.output
@@ -647,7 +649,7 @@ def test_api_the_cart_again_with_sets_pins_a_recorded_purchase(world, shop):
     before = snapshot(world)
     dry = client.post(f"{API}/purchases/{pid}/printings?dry_run=1", json=again)
     assert dry.status_code == 200, dry.text
-    assert dry.json()["notice"] == "Would pin 1 card; 2 still need a printing."
+    assert dry.json()["notice"] == "Would pin 1 card; 2 show the default printing."
     assert snapshot(world) == before
     done = client.post(f"{API}/purchases/{pid}/printings", json=again).json()
     assert (done["pinned"], done["unpinned"]) == (1, 2)

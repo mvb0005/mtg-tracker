@@ -31,9 +31,10 @@ def test_dashboard_shows_totals_and_decks(client, db_path):
     assert str(card_count) in resp.text
     assert "Reign of Dragons" in resp.text
     assert "Keen Engineering" in resp.text
-    # Sol Ring / Arcane Signet have two fdc printings -- flagged for the user.
-    assert "Needs your input" in resp.text
-    assert "Sol Ring" in resp.text
+    # Sol Ring / Arcane Signet have two fdc printings and none chosen: they show
+    # the default, and the overview no longer asks for anything.
+    assert "Needs your input" not in resp.text
+    assert "Pick printings" not in resp.text
 
 
 def test_transaction_detail_reconciles(client, db_path):
@@ -77,7 +78,7 @@ def test_deck_detail_groups_basics_and_shows_assembly(client, db_path):
     assert "1 pull from other decks" in html  # the assembly summary links to the Assemble page
     assert f'href="/decks/{keen}/assemble"' in html
     assert "Blue Pile" in html  # where the borrowed Counterspell is now
-    assert "needs printing" in html
+    assert "needs printing" not in html  # no printing chosen is not a to-do
 
     resp = client.get(f"/decks/{new_deck}")
     assert resp.status_code == 200
@@ -127,11 +128,13 @@ def _scryfall_id(card_name: str, number: str) -> str:
     return next(c["id"] for c in printings.find_printings(card_name) if c["collector_number"] == number)
 
 
-def test_printings_queue_and_resolve_page_render(client, db_path):
+def test_printings_list_and_card_page_render(client, db_path):
     resp = client.get("/printings")
     assert resp.status_code == 200
     assert "Sol Ring" in resp.text
     assert "Basic lands" in resp.text
+    assert "Nothing here needs doing" in resp.text
+    assert "Needs your input" not in resp.text
 
     lot = _unresolved_lot(db_path, "Sol Ring", "Keen Engineering")
     resp = client.get(f"/printings/{lot}")
@@ -154,7 +157,10 @@ def test_resolve_single_card_via_form(client, db_path):
     row = conn.execute("SELECT set_code, collector_number FROM lots WHERE id = ?", (lot,)).fetchone()
     conn.close()
     assert tuple(row) == ("fdc", "286")
-    assert client.get(f"/printings/{lot}").status_code == 404  # no longer unresolved
+    again = client.get(f"/printings/{lot}")  # a chosen printing can be changed again
+    assert again.status_code == 200
+    assert "Printing chosen: <strong>FDC #286</strong>" in again.text
+    assert "Use the default printing" in again.text
     assert "Pinned 1 Sol Ring." in client.get(resp.headers["location"]).text
 
 
@@ -168,7 +174,7 @@ def test_invalid_assignment_is_400_and_writes_nothing(client, db_path):
 
     resp = client.post(f"/printings/{lot}", data={f"qty|{promo}|foil": "5"})
     assert resp.status_code == 400
-    assert "only 1 are unresolved" in resp.text
+    assert "only 1 is here" in resp.text
 
     resp = client.post(f"/printings/{lot}", data={f"qty|{promo}|foil": "lots"})
     assert resp.status_code == 400
@@ -284,10 +290,14 @@ def test_deck_grid_shows_images_sections_and_likely_printings(client, db_path, c
     assert '<div class="tile-placeholder"><span>Island</span></div>' in html
     assert '<span class="tile-qty">34\N{MULTIPLICATION SIGN}</span>' in html
     assert "<h3>Lands" in html
-    # Unpinned non-basics get an actionable flag; basics don't.
-    # Sol Ring + Arcane Signet need a printing: on deck pages that's the corner mark, not a label.
-    assert html.count('class="tile-own needs-printing') == 2
+    # Sol Ring + Arcane Signet have no printing chosen: they carry the plain
+    # ownership mark like any other card, and the panel offers "Change".
+    assert "needs-printing" not in html
+    assert "needs printing" not in html
     assert 'class="tile-flag"' not in html
+    sol = next(p for p in _panel_payloads(html) if p["name"] == "Sol Ring")
+    assert (sol["printing"], sol["printing_default"]) == ("FDC #286", True)
+    assert re.fullmatch(r"/printings/\d+", sol["printing_url"])
     assert "<span class=\"subtle\">FDC #" not in html  # printing lives in the hover panel
 
 
@@ -445,7 +455,8 @@ def test_card_panel_data_on_tiles_and_rows(client, db_path, cache_dir):
         sol = next(p for p in payloads if p["name"] == "Sol Ring")
         assert sol["faces"] == [{"name": "Sol Ring", "mana_cost": "{1}", "type_line": "Artifact",
                                  "oracle_text": "{T}: Add {C}{C}.", "stats": None}], url
-        assert sol["printing"] is None  # not pinned yet
+        assert sol["printing"] == "FDC #286"  # none chosen: the default printing
+        assert sol["printing_default"] is True
         assert sol["exact"] is False
         assert sol["cost"].startswith("$")
         # Deck pages: this deck. Cards page: both decks' copies merged into one row.
@@ -525,7 +536,7 @@ def test_cards_page_collapses_copies_across_decks(client, db_path):
     sol = by_name["Sol Ring"]
     assert sol["qty"] == 2
     assert sol["where"] == "Keen Engineering, Reign of Dragons"
-    assert sol["printing"] is None  # neither copy pinned yet
+    assert (sol["printing"], sol["printing_default"]) == ("FDC #286", True)  # neither chosen: the default
     assert by_name["Island"]["qty"] == 34
     assert sum(row["qty"] for row in rows) == 200
 
@@ -540,7 +551,7 @@ def test_cards_page_collapses_copies_across_decks(client, db_path):
     assert "Showing 100 of 200 cards" in html
 
 
-def test_collapsed_printing_summary_and_needs_printing_link(client, db_path, cache_dir):
+def test_collapsed_printing_summary_and_change_link(client, db_path, cache_dir):
     conn = db.connect(db_path)
     keen_sol = _unresolved_lot(db_path, "Sol Ring", "Keen Engineering")
     reign_sol = _unresolved_lot(db_path, "Sol Ring", "Reign of Dragons")
@@ -549,9 +560,10 @@ def test_collapsed_printing_summary_and_needs_printing_link(client, db_path, cac
 
     html = client.get("/cards", params={"q": "sol ring", "view": "list"}).text
     [sol] = [json.loads(raw) for raw in re.findall(r"data-card='([^']*)'", html)]
-    assert sol["printing"] == "FDC #286 + 1 not picked"
-    # "needs printing" links to the copy that still needs it.
-    assert f'href="/printings/{reign_sol}"' in html
+    assert sol["printing"] == "FDC #286 + 1 on the default"
+    assert sol["printing_default"] is False
+    assert sol["printing_url"] == f"/printings/{reign_sol}"  # "Change" in the panel
+    assert "needs printing" not in html
 
 
 def test_filters_and_sorting(client, db_path, cache_dir):

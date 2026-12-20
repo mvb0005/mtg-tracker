@@ -66,9 +66,9 @@ def test_find_printings_skips_digital_and_matches_card_faces(cache_dir):
     assert dfc["image"] == "https://img/front"
 
 
-def test_unresolved_groups_list_nonbasics_first(db_path, cache_dir):
+def test_default_groups_list_nonbasics_first(db_path, cache_dir):
     conn = _conn(db_path)
-    groups = printings.unresolved_groups(conn, 1)
+    groups = printings.groups(conn, 1, show="default")
     names = [(g["card_name"], g["qty"], g["is_basic"]) for g in groups]
     assert names[:4] == [
         ("Arcane Signet", 1, 0), ("Arcane Signet", 1, 0), ("Sol Ring", 1, 0), ("Sol Ring", 1, 0),
@@ -91,7 +91,8 @@ def test_assign_single_pins_lot_and_records_scryfall_card(db_path, cache_dir):
     assert json.loads(cached["finishes"]) == ["nonfoil", "foil"]
     # The other deck's Sol Ring is untouched.
     assert _group_lot(conn, "Sol Ring", "Reign of Dragons") is not None
-    assert printings.group_for_lot(conn, lot) is None
+    group = printings.group_for_lot(conn, lot)  # still addressable, now with its printing
+    assert (group.chosen, group.set_code, group.collector_number) == (True, "fdc", "286")
 
 
 def test_assign_foil_only_printing_changes_finish(db_path, cache_dir):
@@ -108,7 +109,7 @@ def test_assign_foil_only_printing_changes_finish(db_path, cache_dir):
     [
         ("2", "nonfoil", 1, "doesn't come in nonfoil"),
         ("286", "etched", 1, "doesn't come in etched"),
-        ("286", "nonfoil", 2, "only 1 are unresolved"),
+        ("286", "nonfoil", 2, "only 1 is here"),
         ("286", "nonfoil", -1, "negative"),
         ("286", "nonfoil", 0, "nothing selected"),
     ],
@@ -131,11 +132,20 @@ def test_assign_rejects_printing_of_another_card(db_path, cache_dir):
         printings.assign(conn, lot, [(signet["id"], "nonfoil", 1)])
 
 
-def test_assign_rejects_resolved_lot(db_path, cache_dir):
+def test_assign_changes_a_printing_that_was_already_chosen(db_path, cache_dir):
     conn = _conn(db_path)
-    resolved = conn.execute("SELECT id FROM lots WHERE scryfall_id IS NOT NULL").fetchone()[0]
-    with pytest.raises(printings.PrintingError, match="already resolved"):
-        printings.assign(conn, resolved, [("x", "nonfoil", 1)])
+    lot = _group_lot(conn, "Sol Ring", "Keen Engineering")
+    printings.assign(conn, lot, [(_printing("Sol Ring", "286")["id"], "nonfoil", 1)])
+    promo = _printing("Sol Ring", "2")  # foil only
+
+    assert printings.assign(conn, lot, [(promo["id"], "foil", 1)]) == 1
+    row = conn.execute("SELECT set_code, collector_number, finish FROM lots WHERE id = ?", (lot,)).fetchone()
+    assert tuple(row) == ("fdc", "2", "foil")
+
+    with pytest.raises(printings.PrintingError, match="isn't a known printing"):
+        printings.assign(conn, lot, [("x", "foil", 1)])
+    with pytest.raises(printings.PrintingError, match="doesn't exist"):
+        printings.assign(conn, 10**9, [(promo["id"], "foil", 1)])
 
 
 def test_basics_split_across_arts_in_lot_order(db_path, cache_dir):
