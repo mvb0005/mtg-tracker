@@ -11,8 +11,16 @@
 </p>
 {% include "_flash.html" %}
 
-<p>Check the bottom-left corner of the physical card{{ "s" if group.qty > 1 }} for the set code and collector number, then pick the matching printing and finish.
-{% if group.qty > 1 %}If the copies differ (e.g. several land arts), split the count between printings. You can leave some for later.{% endif %}</p>
+{% if group.chosen %}
+<form method="post" action="/printings/{{ group.lot_ids[0] }}/default">
+  <p>Printing chosen: <strong>{{ group.set_code | upper }} #{{ group.collector_number }}</strong>{% if shown.set_name %} · {{ shown.set_name }}{% endif %}.
+  <button type="submit">Use the default printing</button></p>
+</form>
+<p class="subtle">Pick another below to change it{% if default %}; the default is {{ default.set | upper }} #{{ default.collector_number }}{% endif %}.</p>
+{% else %}
+<p>Shown as the default printing{% if shown.printing %}, <strong>{{ shown.printing }}</strong>{% if shown.set_name %} · {{ shown.set_name }}{% endif %}{% endif %}. That's fine to leave. To show the one you have, find the set code and collector number in the bottom-left corner of the card and pick it below.</p>
+{% endif %}
+{% if group.qty > 1 %}<p class="subtle">If the copies differ (e.g. several land arts), split the count between printings. Copies you give no printing stay as they are.</p>{% endif %}
 
 {% if candidates %}
 <form method="post" action="/printings/{{ group.lot_ids[0] }}">
@@ -25,6 +33,8 @@
         <div class="subtle">{{ c.set_name or "" }}{% if c.released_at %} · {{ c.released_at[:4] }}{% endif %}</div>
         {% if c.artist %}<div class="subtle">Art: {{ c.artist }}</div>{% endif %}
         <div class="printing-tags">
+          {% if c.id == group.scryfall_id %}<span class="tag ok">chosen</span>{% endif %}
+          {% if default and c.id == default.id %}<span class="tag">default</span>{% endif %}
           {% if c.rarity %}<span class="tag">{{ c.rarity }}</span>{% endif %}
           {% if c.full_art %}<span class="tag">full art</span>{% endif %}
           {% for p in c.promo_types %}<span class="tag">{{ p }}</span>{% endfor %}
@@ -34,7 +44,7 @@
           {% set value = c.id ~ "|" ~ finish %}
           <label class="option{% if finish == group.finish %} match{% endif %}">
             {% if group.qty == 1 %}
-              <input type="radio" name="choice" value="{{ value }}" required>
+              <input type="radio" name="choice" value="{{ value }}" required{% if c.id == group.scryfall_id and finish == group.finish %} checked{% endif %}>
             {% else %}
               <input type="number" name="qty|{{ value }}" min="0" max="{{ group.qty }}" inputmode="numeric" placeholder="0">
             {% endif %}
@@ -59,4 +69,9 @@
   <button type="submit">Look up set</button>
 </form>
 <p class="subtle">Fetches that set's printings from Scryfall once and caches them locally. Already cached: {{ cached_sets | map("upper") | join(", ") or "none" }}.</p>
+
+{% if others %}
+<h2>Your other copies</h2>
+{% with rows = others %}{% include "_printing_groups.html" %}{% endwith %}
+{% endif %}
 {% endblock %}
