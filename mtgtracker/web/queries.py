@@ -10,12 +10,13 @@ from __future__ import annotations
 import sqlite3
 from collections import Counter
 
-from mtgtracker import assembly, cardinfo, scryfall
+from mtgtracker import assembly, cardinfo, decktags, scryfall
 from mtgtracker.printings import BASIC_LAND_NAMES
 from mtgtracker.web.breakdown import deck_breakdown
 from mtgtracker.web.filters import CardFilters
 
 COMMANDER_SECTION = "Commander"
+UNTAGGED_SECTION = "Untagged"
 _BASICS_SQL = ", ".join("?" for _ in BASIC_LAND_NAMES)
 
 
@@ -197,8 +198,11 @@ def get_deck(
     ))
     # Who else owns each card (never the deck's owner or the viewer).
     friend_copies = FriendCopies(conn, {deck["owner_id"], viewer_id} - {None})
+    # The deck's own labels per card name: every copy of a card shares them.
+    card_tags = decktags.for_deck(conn, deck_id)
     for g in owned + wanted:
         g["friends"] = friend_copies(g["card_name"])
+        g["tags"] = card_tags.get(decktags.card_key(g["card_name"]), [])
     # What assembling would do: the same plan that the Assemble page and the
     # shopping export use, so "to buy" is wants minus free copies and friends'.
     assembly_plan = assembly.plan(conn, deck_id, exclude_friends={viewer_id} - {None})
@@ -215,10 +219,23 @@ def get_deck(
         key=lambda g: (g["card_name"] != commander, filters.sort_key(g)),
     )
 
+    # Sections: by card type, or by tag. By tag, a card sits under each of
+    # its tags (so it can show more than once), cards with none go last under
+    # "Untagged", and the commander keeps its own section as well.
+    by_tag = filters.group == "tag"
+    tags_on_list = sorted({tag for g in groups for tag in g["tags"]})
     sections: dict[str, list[dict]] = {}
     for group in shown:
-        label = COMMANDER_SECTION if group["card_name"] == commander else group["category"]
-        sections.setdefault(label, []).append(group)
+        is_commander = group["card_name"] == commander
+        if is_commander:
+            sections.setdefault(COMMANDER_SECTION, []).append(group)
+        if by_tag:
+            for tag in group["tags"] or ([] if is_commander else [UNTAGGED_SECTION]):
+                # A tag can't be "untagged" (decktags), so the keys never collide.
+                sections.setdefault(tag, []).append(group)
+        elif not is_commander:
+            sections.setdefault(group["category"], []).append(group)
+    order = [*tags_on_list, UNTAGGED_SECTION] if by_tag else list(cardinfo.SECTION_ORDER)
 
     list_cost = conn.execute(
         "SELECT COALESCE(SUM(lots.allocated_cost_cents), 0) FROM deck_cards"
@@ -231,9 +248,10 @@ def get_deck(
         "groups": groups,
         "sections": [
             (label, sections[label], sum(g["qty"] for g in sections[label]))
-            for label in [COMMANDER_SECTION, *cardinfo.SECTION_ORDER]
+            for label in [COMMANDER_SECTION, *order]
             if label in sections
         ],
+        "tag_options": {**{tag: tag for tag in tags_on_list}, decktags.UNTAGGED: UNTAGGED_SECTION},
         "shown_count": sum(g["qty"] for g in shown),
         "facets": filters.facet_counts(groups),
         "breakdown": deck_breakdown(groups, cardinfo.deck_identity(groups, commander)),

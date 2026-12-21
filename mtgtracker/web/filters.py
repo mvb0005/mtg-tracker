@@ -13,6 +13,10 @@ Unknown values are dropped.
   both Artifacts and Creatures (display sections still use one type each).
 - mv: mana value 0-6, or 7+.
 - deck: a deck id, or "none" for cards in no deck (cards page only).
+- tag: one of the deck's own card tags, or "untagged" (deck pages only).
+
+`group` (deck pages only) picks the sections: by card type (the default) or
+by tag, where a card with several tags is listed under each.
 
 Facet counts follow the usual shop convention: each option's count is how
 many cards you'd see with that option ticked, given every *other* facet's
@@ -25,6 +29,7 @@ from dataclasses import dataclass, fields
 from urllib.parse import quote, urlencode
 
 from mtgtracker import cardinfo
+from mtgtracker.decktags import UNTAGGED
 
 SORTS = {
     "mv": "Mana value: high to low",
@@ -49,8 +54,11 @@ MANA_VALUES = {**{str(v): str(v) for v in range(7)}, "7+": "7+"}
 COLOR_MODES = {"any": "Any", "all": "All"}
 DEFAULT_COLOR_MODE = "any"
 
+GROUPS = {"type": "Type", "tag": "Tag"}
+DEFAULT_GROUP = "type"
+
 NO_DECK = "none"
-FACETS = ("color", "type", "mv", "deck")
+FACETS = ("color", "type", "mv", "deck", "tag")
 
 
 def _mv_bucket(cmc: float | None) -> str | None:
@@ -80,6 +88,11 @@ def _deck_key(row: dict) -> str:
     return NO_DECK if current is None else str(current)
 
 
+def _tag_keys(row: dict) -> set[str]:
+    """Tag facet options a card satisfies: its tags, or "untagged"."""
+    return set(row.get("tags") or ()) or {UNTAGGED}
+
+
 def _keep(values: list[str] | tuple[str, ...], allowed) -> tuple[str, ...]:
     seen = []
     for value in values:
@@ -96,15 +109,20 @@ class CardFilters:
     type: tuple[str, ...] = ()
     mv: tuple[str, ...] = ()
     deck: tuple[str, ...] = ()  # cards page only
+    tag: tuple[str, ...] = ()  # deck pages only
+    group: str = DEFAULT_GROUP  # deck pages only
 
     @classmethod
     def parse(
         cls, sort: str = "", color=(), type=(), mv=(), deck=(), deck_ids: set[int] | None = None,
-        color_mode: str = "",
+        color_mode: str = "", tag=(), tags=(), group: str = "",
     ) -> CardFilters:
+        """`tags` are the deck's tags: a `tag` value outside them is dropped."""
         allowed_decks = {NO_DECK, *(str(d) for d in (deck_ids or ()))}
         return cls(
             sort=sort if sort in SORTS else DEFAULT_SORT,
+            group=group if group in GROUPS else DEFAULT_GROUP,
+            tag=_keep(tag, {UNTAGGED, *tags}),
             color_mode=color_mode if color_mode in COLOR_MODES else DEFAULT_COLOR_MODE,
             color=_keep(color, COLORS),
             type=_keep(type, cardinfo.SECTION_ORDER),
@@ -128,14 +146,16 @@ class CardFilters:
             values["sort"] = [self.sort]
         if self.color_mode != DEFAULT_COLOR_MODE:
             values["color_mode"] = [self.color_mode]
+        if self.group != DEFAULT_GROUP:
+            values["group"] = [self.group]
         for facet in FACETS:
             if getattr(self, facet):
                 values[facet] = list(getattr(self, facet))
         return values
 
     def cleared(self) -> CardFilters:
-        """Same sort and color mode, no filters."""
-        return CardFilters(sort=self.sort, color_mode=self.color_mode)
+        """Same sort, grouping and color mode, no filters."""
+        return CardFilters(sort=self.sort, color_mode=self.color_mode, group=self.group)
 
     def href(self, path: str, **extra: str | None) -> str:
         """path plus these filters and any extra params (e.g. q, view)."""
@@ -157,6 +177,8 @@ class CardFilters:
             return _mv_bucket(row["art"].cmc) in selected
         if facet == "deck":
             return _deck_key(row) in selected
+        if facet == "tag":
+            return bool(_tag_keys(row) & set(selected))
         raise ValueError(facet)
 
     def matches(self, row: dict, *, ignore: str | None = None) -> bool:
@@ -181,6 +203,8 @@ class CardFilters:
                 elif facet == "mv":
                     bucket = _mv_bucket(row["art"].cmc)
                     keys = {bucket} if bucket else set()
+                elif facet == "tag":
+                    keys = _tag_keys(row)
                 else:
                     keys = {_deck_key(row)}
                 for key in keys:
@@ -201,4 +225,4 @@ class CardFilters:
         return sorted((row for row in rows if self.matches(row)), key=self.sort_key)
 
 
-assert {f.name for f in fields(CardFilters)} == {"sort", "color_mode", *FACETS}
+assert {f.name for f in fields(CardFilters)} == {"sort", "color_mode", "group", *FACETS}

@@ -95,9 +95,12 @@
 <p class="empty">This deck's list is empty.</p>
 {% else %}
 <div class="catalog">
-  {{ cards.facet_sidebar("/decks/" ~ deck.id, filters, view, facets) }}
+  {{ cards.facet_sidebar("/decks/" ~ deck.id, filters, view, facets, tag_options=tag_options) }}
   <div class="results">
-    {{ cards.results_bar(filters, view, shown_count, list_count, filters.href("/decks/" ~ deck.id), filters.href("/decks/" ~ deck.id, view="list")) }}
+    {{ cards.results_bar(filters, view, shown_count, list_count, filters.href("/decks/" ~ deck.id), filters.href("/decks/" ~ deck.id, view="list"), grouped=true) }}
+    {% if filters.group == "tag" and tag_options | length == 1 %}
+    <p class="subtle">No card in this deck has a tag yet.{% if can_edit %} Tags are set through the API (<code>POST /api/v1/decks/{{ deck.id }}/tags</code>), for example by the deckbuilding skill's <code>tags.py</code>.{% endif %}</p>
+    {% endif %}
     {% if not sections %}
     <p class="empty">No cards in this deck match these filters.</p>
     {% elif view == "list" %}

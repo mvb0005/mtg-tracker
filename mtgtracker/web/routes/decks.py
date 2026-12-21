@@ -7,7 +7,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
-from mtgtracker import assembly, commanders, deckmods, suggestions, users
+from mtgtracker import assembly, commanders, deckmods, decktags, suggestions, users
 from mtgtracker.play import card_stats
 from mtgtracker.services import ServiceError
 from mtgtracker.services import decks as deck_service
@@ -42,11 +42,12 @@ async def deck_new(request: Request, conn: sqlite3.Connection = Depends(get_conn
 def deck_detail(
     deck_id: int, request: Request, view: str = "", notice: str = "", error: str = "", pl: str = "",
     sort: str = "", color: list[str] = Query([]), color_mode: str = "", type: list[str] = Query([]),
-    mv: list[str] = Query([]),
+    mv: list[str] = Query([]), tag: list[str] = Query([]), group: str = "",
     conn: sqlite3.Connection = Depends(get_conn),
 ):
     card_filters = filters.CardFilters.parse(
-        sort=sort, color=color, color_mode=color_mode, type=type, mv=mv
+        sort=sort, color=color, color_mode=color_mode, type=type, mv=mv, group=group,
+        tag=tag, tags=decktags.counts(conn, deck_id),
     )
     user = me(request)
     detail = queries.get_deck(conn, deck_id, card_filters, viewer_id=user.id)

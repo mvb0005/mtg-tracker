@@ -219,6 +219,8 @@
       card.friends && card.friends.length
         ? row(card.wanted ? "Borrow from" : "Friends have", friendList(card.friends, card.name || ""))
         : null,
+      // The deck's own labels for this card (deck pages only).
+      card.tags && card.tags.length ? row(card.tags.length > 1 ? "Tags" : "Tag", card.tags.join(", ")) : null,
       row("Cost basis", card.cost),
       row("Rarity", card.rarity && card.rarity[0].toUpperCase() + card.rarity.slice(1)),
       row("Artist", card.artist),

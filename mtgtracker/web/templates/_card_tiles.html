@@ -41,6 +41,7 @@
   "decks": c.decks if c.decks is defined else [],
   "cost": c.cost_cents | money,
   "friends": c.friends if c.friends is defined else [],
+  "tags": c.tags if c.tags is defined else [],
   "record": c.record if c.record is defined and c.record else none,
 } | tojson }}
 {%- endmacro %}
@@ -160,7 +161,7 @@
 </fieldset>
 {% endmacro %}
 
-{% macro facet_sidebar(action, filters, view, facets, q=none, deck_options=none) %}
+{% macro facet_sidebar(action, filters, view, facets, q=none, deck_options=none, tag_options=none) %}
 {#- Shop-style sidebar. A GET form: without JS the Apply button submits it;
     filters.js submits on every change and drops empty params. On narrow
     screens the sidebar is a "Filters" disclosure, folded by default. The Sort select
@@ -176,6 +177,8 @@
     {{ facet("type", "Type", type_options, filters.type, facets.type) }}
     {{ facet("mv", "Mana value", mana_values, filters.mv, facets.mv) }}
     {% if deck_options is not none %}{{ facet("deck", "Deck", deck_options, filters.deck, facets.deck) }}{% endif %}
+    {#- Deck pages: the deck's own tags, once any card has one. -#}
+    {% if tag_options is not none and tag_options | length > 1 %}{{ facet("tag", "Tag", tag_options, filters.tag, facets.tag) }}{% endif %}
     <div class="facet-actions">
       <button type="submit" class="filter-apply">Apply</button>
       {% if filters.active or q %}<a href="{{ filters.cleared().href(action, view=('list' if view == 'list' else none)) }}">Clear all</a>{% endif %}
@@ -189,11 +192,18 @@
 <script src="{{ url_for('static', path='filters.js') }}?v={{ static_version('filters.js') }}" defer></script>
 {% endmacro %}
 
-{% macro results_bar(filters, view, shown, total, images_url, list_url, q=none) %}
+{% macro results_bar(filters, view, shown, total, images_url, list_url, q=none, grouped=false) %}
 <div class="results-bar">
   <span class="subtle">
     {%- if filters.active or q %}Showing {{ shown }} of {{ total }} cards{% else %}{{ total }} card{{ "s" if total != 1 }}{% endif -%}
   </span>
+  {% if grouped %}
+  <label class="results-sort">Group
+    <select name="group" form="facet-form">
+      {% for key, label in groupings.items() %}<option value="{{ key }}"{% if filters.group == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </label>
+  {% endif %}
   <label class="results-sort">Sort
     <select name="sort" form="facet-form">
       {% for key, label in sorts.items() if can_edit or key != "cost" %}<option value="{{ key }}"{% if filters.sort == key %} selected{% endif %}>{{ label }}</option>{% endfor %}

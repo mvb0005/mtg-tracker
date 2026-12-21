@@ -199,6 +199,7 @@ templates.env.globals["static_version"] = static_version
 templates.env.globals["discord_static_version"] = discord_routes.asset_version
 templates.env.globals["basic_names"] = BASIC_LAND_NAMES
 templates.env.globals["sorts"] = filters.SORTS
+templates.env.globals["groupings"] = filters.GROUPS
 templates.env.globals["colors"] = filters.COLORS
 templates.env.globals["type_labels"] = SECTION_ORDER
 templates.env.globals["type_options"] = {label: label for label in SECTION_ORDER}
