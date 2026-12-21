@@ -28,9 +28,19 @@ VENDORED = ("scryfall.py", "money.py", "importers/decklist_text.py")
 _STAMP = (2026, 1, 1, 0, 0, 0)  # fixed timestamps: the same files make the same zip
 
 
+def _lf(data: bytes) -> bytes:
+    """Unix line endings, whatever the checkout has (a Windows clone can hold
+    either), so the skill and its hashes are the same from every build."""
+    return data.replace(b"\r\n", b"\n")
+
+
 def files(env_text: str | None = None) -> list[tuple[str, bytes]]:
     """(path inside the zip, content) for everything that goes in, plus
     mtg-deckbuilding/.env when `env_text` is given."""
+    return [(name, data if name.endswith("/.env") else _lf(data)) for name, data in _files(env_text)]
+
+
+def _files(env_text: str | None) -> list[tuple[str, bytes]]:
     if not (SKILL_DIR / "SKILL.md").is_file():
         raise FileNotFoundError(f"the skill isn't at {SKILL_DIR}")
     out = [(f"{NAME}/SKILL.md", (SKILL_DIR / "SKILL.md").read_bytes()),

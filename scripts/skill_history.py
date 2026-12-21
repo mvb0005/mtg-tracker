@@ -60,7 +60,8 @@ def main() -> None:
             shown = subprocess.run(["git", "-C", str(REPO), "show", f"{commit}:{source}"],
                                    capture_output=True)
             if shown.returncode == 0:  # not the commit that deleted it
-                found[hashlib.sha256(shown.stdout).hexdigest()] = shown.stdout.decode()
+                text = shown.stdout.replace(b"\r\n", b"\n")
+                found[hashlib.sha256(text).hexdigest()] = text.decode()
     OUT.write_text(json.dumps({p: dict(sorted(h.items())) for p, h in sorted(history.items())},
                               indent=1, ensure_ascii=False) + "\n")
     total = sum(len(h) for h in history.values())

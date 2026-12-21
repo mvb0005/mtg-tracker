@@ -74,9 +74,19 @@ def safe_path(rel: str) -> PurePosixPath:
     return path
 
 
+def _lf(data: bytes) -> bytes:
+    """Unix line endings. The site's skill has them; a copy unpacked or
+    checked out on Windows may not, and that alone is not an edit."""
+    return data.replace(b"\r\n", b"\n")
+
+
+def _hash(data: bytes) -> str:
+    return hashlib.sha256(_lf(data)).hexdigest()
+
+
 def _sha(path: Path) -> str | None:
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
+        return _hash(path.read_bytes())
     except OSError:
         return None
 
@@ -186,7 +196,7 @@ class Git:
         with tempfile.TemporaryDirectory() as tmp:
             index = Path(tmp) / "index"
             for rel, data in sorted(files.items()):
-                blob = self.out("hash-object", "-w", "--stdin", data=data)
+                blob = self.out("hash-object", "-w", "--stdin", data=_lf(data))
                 self("update-index", "--add", "--cacheinfo", f"100644,{blob},{rel}", index=index)
             if not files:
                 self("read-tree", "--empty", index=index)
@@ -238,7 +248,7 @@ def closest_version(mine: bytes, versions: list[dict]) -> bytes | None:
     """Of the versions the site shipped of a file, the one most like the
     person's edited copy: the best guess at what their edit started from."""
     try:
-        lines = mine.decode().splitlines()
+        lines = _lf(mine).decode().splitlines()
     except UnicodeDecodeError:
         return None
     best, best_ratio = None, 0.0
@@ -259,7 +269,7 @@ def base_files(mine: dict[str, bytes], manifest: dict) -> dict[str, bytes]:
     for rel, data in mine.items():
         if rel not in earlier:
             continue
-        if hashlib.sha256(data).hexdigest() in earlier[rel]:
+        if _hash(data) in earlier[rel]:
             base[rel] = data
             continue
         try:
@@ -290,6 +300,10 @@ def merge(skill_dir: Path, manifest: dict, files: dict[str, bytes]) -> dict:
     version = manifest["version"]
     if not (skill_dir / ".git").exists():
         git("init", "-q", "-b", "main")
+        # Line endings are not edits: store Unix ones, whatever the files on disk have.
+        attributes = skill_dir / ".git" / "info" / "attributes"
+        attributes.parent.mkdir(parents=True, exist_ok=True)
+        attributes.write_text("* text=auto\n")
     exclude = skill_dir / ".git" / "info" / "exclude"
     exclude.parent.mkdir(parents=True, exist_ok=True)
     if EXCLUDE not in (exclude.read_text() if exclude.exists() else ""):
@@ -356,7 +370,8 @@ def parent_repo(skill_dir: Path) -> str | None:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     done = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=skill_dir, env=env,
                           capture_output=True)
-    return done.stdout.decode().strip() or None if done.returncode == 0 else None
+    top = done.stdout.decode().strip() if done.returncode == 0 else ""
+    return str(Path(top)) if top else None
 
 
 def already_merged(skill_dir: Path, version: str) -> bool:

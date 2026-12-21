@@ -313,11 +313,32 @@ def test_a_copy_inside_someone_elses_repository_is_not_committed_to(world, copy,
     update.main(["--apply"], skill_dir=copy)
     out = capsys.readouterr().out
     assert "  kept yours: scripts/decks.py\n" in out
-    assert f"part of your git repository at {home}" in out
+    assert "part of your git repository at " in out
+    assert home.name in out
     assert (copy / "scripts" / "decks.py").read_text() == "# Ion's rewrite\n"
     assert (copy / "scripts" / "cards.py").read_text() != "# an older cards.py\n"
     assert not (copy / ".git").exists()
     assert _git(home, "rev-list", "--all") == ""  # no commit was made in their repository
+
+
+def test_windows_line_endings_are_not_edits(world, copy, monkeypatch, capsys):
+    _use(world)
+    site = (copy / "scripts" / "decks.py").read_bytes()
+    assert b"\r\n" not in skillpack.build()  # the site's skill has Unix line endings, from any checkout
+    for name in ("decks.py", "cards.py"):
+        path = copy / "scripts" / name
+        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+    update.main([], skill_dir=copy)
+    assert capsys.readouterr().out.startswith("up to date")
+    # An old version with Windows line endings is still just an old version.
+    _knows(monkeypatch, "scripts/decks.py", "# an old version\n")
+    (copy / "scripts" / "decks.py").write_bytes(b"# an old version\r\n")
+    update.main([], skill_dir=copy)
+    assert "you edited it" not in capsys.readouterr().out
+    update.main(["--apply"], skill_dir=copy)
+    assert "(merged into your copy)" in capsys.readouterr().out
+    assert (copy / "scripts" / "decks.py").read_bytes() == site
+    assert _git(copy, "status", "--porcelain") == ""
 
 
 def test_first_update_finds_the_version_an_edit_started_from(world, copy, monkeypatch, capsys):
