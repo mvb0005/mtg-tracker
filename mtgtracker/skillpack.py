@@ -55,14 +55,19 @@ def manifest() -> list[dict]:
              "size": len(data)} for name, data in files()]
 
 
-def earlier() -> dict[str, list[str]]:
-    """path -> the sha256 of every version of that file the skill has ever
-    shipped (skill_history.json, rebuilt by scripts/skill_history.py). A copy
-    whose file matches one of these was never edited by its person."""
+def history() -> dict[str, dict[str, str]]:
+    """path -> {sha256: text} of every version of that file the skill has
+    ever shipped (skill_history.json, rebuilt by scripts/skill_history.py)."""
     try:
-        return json.loads((PACKAGE / "skill_history.json").read_text())
+        return json.loads((PACKAGE / "skill_history.json").read_text(encoding="utf-8"))
     except OSError:
         return {}
+
+
+def earlier() -> dict[str, list[str]]:
+    """path -> the sha256 of every version of that file. A copy whose file
+    matches one of these was never edited by its person."""
+    return {path: sorted(versions) for path, versions in history().items()}
 
 
 def version() -> str:

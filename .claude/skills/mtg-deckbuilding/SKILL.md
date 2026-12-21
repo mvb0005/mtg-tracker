@@ -28,7 +28,8 @@ Never put these on a command line, print them, or paste them into chat.
 - `python3 scripts/update.py --apply` merges the site's version into this copy with git, on this machine. It keeps the site's versions on a local `upstream` branch and the person's copy on their own branch. Files they never changed are replaced, and their edits are merged.
 - **Nothing is uploaded.** The site only hands out its skill; edits made here stay here.
 - **Conflicts** (exit status 3): the listed files have `<<<<<<<` / `=======` / `>>>>>>> upstream` markers where the person's edit and the site's change touch the same lines. Show the person each conflict and ask which side they want, or how to combine them. Don't choose for them. Then edit the files, and run `git add -A && git commit --no-edit` in the skill folder. `git merge --abort` puts everything back.
-- The first update of an old copy can't know which version it started from, so a file the person edited comes up as a conflict wherever it differs from the site's. Later updates merge line by line.
+- A folder that is already the person's own git repository keeps its history and branches: `upstream` is added beside them and merged into the branch they are on. A folder inside a larger repository of theirs (a whole `~/.claude` in git) gets no commits: unedited files are replaced and the edited ones are listed for them.
+- The first update of a copy has no record of the version it started from, so for each file the person edited the script asks the site for that file's past versions and takes the closest as the starting point. A file rewritten beyond recognition comes up as a conflict.
 - It never reads, commits or changes the `.env` or the Scryfall cache. Without git it replaces only unedited files and lists the rest.
 - A copy too old to have `update.py`: download `/api/v1/skill.zip` with the token's two headers, unpack it somewhere else, and run that copy's `scripts/update.py --apply --dir PATH_TO_THE_OLD_COPY`.
 

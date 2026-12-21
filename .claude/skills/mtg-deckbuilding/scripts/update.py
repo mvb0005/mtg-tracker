@@ -11,7 +11,9 @@ Nothing is ever uploaded: the site only hands out its current skill (GET
 
 --apply makes this folder a git repository of its own (if it isn't one) with
 two branches: `upstream` holds the site's versions, untouched, and your
-branch holds your copy. Each update commits your current files, commits the
+branch holds your copy. A folder that already is a git repository keeps its
+history and branches: `upstream` is added beside them and merged into the
+branch you are on. Each update commits your current files, commits the
 site's version on `upstream`, and merges it into your branch:
 - a file you never changed is simply replaced;
 - a file you edited is merged, your edits kept;
@@ -29,6 +31,7 @@ Inside the mtgtracker repo the skill is tracked by that repo: update it with
 `git pull` there. This script refuses to write in that case.
 """
 import argparse
+import difflib
 import hashlib
 import io
 import os
@@ -193,8 +196,80 @@ class Git:
         args = [arg for parent in parents for arg in ("-p", parent)]
         return self.out("commit-tree", tree, *args, "-m", message)
 
+    def merge_from_base(self, base_tree: str, theirs: str, message: str) -> None:
+        """Merge commit `theirs` into HEAD as if `base_tree` were their common
+        ancestor, for a repository whose history has no such commit. Leaves
+        the same state as `git merge`: a merge commit, or conflicts with
+        markers and MERGE_HEAD (so `git commit` finishes it and `git merge
+        --abort` undoes it)."""
+        git_dir = self.dir / ".git"
+        self("read-tree", "-m", "-u", "--aggressive", base_tree, "HEAD", theirs)
+        stages: dict[str, dict[int, str]] = {}
+        for line in filter(None, self("ls-files", "-u", "-z").stdout.decode().split("\0")):
+            meta, rel = line.split("\t", 1)
+            _mode, blob, stage = meta.split()
+            stages.setdefault(rel, {})[int(stage)] = blob
+        with tempfile.TemporaryDirectory() as tmp:
+            for rel, blobs in stages.items():
+                if 2 not in blobs or 3 not in blobs:
+                    continue  # changed on one side, deleted on the other: the person decides
+                parts = []
+                for stage in (2, 1, 3):
+                    part = Path(tmp) / f"stage{stage}"
+                    part.write_bytes(self("cat-file", "blob", blobs[stage]).stdout if stage in blobs else b"")
+                    parts.append(str(part))
+                done = self("merge-file", "-p", "-L", "HEAD", "-L", "base", "-L", UPSTREAM, *parts,
+                            check=False)
+                if done.returncode < 0 or done.returncode > 127:
+                    raise UpdateError(f"git merge-file failed on {rel}")
+                _write(self.dir, rel, done.stdout)
+                if done.returncode == 0:
+                    self("add", "--", rel)
+        (git_dir / "MERGE_HEAD").write_text(self.out("rev-parse", theirs) + "\n")
+        (git_dir / "MERGE_MSG").write_text(message + "\n")
+        if not self.unmerged():
+            self("commit", "-q", "--no-edit")
+
     def unmerged(self) -> list[str]:
         return [line for line in self.out("diff", "--name-only", "--diff-filter=U").splitlines() if line]
+
+
+def closest_version(mine: bytes, versions: list[dict]) -> bytes | None:
+    """Of the versions the site shipped of a file, the one most like the
+    person's edited copy: the best guess at what their edit started from."""
+    try:
+        lines = mine.decode().splitlines()
+    except UnicodeDecodeError:
+        return None
+    best, best_ratio = None, 0.0
+    for version in versions:
+        ratio = difflib.SequenceMatcher(None, lines, version["text"].splitlines(), autojunk=False).ratio()
+        if ratio > best_ratio:
+            best, best_ratio = version["text"].encode(), ratio
+    return best
+
+
+def base_files(mine: dict[str, bytes], manifest: dict) -> dict[str, bytes]:
+    """What this copy looked like before its person touched it, as far as the
+    site can tell: a file that is some shipped version is itself; an edited
+    one is the shipped version closest to it (asked from the site); a file
+    the skill never had isn't in the base."""
+    earlier = manifest.get("earlier") or {}
+    base = {}
+    for rel, data in mine.items():
+        if rel not in earlier:
+            continue
+        if hashlib.sha256(data).hexdigest() in earlier[rel]:
+            base[rel] = data
+            continue
+        try:
+            versions = _api.request("GET", "/skill/history", params={"path": rel})["versions"]
+        except _api.ApiError:
+            continue  # an older site: no base, so differences show as conflicts
+        guess = closest_version(data, versions)
+        if guess is not None:
+            base[rel] = guess
+    return base
 
 
 def _local_files(git: Git) -> dict[str, bytes]:
@@ -210,7 +285,7 @@ def _local_files(git: Git) -> dict[str, bytes]:
 
 def merge(skill_dir: Path, manifest: dict, files: dict[str, bytes]) -> dict:
     """Commit this copy, put the site's version on `upstream`, merge it in.
-    Returns {merged, conflicts, branch}."""
+    Returns {merged, conflicts}."""
     git = Git(skill_dir)
     version = manifest["version"]
     if not (skill_dir / ".git").exists():
@@ -226,12 +301,10 @@ def merge(skill_dir: Path, manifest: dict, files: dict[str, bytes]) -> dict:
 
     mine = _local_files(git)
     if not git.has("HEAD"):
-        # First update of a copy with no history. The base is every file here
-        # that is some version the site shipped (so the site's newer version
-        # just replaces it); the person's own edits are a commit on top.
-        earlier = manifest.get("earlier") or {}
-        known = {rel: data for rel, data in mine.items()
-                 if hashlib.sha256(data).hexdigest() in earlier.get(rel, ())}
+        # First update of a copy with no history. The base is this copy as
+        # the site shipped it (base_files); the person's own edits are a
+        # commit on top, so the merge sees exactly what they changed.
+        known = base_files(mine, manifest)
         base = git.commit_tree(git.tree_of(known),
                                "The site's skill, as this copy had it before its first update")
         head = base
@@ -245,22 +318,45 @@ def merge(skill_dir: Path, manifest: dict, files: dict[str, bytes]) -> dict:
         git("add", "-A")
         if git("diff", "--cached", "--quiet", check=False).returncode:
             git("commit", "-q", "-m", f"My changes before updating to {version}")
+    message = f"Update to the site's version {version}"
     if not git.has(UPSTREAM):
-        raise UpdateError(f"this folder is a git repository without an `{UPSTREAM}` branch; "
-                          "this script only updates repositories it set up")
+        # The person made this a repository themselves: keep their history
+        # and add `upstream` beside it. Nothing in their history is the site's
+        # version, so the first merge names its base (base_files), kept as
+        # the first commit of `upstream`.
+        base = git.commit_tree(git.tree_of(base_files(_local_files(git), manifest)),
+                               "The site's skill, as this copy had it before its first update")
+        git("update-ref", f"refs/heads/{UPSTREAM}", base)
 
     tree = git.tree_of(files)
     tip = git.out("rev-parse", UPSTREAM)
     if git.out("rev-parse", f"{UPSTREAM}^{{tree}}") != tree:
         tip = git.commit_tree(tree, f"The site's skill, version {version}", tip)
         git("update-ref", f"refs/heads/{UPSTREAM}", tip)
-    branch = git.out("rev-parse", "--abbrev-ref", "HEAD")
-    done = git("merge", "--no-edit", "-m", f"Update to the site's version {version}", UPSTREAM, check=False)
+    if git("merge-base", "HEAD", UPSTREAM, check=False).returncode:
+        # Their own history, not yet joined to `upstream` (a first update, or
+        # one that was aborted): merge from upstream's first commit, the base.
+        root = git.out("rev-list", "--max-parents=0", UPSTREAM).splitlines()[-1]
+        git.merge_from_base(git.out("rev-parse", f"{root}^{{tree}}"), tip, message)
+        return {"merged": not git.unmerged(), "conflicts": git.unmerged()}
+    done = git("merge", "--no-edit", "-m", message, UPSTREAM, check=False)
     conflicts = git.unmerged()
     if done.returncode and not conflicts:
         said = (done.stderr or done.stdout).decode(errors="replace").strip()[:300]
         raise UpdateError(f"git merge failed: {said}")
-    return {"merged": not conflicts, "conflicts": conflicts, "branch": branch}
+    return {"merged": not conflicts, "conflicts": conflicts}
+
+
+def parent_repo(skill_dir: Path) -> str | None:
+    """The git repository this folder is a subfolder of, when it has no .git
+    of its own (say, a whole ~/.claude kept in git). That repository is the
+    person's; this script doesn't commit to it or nest another inside it."""
+    if (skill_dir / ".git").exists() or shutil.which("git") is None:
+        return None
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    done = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=skill_dir, env=env,
+                          capture_output=True)
+    return done.stdout.decode().strip() or None if done.returncode == 0 else None
 
 
 def already_merged(skill_dir: Path, version: str) -> bool:
@@ -289,7 +385,8 @@ def run(skill_dir: Path, *, apply: bool, overwrite: bool = False) -> dict:
     if in_repo(skill_dir):
         raise UpdateError("this copy is in the mtgtracker repo; update it with git pull there")
     files = read_archive(_api.download("/skill.zip"), manifest)
-    if overwrite or shutil.which("git") is None:
+    plan["inside_repo"] = None if overwrite else parent_repo(skill_dir)
+    if overwrite or shutil.which("git") is None or plan["inside_repo"]:
         plan["left"] = replace_files(skill_dir, plan, files, overwrite=overwrite)
         plan |= {"applied": True, "method": "overwrite" if overwrite else "replace-unedited"}
     else:
@@ -320,6 +417,12 @@ def render(plan: dict) -> str:
                 "files so no markers are left, then run in the skill folder:",
                 "  git add -A && git commit --no-edit",
                 "To go back to how it was before the update: git merge --abort"]
+    elif plan["left"] and plan.get("inside_repo"):
+        out += ["", f"updated to version {version}, except these, which hold your own edits:",
+                *[f"  kept yours: {rel}" for rel in plan["left"]],
+                f"This folder is part of your git repository at {plan['inside_repo']}, so this script",
+                "doesn't commit or merge here. Review the update with git diff there. For the files above,",
+                "ask the person: keep theirs, or take the site's (--apply --overwrite) and redo the edit."]
     elif plan["left"]:
         out += ["", f"updated to version {version}, except these, which hold your own edits (git isn't"
                 " installed, so they can't be merged):", *[f"  kept yours: {rel}" for rel in plan["left"]],

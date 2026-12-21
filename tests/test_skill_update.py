@@ -55,6 +55,10 @@ def test_the_manifest_lists_every_file_and_the_zip_matches_it(world):
     assert (manifest["name"], manifest["version"]) == ("mtg-deckbuilding", skillpack.version())
     assert manifest["download"] == "/api/v1/skill.zip"
     assert manifest["earlier"] == skillpack.earlier()
+    past = client.get(f"{API}/skill/history", params={"path": "scripts/decks.py"}).json()
+    assert {v["sha256"] for v in past["versions"]} == set(manifest["earlier"]["scripts/decks.py"])
+    assert all(hashlib.sha256(v["text"].encode()).hexdigest() == v["sha256"] for v in past["versions"])
+    assert client.get(f"{API}/skill/history", params={"path": "../.env"}).status_code == 404
     paths = [f["path"] for f in manifest["files"]]
     assert {"SKILL.md", "requirements.txt", "scripts/update.py",
             "scripts/mtgtracker/scryfall.py"} <= set(paths)
@@ -101,9 +105,9 @@ def _site_changes(monkeypatch, name, change):
 
 def _knows(monkeypatch, path, *contents):
     """The site remembers these as earlier versions of `path`."""
-    real = skillpack.earlier()
-    known = [hashlib.sha256(c if isinstance(c, bytes) else c.encode()).hexdigest() for c in contents]
-    monkeypatch.setattr(skillpack, "earlier", lambda: {**real, path: [*real.get(path, []), *known]})
+    real = skillpack.history()
+    known = {hashlib.sha256(c.encode()).hexdigest(): c for c in contents}
+    monkeypatch.setattr(skillpack, "history", lambda: {**real, path: {**real.get(path, {}), **known}})
 
 
 def test_the_report_writes_nothing_and_says_which_files_are_the_persons(world, copy, monkeypatch, capsys):
@@ -224,7 +228,113 @@ def test_a_conflict_is_left_for_the_person_and_can_be_undone(world, copy, monkey
     assert _git(copy, "status", "--porcelain") == ""
 
 
-def test_first_update_of_an_edited_old_file_is_a_conflict_not_an_overwrite(world, copy, capsys):
+def _own_repo(copy):
+    """The person made their copy a git repository themselves, with their own history."""
+    _git(copy, "init", "-q", "-b", "trunk")
+    (copy / ".gitignore").write_text(".env\n.scryfall_cache/\n")
+    _git(copy, "add", "-A")
+    _git(copy, "-c", "user.name=Ion", "-c", "user.email=ion@t.invalid", "commit", "-q", "-m", "my skill")
+
+
+def test_a_copy_that_is_already_a_git_repository_keeps_its_history(world, copy, monkeypatch, capsys):
+    _use(world)
+    current = (copy / "scripts" / "cards.py").read_bytes()
+    _knows(monkeypatch, "scripts/cards.py", "# an older cards.py\n")
+    (copy / "scripts" / "cards.py").write_text("# an older cards.py\n")  # old, never edited
+    decks = copy / "scripts" / "decks.py"
+    decks.write_text(decks.read_text() + "\n# Ion's helper\n")  # the current version plus an edit
+    _own_repo(copy)
+    (copy / "scripts" / "extra.py").write_text("# Ion's own script, not committed yet\n")
+
+    update.main(["--apply"], skill_dir=copy)
+    assert "(merged into your copy)" in capsys.readouterr().out
+    assert (copy / "scripts" / "cards.py").read_bytes() == current  # replaced, no conflict
+    assert decks.read_text().endswith("\n# Ion's helper\n")  # the edit is kept
+    assert (copy / "scripts" / "extra.py").is_file()
+    log = _git(copy, "log", "--format=%s", "trunk").splitlines()
+    assert "my skill" in log  # their history is still there, on their branch
+    assert log[0].startswith("Update to the site's version")
+    assert _git(copy, "rev-parse", "--abbrev-ref", "HEAD") == "trunk"
+    assert set(_git(copy, "branch", "--format=%(refname:short)").split()) == {"trunk", "upstream"}
+    assert _git(copy, "status", "--porcelain") == ""
+    assert "keep-me" not in _git(copy, "log", "-p", "--all")
+    update.main([], skill_dir=copy)
+    assert "up to date" in capsys.readouterr().out
+    # From here on it is an ordinary merge: a later site change merges with the edit.
+    _site_changes(monkeypatch, "decks.py", lambda text: "# a new first line from the site\n" + text)
+    update.main(["--apply"], skill_dir=copy)
+    assert decks.read_text().startswith("# a new first line from the site\n")
+    assert decks.read_text().endswith("\n# Ion's helper\n")
+
+
+def test_conflicts_in_an_existing_repository_wait_for_the_person(world, copy, monkeypatch, capsys):
+    _use(world)
+    decks = copy / "scripts" / "decks.py"
+    site = decks.read_text()
+    _knows(monkeypatch, "scripts/cards.py", "# an older cards.py\n")
+    (copy / "scripts" / "cards.py").write_text("# an older cards.py\n")
+    # Ion edited the first line of an older version; the site has since changed that line too.
+    old = "THE OLD FIRST LINE\n" + site.split("\n", 1)[1] + "# a line the site later dropped\n"
+    _knows(monkeypatch, "scripts/decks.py", old)
+    decks.write_text("ION'S FIRST LINE\n" + old.split("\n", 1)[1])
+    mine = decks.read_text()
+    _own_repo(copy)
+    with pytest.raises(SystemExit) as stopped:
+        update.main(["--apply"], skill_dir=copy)
+    assert stopped.value.code == update.CONFLICTS
+    assert "  conflict: scripts/decks.py\n" in capsys.readouterr().out
+    first = site.split("\n", 1)[0]
+    assert f"<<<<<<< HEAD\nION'S FIRST LINE\n=======\n{first}\n>>>>>>> upstream\n" in decks.read_text()
+    with pytest.raises(SystemExit, match=r"unfinished here: scripts/decks\.py"):
+        update.main(["--apply"], skill_dir=copy)
+    # Undo puts their files back; resolving and committing finishes the update.
+    _git(copy, "merge", "--abort")
+    assert decks.read_text() == mine
+    assert (copy / "scripts" / "cards.py").read_text() == "# an older cards.py\n"
+    with pytest.raises(SystemExit) as again:
+        update.main(["--apply"], skill_dir=copy)
+    assert again.value.code == update.CONFLICTS  # the same conflict, from the same base
+    decks.write_text(mine)
+    _git(copy, "add", "-A")
+    _git(copy, "-c", "user.name=Ion", "-c", "user.email=ion@t.invalid", "commit", "-q", "--no-edit")
+    assert len(_git(copy, "log", "-1", "--format=%P").split()) == 2  # a real merge commit
+    capsys.readouterr()
+    update.main([], skill_dir=copy)
+    assert "up to date" in capsys.readouterr().out
+
+
+def test_a_copy_inside_someone_elses_repository_is_not_committed_to(world, copy, monkeypatch, capsys):
+    _use(world)
+    home = copy.parent
+    _knows(monkeypatch, "scripts/cards.py", "# an older cards.py\n")
+    (copy / "scripts" / "cards.py").write_text("# an older cards.py\n")
+    (copy / "scripts" / "decks.py").write_text("# Ion's rewrite\n")
+    _git(home, "init", "-q", "-b", "main")
+    update.main(["--apply"], skill_dir=copy)
+    out = capsys.readouterr().out
+    assert "  kept yours: scripts/decks.py\n" in out
+    assert f"part of your git repository at {home}" in out
+    assert (copy / "scripts" / "decks.py").read_text() == "# Ion's rewrite\n"
+    assert (copy / "scripts" / "cards.py").read_text() != "# an older cards.py\n"
+    assert not (copy / ".git").exists()
+    assert _git(home, "rev-list", "--all") == ""  # no commit was made in their repository
+
+
+def test_first_update_finds_the_version_an_edit_started_from(world, copy, monkeypatch, capsys):
+    """An old copy has no history, so the site's past versions stand in for
+    it: the closest one to an edited file is the base of a three-way merge."""
+    _use(world)
+    decks = copy / "scripts" / "decks.py"
+    site = decks.read_text()
+    old = "# what the site shipped back then\n" + site.split("\n", 1)[1]
+    _knows(monkeypatch, "scripts/decks.py", old)
+    decks.write_text(old + "\n# my helper, added to the old version\n")
+    update.main(["--apply"], skill_dir=copy)
+    assert "(merged into your copy)" in capsys.readouterr().out
+    assert decks.read_text() == site + "\n# my helper, added to the old version\n"
+
+
+def test_first_update_of_a_rewritten_file_is_a_conflict_not_an_overwrite(world, copy, capsys):
     _use(world)
     (copy / "scripts" / "cards.py").write_text("# my own rewrite of cards.py\n")
     with pytest.raises(SystemExit) as stopped:

@@ -5,7 +5,7 @@ stays where the person put it."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 
 from mtgtracker import skillpack
@@ -24,6 +24,17 @@ def skill_manifest():
     return {"name": skillpack.NAME, "version": skillpack.version(), "files": skillpack.manifest(),
             "earlier": skillpack.earlier(),
             "filename": skillpack.FILENAME, "download": "/api/v1/skill.zip"}
+
+
+@router.get("/skill/history")
+def skill_history(path: str):
+    """Every version the site has shipped of one file of the skill
+    (`?path=scripts/decks.py`): [{sha256, text}]. A copy whose person edited
+    that file picks the closest one as the version the edit started from."""
+    versions = skillpack.history().get(path)
+    if versions is None:
+        raise HTTPException(status_code=404, detail="The skill never had that file")
+    return {"path": path, "versions": [{"sha256": sha, "text": text} for sha, text in versions.items()]}
 
 
 @router.get("/skill.zip", response_class=Response,

@@ -1,13 +1,16 @@
-"""Rebuild mtgtracker/skill_history.json: the sha256 of every version of every
-file the deckbuilding skill has shipped, from git history plus the working tree.
+"""Rebuild mtgtracker/skill_history.json: every version of every file the
+deckbuilding skill has shipped (sha256 -> text), from git history plus the
+working tree.
 
     .venv/bin/python scripts/skill_history.py
 
-The skill's update.py uses it (through GET /api/v1/skill, `earlier`) to tell a
-file that is merely old from one its person edited: an old copy has no record
-of which version it started from. Run this after changing any file of the
-skill; tests/test_skill_update.py fails until the current files are in it.
-Hashes only ever get added.
+The skill's update.py uses it to tell a file that is merely old from one its
+person edited (GET /api/v1/skill, `earlier`), and to find the version an
+edited file started from (GET /api/v1/skill/history), so the first update of
+an old copy is a real three-way merge: a copy has no record of its origin.
+Run this after changing any file of the skill; tests/test_skill_update.py fails
+until the current files are in it.
+Versions only ever get added.
 """
 import hashlib
 import json
@@ -38,7 +41,8 @@ def git(*args: str) -> bytes:
 
 
 def main() -> None:
-    history: dict[str, set[str]] = {k: set(v) for k, v in skillpack.earlier().items()}
+    history: dict[str, dict[str, str]] = skillpack.history()
+    contents = dict(skillpack.files())
     # Every path the skill ever had, not only today's: a dropped script is still in old copies.
     paths = {entry["path"] for entry in skillpack.manifest()}
     for line in git("log", "--format=", "--name-only", "--", SKILL).decode().splitlines():
@@ -46,9 +50,9 @@ def main() -> None:
             paths.add(line.removeprefix(SKILL))
     current = {entry["path"]: entry["sha256"] for entry in skillpack.manifest()}
     for path in sorted(paths):
-        found = history.setdefault(path, set())
+        found = history.setdefault(path, {})
         if path in current:
-            found.add(current[path])
+            found[current[path]] = contents[f"{skillpack.NAME}/{path}"].decode()
         source = repo_path(path)
         if source is None:
             continue
@@ -56,8 +60,9 @@ def main() -> None:
             shown = subprocess.run(["git", "-C", str(REPO), "show", f"{commit}:{source}"],
                                    capture_output=True)
             if shown.returncode == 0:  # not the commit that deleted it
-                found.add(hashlib.sha256(shown.stdout).hexdigest())
-    OUT.write_text(json.dumps({p: sorted(h) for p, h in sorted(history.items())}, indent=1) + "\n")
+                found[hashlib.sha256(shown.stdout).hexdigest()] = shown.stdout.decode()
+    OUT.write_text(json.dumps({p: dict(sorted(h.items())) for p, h in sorted(history.items())},
+                              indent=1, ensure_ascii=False) + "\n")
     total = sum(len(h) for h in history.values())
     print(f"{OUT.relative_to(REPO)}: {total} versions of {len(history)} files")
 
