@@ -24,7 +24,13 @@ dry run first.
 
 Never put these on a command line, print them, or paste them into chat.
 
-**Keeping a downloaded copy current.** `python3 scripts/update.py` compares this copy with the site's current skill and says what differs; `--apply` replaces those files. It never touches your `.env` or the Scryfall cache. Run it when a script or an API field described here seems to be missing. (In the mtgtracker repo, `git pull` instead.)
+**Keeping a downloaded copy current.** `python3 scripts/update.py` compares this copy with the site's current skill and says what differs, and which of those files hold the person's own edits. Run it when a script or an API field described here seems to be missing. (In the mtgtracker repo, `git pull` instead.)
+- `python3 scripts/update.py --apply` merges the site's version into this copy with git, on this machine. It keeps the site's versions on a local `upstream` branch and the person's copy on their own branch. Files they never changed are replaced, and their edits are merged.
+- **Nothing is uploaded.** The site only hands out its skill; edits made here stay here.
+- **Conflicts** (exit status 3): the listed files have `<<<<<<<` / `=======` / `>>>>>>> upstream` markers where the person's edit and the site's change touch the same lines. Show the person each conflict and ask which side they want, or how to combine them. Don't choose for them. Then edit the files, and run `git add -A && git commit --no-edit` in the skill folder. `git merge --abort` puts everything back.
+- The first update of an old copy can't know which version it started from, so a file the person edited comes up as a conflict wherever it differs from the site's. Later updates merge line by line.
+- It never reads, commits or changes the `.env` or the Scryfall cache. Without git it replaces only unedited files and lists the rest.
+- A copy too old to have `update.py`: download `/api/v1/skill.zip` with the token's two headers, unpack it somewhere else, and run that copy's `scripts/update.py --apply --dir PATH_TO_THE_OLD_COPY`.
 
 **Output.** Every script prints text for reading. `decks.py`, `analyze.py`, `check_list.py`, `search.py`, `prices.py`, `who_owns.py` and `tags.py` also take `--json` for one JSON document instead, when you want to pick fields out. Scripts that read a list or names take `-` for stdin, so they pipe: `decks.py 11 --export decklist | check_list.py -`.
 
@@ -190,5 +196,5 @@ Keep the notes short and current. Edit stale lines rather than appending forever
 - `scripts/who_owns.py [--json] NAME... | -`: every owner's copies of each card, and where they are.
 - `scripts/suggest.py DECK_ID FILE.json [--dry-run] [--no-prices] | DECK_ID --list`: post a themed batch of suggestions (prices looked up), or list them with their state and votes.
 - `scripts/apply_list.py DECK_ID (--target LIST | --pairs JSON) [--plan] [--note TEXT]`: diff, dry run (printed), then apply as one version with `expect_version`, and verify.
-- `scripts/update.py [--apply] [--json]`: compare this copy of the skill with the site's (`GET /api/v1/skill`) and, with `--apply`, replace what differs. The token stays.
+- `scripts/update.py [--apply] [--overwrite] [--dir PATH] [--json]`: compare this copy of the skill with the site's (`GET /api/v1/skill`) and, with `--apply`, merge the site's version in with git, keeping local edits. Exit status 3 means conflicts for the person. Nothing is uploaded.
 - `scripts/_api.py`: the small API client the scripts share (`get`/`post`/`put`/`delete`; raises `ApiError`, or `ConfirmRequired` carrying the preview and token). Import it for any other API call, with `scripts/` on `sys.path`.

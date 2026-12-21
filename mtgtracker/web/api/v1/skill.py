@@ -17,8 +17,12 @@ router = APIRouter()
 def skill_manifest():
     """What the current skill is: `version` (changes whenever any file
     does), and every file with its sha256 and size, as paths inside the
-    skill folder. Compare with a local copy, then fetch `download`."""
+    skill folder. `earlier` lists the sha256 of every version each file has
+    had, so a copy can tell an old file from one its person edited. Compare
+    with a local copy, then fetch `download`. Read-only: nothing is ever
+    uploaded here."""
     return {"name": skillpack.NAME, "version": skillpack.version(), "files": skillpack.manifest(),
+            "earlier": skillpack.earlier(),
             "filename": skillpack.FILENAME, "download": "/api/v1/skill.zip"}
 
 

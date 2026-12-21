@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import zipfile
 from pathlib import Path
 
@@ -52,6 +53,16 @@ def manifest() -> list[dict]:
     prefix = f"{NAME}/"
     return [{"path": name.removeprefix(prefix), "sha256": hashlib.sha256(data).hexdigest(),
              "size": len(data)} for name, data in files()]
+
+
+def earlier() -> dict[str, list[str]]:
+    """path -> the sha256 of every version of that file the skill has ever
+    shipped (skill_history.json, rebuilt by scripts/skill_history.py). A copy
+    whose file matches one of these was never edited by its person."""
+    try:
+        return json.loads((PACKAGE / "skill_history.json").read_text())
+    except OSError:
+        return {}
 
 
 def version() -> str:
