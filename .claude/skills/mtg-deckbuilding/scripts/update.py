@@ -240,8 +240,8 @@ class Git:
                 _write(self.dir, rel, done.stdout)
                 if done.returncode == 0:
                     self("add", "--", rel)
-        (git_dir / "MERGE_HEAD").write_text(self.out("rev-parse", theirs) + "\n")
-        (git_dir / "MERGE_MSG").write_text(message + "\n")
+        (git_dir / "MERGE_HEAD").write_bytes((self.out("rev-parse", theirs) + "\n").encode())
+        (git_dir / "MERGE_MSG").write_bytes((message + "\n").encode())
         if not self.unmerged():
             self("commit", "-q", "--no-edit")
 
@@ -308,11 +308,11 @@ def merge(skill_dir: Path, manifest: dict, files: dict[str, bytes]) -> dict:
         # Line endings are not edits: store Unix ones, whatever the files on disk have.
         attributes = skill_dir / ".git" / "info" / "attributes"
         attributes.parent.mkdir(parents=True, exist_ok=True)
-        attributes.write_text("* text=auto eol=lf\n")
+        attributes.write_bytes(b"* text=auto eol=lf\n")
     exclude = skill_dir / ".git" / "info" / "exclude"
     exclude.parent.mkdir(parents=True, exist_ok=True)
     if EXCLUDE not in (exclude.read_text() if exclude.exists() else ""):
-        with exclude.open("a") as f:
+        with exclude.open("a", newline="\n") as f:
             f.write(EXCLUDE)
     if (skill_dir / ".git" / "MERGE_HEAD").exists():
         raise UpdateError("an earlier update's merge is unfinished here: " + ", ".join(git.unmerged())
