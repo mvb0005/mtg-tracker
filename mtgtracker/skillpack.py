@@ -1,7 +1,7 @@
 """The deckbuilding skill, packaged for someone else's agent.
 
 /profile offers .claude/skills/mtg-deckbuilding as a zip that runs outside
-this repo: SKILL.md and scripts/, plus the few tracker modules the scripts
+this repo: SKILL.md, requirements.txt and scripts/, plus the few tracker modules the scripts
 import (stdlib + httpx only) vendored as scripts/mtgtracker/. Unzip it into
 ~/.claude/skills/ and put the token's .env beside SKILL.md.
 
@@ -31,7 +31,8 @@ def files(env_text: str | None = None) -> list[tuple[str, bytes]]:
     mtg-deckbuilding/.env when `env_text` is given."""
     if not (SKILL_DIR / "SKILL.md").is_file():
         raise FileNotFoundError(f"the skill isn't at {SKILL_DIR}")
-    out = [(f"{NAME}/SKILL.md", (SKILL_DIR / "SKILL.md").read_bytes())]
+    out = [(f"{NAME}/SKILL.md", (SKILL_DIR / "SKILL.md").read_bytes()),
+           (f"{NAME}/requirements.txt", (SKILL_DIR / "requirements.txt").read_bytes())]
     for script in sorted((SKILL_DIR / "scripts").glob("*.py")):
         out.append((f"{NAME}/scripts/{script.name}", script.read_bytes()))
     vendored = f"{NAME}/scripts/mtgtracker"

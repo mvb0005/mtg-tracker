@@ -1,13 +1,17 @@
 """Check a Commander decklist: count, singleton, color identity, legality,
 approximate slot counts (heuristic, from oracle text), curve, and pips.
 
-    python3 scripts/check_list.py LIST [--commander NAME]
+    python3 scripts/check_list.py LIST [--commander NAME] [--json]
+    python3 scripts/decks.py DECK_ID --export decklist | python3 scripts/check_list.py -
+
+LIST is a decklist file, or - to read the list from stdin.
 """
 import argparse
 import collections
 import re
+import sys
 
-from _common import BASICS, read_list
+from _common import BASICS, emit_json, read_list
 
 from mtgtracker import scryfall
 
@@ -26,6 +30,11 @@ TARGETS = {"lands": "35-38 (33-34 if low curve + 10 ramp)", "ramp": "10+", "card
            "targeted interaction": "8-10", "board wipes": "2-4", "protection / defense": "2-4",
            "graveyard hate": "1-3", "no max hand size": "1-2 if the deck draws a lot",
            "creatures": "", "flying creatures": ""}
+# The tag each functional slot becomes on the site (tags.py --from-check).
+# Lands and creatures are card types, which the deck page already groups by.
+SLOT_TAGS = {"ramp": "ramp", "card draw": "card advantage", "targeted interaction": "targeted disruption",
+             "board wipes": "mass disruption", "protection / defense": "protection",
+             "graveyard hate": "graveyard hate", "no max hand size": "no max hand size"}
 
 
 def text(c):
@@ -37,9 +46,11 @@ def front(c):
     return (c.get("card_faces") or [c])[0]
 
 
-def check(counts: collections.Counter, names: dict, commander: str | None) -> str:
-    """The report for a list, with `counts` and `names` keyed by normalized
-    name as read_list returns them."""
+def report(counts: collections.Counter, names: dict, commander: str | None) -> dict:
+    """The check as data, with `counts` and `names` keyed by normalized name
+    as read_list returns them: {commander, identity, cards, slots: {slot:
+    {count, typical, cards}}, curve, nonland, average_mana_value,
+    at_4_or_less, pips, basics, problems}."""
     keys = list(counts)
     cards = dict(zip(keys, scryfall.fetch_collection([{"name": names[k]} for k in keys]), strict=True))
     problems = [f"not found on Scryfall: {names[k]}" for k, c in cards.items() if c is None]
@@ -93,30 +104,75 @@ def check(counts: collections.Counter, names: dict, commander: str | None) -> st
         if c and "no maximum hand size" in text(c) and "Land" in front(c).get("type_line", ""):
             slots["no max hand size"].append(c["name"])
 
-    out = []
-    shown_identity = "".join(sorted(identity)) if identity else "?"
-    out.append(f"commander: {cmd['name'] if cmd else '?'}  identity: {shown_identity}  cards: {total}")
-    for slot, goal in TARGETS.items():
-        v = slots[slot]
-        out.append(f"\n{slot}: {len(v)}" + (f"   (typical {goal})" if goal else ""))
-        if slot != "lands":
-            out.append("  " + ", ".join(sorted(set(v))))
     nonland = sum(curve.values())
-    avg = sum(mv * q for mv, q in curve.items()) / nonland if nonland else 0
-    low = sum(q for mv, q in curve.items() if mv <= 4)
-    out.append(f"\ncurve (7 = 7+): {dict(sorted(curve.items()))}  average mana value {avg:.2f}"
-               f"  at 4 or less: {low}/{nonland}")
-    basics = {b: counts.get(scryfall._normalize(b), 0) for b in BASICS if counts.get(scryfall._normalize(b))}
-    out.append(f"colored pips: {dict(pips)}  basics: {basics}")
+    return {
+        "commander": cmd["name"] if cmd else None,
+        "identity": "".join(sorted(identity)) if identity is not None else None,
+        "cards": total,
+        "slots": {slot: {"count": len(slots[slot]), "typical": goal,
+                         "cards": [] if slot == "lands" else sorted(set(slots[slot]))}
+                  for slot, goal in TARGETS.items()},
+        "curve": {str(mv): q for mv, q in sorted(curve.items())},
+        "nonland": nonland,
+        "average_mana_value": round(sum(mv * q for mv, q in curve.items()) / nonland, 2) if nonland else 0,
+        "at_4_or_less": sum(q for mv, q in curve.items() if mv <= 4),
+        "pips": dict(pips),
+        "basics": {b: counts[scryfall._normalize(b)] for b in sorted(BASICS)
+                   if counts.get(scryfall._normalize(b))},
+        "problems": problems,
+    }
+
+
+def render(data: dict) -> str:
+    """report() as the text the scripts print."""
+    out = []
+    shown_identity = data["identity"] if data["commander"] else "?"
+    out.append(f"commander: {data['commander'] or '?'}  identity: {shown_identity}  cards: {data['cards']}")
+    for slot, info in data["slots"].items():
+        typical = f"   (typical {info['typical']})" if info["typical"] else ""
+        out.append(f"\n{slot}: {info['count']}{typical}")
+        if slot != "lands":
+            out.append("  " + ", ".join(info["cards"]))
+    curve = {int(mv): q for mv, q in data["curve"].items()}
+    out.append(f"\ncurve (7 = 7+): {curve}  average mana value {data['average_mana_value']:.2f}"
+               f"  at 4 or less: {data['at_4_or_less']}/{data['nonland']}")
+    out.append(f"colored pips: {data['pips']}  basics: {data['basics']}")
+    problems = data["problems"]
     out.append("\n  ".join(["\nPROBLEMS:" if problems else "\nno rule problems", *problems]))
     out.append("\n(slot counts are heuristic from oracle text -- confirm borderline cards by hand)")
     return "\n".join(out)
 
 
-if __name__ == "__main__":
+def check(counts: collections.Counter, names: dict, commander: str | None) -> str:
+    """The text report for a list (see report() for the data)."""
+    return render(report(counts, names, commander))
+
+
+def slot_tags(data: dict) -> dict[str, list[str]]:
+    """card name -> the tags its slots stand for (SLOT_TAGS), from report()."""
+    tags: dict[str, list[str]] = {}
+    for slot, tag in SLOT_TAGS.items():
+        for name in data["slots"][slot]["cards"]:
+            tags.setdefault(name, []).append(tag)
+    return {name: sorted(set(found)) for name, found in sorted(tags.items())}
+
+
+def main(argv: list[str]) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("list")
+    ap.add_argument("list", help="a decklist file, or - for stdin")
     ap.add_argument("--commander")
-    args = ap.parse_args()
+    ap.add_argument("--json", action="store_true", help="the report as JSON")
+    args = ap.parse_args(argv)
     counts, names, commander = read_list(args.list)
-    print(check(counts, names, args.commander or commander))
+    data = report(counts, names, args.commander or commander)
+    if args.json:
+        emit_json(data)
+    else:
+        print(render(data))
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except scryfall.RateLimited as exc:
+        sys.exit(f"check_list: Scryfall asked us to slow down; try again in {exc.retry_after} seconds")

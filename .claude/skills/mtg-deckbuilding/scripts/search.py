@@ -1,7 +1,7 @@
 """Search Scryfall for cards (paced to its rate limits), one line per card.
 
     python3 scripts/search.py 'id<=wu legal:commander game:paper o:"until your next turn"'
-    python3 scripts/search.py QUERY [--limit 60] [--order edhrec|usd|cmc|name] [--max-usd 5] [--full]
+    python3 scripts/search.py QUERY [--limit 60] [--order edhrec|usd|cmc|name] [--max-usd 5] [--full] [--json]
 
 QUERY is Scryfall syntax (https://scryfall.com/docs/syntax). Each line shows
 name, cost, type, one printing's USD price and the rules text, cut short unless
@@ -11,7 +11,7 @@ cheapest printing with prices.py and its exact text with cards.py.
 import argparse
 import sys
 
-from _common import scryfall_client
+from _common import emit_json, scryfall_client
 
 from mtgtracker import scryfall
 
@@ -56,10 +56,18 @@ def main(argv: list[str]) -> None:
     ap.add_argument("--order", default="edhrec")
     ap.add_argument("--max-usd", type=float, help="leave out cards whose listed price is higher")
     ap.add_argument("--full", action="store_true", help="the whole rules text")
+    ap.add_argument("--json", action="store_true", help="the cards as JSON, with the whole rules text")
     args = ap.parse_args(argv)
     query = args.query + (f" usd<={args.max_usd:g}" if args.max_usd is not None else "")
     with scryfall_client() as client:
         cards, total = search(client, query, args.order, args.limit)
+    if args.json:
+        emit_json({"query": query, "total": max(total, len(cards)), "cards": [
+            {"name": card["name"], "mana_cost": _cost(card), "type_line": card.get("type_line", ""),
+             "mana_value": card.get("cmc"), "color_identity": card.get("color_identity") or [],
+             "usd": (card.get("prices") or {}).get("usd"), "oracle_text": _text(card)}
+            for card in cards]})
+        return
     for card in cards:
         usd = (card.get("prices") or {}).get("usd")
         text = " / ".join(_text(card).splitlines())

@@ -12,7 +12,9 @@ dry run first.
 ## Setup
 
 **Running the scripts.** Each script prints its usage with `--help`.
-- **Downloaded copy:** run from this skill's folder as `python3 scripts/<name>.py`. It needs Python 3.10+ and `httpx` (`pip install httpx`). `scripts/mtgtracker/` holds the few tracker modules the scripts import.
+- **Downloaded copy:** run from this skill's folder as `python3 scripts/<name>.py`. It needs Python 3.10+ and one package, `httpx`. `scripts/mtgtracker/` holds the few tracker modules the scripts import.
+  - Install it once with `python3 -m pip install -r requirements.txt` (the file sits beside this one). Use the same `python3` you run the scripts with.
+  - `ModuleNotFoundError: No module named 'httpx'` means that step was skipped or went to another Python. If the system Python refuses the install ("externally-managed-environment"), make a virtual environment first: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`, then run the scripts with `.venv/bin/python`.
 - **Inside the mtgtracker repo:** run from the repo root as `.venv/bin/python .claude/skills/mtg-deckbuilding/scripts/<name>.py`.
 
 **Token.** The scripts find the site and a token in the environment, or else in a `.env` file. They look for that file in this skill's folder first, then at the repo root. "Download the skill with this token" on the profile page puts it there already; a token downloaded alone gets saved there by hand.
@@ -22,6 +24,8 @@ dry run first.
 
 Never put these on a command line, print them, or paste them into chat.
 
+**Output.** Every script prints text for reading. `decks.py`, `analyze.py`, `check_list.py`, `search.py`, `prices.py`, `who_owns.py` and `tags.py` also take `--json` for one JSON document instead, when you want to pick fields out. Scripts that read a list or names take `-` for stdin, so they pipe: `decks.py 11 --export decklist | check_list.py -`.
+
 **Who you act for.** A token from someone's profile page acts for that person only. Their decks and collection are theirs to change. Friends' decks and copies are read-only views, as they are on the site, and anything aimed at someone else is refused (403).
 
 Check the setup with `python3 scripts/decks.py`, which lists the user's decks with their ids. If it fails:
@@ -29,6 +33,18 @@ Check the setup with `python3 scripts/decks.py`, which lists the user's decks wi
 - **`config`:** `MTG_BASE_URL` isn't set.
 
 ## 0. Load the context first
+
+**A typical first look at a deck** is one command, `python3 scripts/analyze.py DECK_ID`. It prints the version and counts, the notes, the commander's exact text, the fundamentals check, the tags and what is still to buy. It only reads. It is the same as these, run one after the other:
+
+```
+python3 scripts/decks.py                                      # your decks and their ids
+python3 scripts/decks.py DECK_ID                              # version, counts, queue, notes
+python3 scripts/cards.py "COMMANDER NAME"                     # the commander's exact text
+python3 scripts/decks.py DECK_ID --export decklist | python3 scripts/check_list.py -
+python3 scripts/decks.py DECK_ID --export shopping | python3 scripts/prices.py --cap 5 -
+```
+
+Read the notes before anything else in that report, then go on from step 1. The steps below say what each part is for.
 
 1. **Read the deck's notes.** Run `python3 scripts/decks.py DECK_ID`, which prints the counts, queued changes and the notes. The notes hold the plan, the user's rules and past decisions. They're private to the deck's owner.
    - Typical rules: a budget cap per card, "don't borrow from friends", "keep my precons intact", play-style likes and dislikes.
@@ -73,6 +89,12 @@ Use these as guardrails, not as laws. A strong theme can bend them, so say so wh
 - **Table fit:** match the user's taste. Avoid stax and locks if they want a fun or casual deck, and say when a card is likely to feel unfun. Wizards' Commander brackets and its "Game Changers" list are a useful shared vocabulary for power level (`cards.py` shows Game Changer status).
 
 Run `scripts/check_list.py` on any candidate list. It checks the count, singleton rule, color identity and legality, and gives an approximate count for each slot. Then reason about the gaps it reports. Its categories are heuristic and read from rules text, so confirm a borderline card by hand.
+
+**Tag the cards with their slot.** A deck on the site has tags per card (`tags` on every entry of `GET /api/v1/decks/<id>`), and its page groups and filters by them. Whenever you work out which cards are the deck's ramp, card advantage, targeted disruption, mass disruption and so on, save that breakdown as tags so the user sees it on the deck page:
+- `scripts/tags.py DECK_ID --from-check --plan` shows the tags `check_list.py`'s slots would set: `ramp`, `card advantage`, `targeted disruption`, `mass disruption`, `protection`, `graveyard hate`, `no max hand size`. Without `--plan` it sets them. It only touches those tags.
+- Correct what the heuristic got wrong, and add the deck's own roles (`win condition`, `engine`, `sac outlet`), with a file: `scripts/tags.py DECK_ID FILE.json`, where the file is `{"Sol Ring": ["ramp"], "Skullclamp": ["card advantage", "engine"]}`. A card's tags are replaced by the ones given, and `[]` clears them.
+- Use the same few tag names across a person's decks. A tag is lowercase, at most 32 characters, and a card takes at most 8.
+- Tags are labels, not part of the list: setting them records no version, needs no cut, and works while the Modify page has a queue. `scripts/tags.py DECK_ID` lists them. The site never tags a card by itself.
 
 ## 3. Finding cards
 
@@ -156,12 +178,14 @@ Keep the notes short and current. Edit stale lines rather than appending forever
 
 ## Scripts
 
-- `scripts/decks.py [DECK_ID] [--owner ID] [--export KIND] [--set-notes FILE|-]`: the user's decks with ids, one deck's counts, queue and notes, a text list, or new notes.
+- `scripts/analyze.py DECK_ID [--json]`: the first look at a deck in one report: version and counts, notes, the commander's text, the check, the tags, and what is still to buy. Read-only.
+- `scripts/decks.py [DECK_ID] [--owner ID] [--export KIND] [--set-notes FILE|-] [--json]`: the user's decks with ids, one deck's counts, queue, tags and notes, a text list, or new notes.
 - `scripts/cards.py NAME... | - | --set SET --number N`: exact oracle text, identity, Commander legality and Game Changer status.
-- `scripts/search.py QUERY [--limit N] [--order edhrec] [--max-usd N] [--full]`: a Scryfall search, one line per card.
-- `scripts/check_list.py LIST [--commander NAME]`: count, singleton rule, color identity, legality, slot counts, curve and pips. LIST is decklist text: `Commander` and `Deck` sections, `N Name` lines.
-- `scripts/prices.py [--cap 5] NAME... | -`: cheapest paper USD per card (from Scryfall's daily bulk file, cached for a day in `.scryfall_cache/bulk/`), the total, and anything over the cap.
-- `scripts/who_owns.py NAME... | -`: every owner's copies of each card, and where they are.
+- `scripts/search.py QUERY [--limit N] [--order edhrec] [--max-usd N] [--full] [--json]`: a Scryfall search, one line per card.
+- `scripts/check_list.py LIST | - [--commander NAME] [--json]`: count, singleton rule, color identity, legality, slot counts, curve and pips. LIST is a file of decklist text (`Commander` and `Deck` sections, `N Name` lines), or `-` for stdin.
+- `scripts/tags.py DECK_ID [FILE.json | - | --from-check] [--plan] [--json]`: list a deck's card tags, or set them from a file or from `check_list.py`'s slots (dry run printed first).
+- `scripts/prices.py [--cap 5] [--json] NAME... | -`: cheapest paper USD per card (from Scryfall's daily bulk file, cached for a day in `.scryfall_cache/bulk/`), the total, and anything over the cap.
+- `scripts/who_owns.py [--json] NAME... | -`: every owner's copies of each card, and where they are.
 - `scripts/suggest.py DECK_ID FILE.json [--dry-run] [--no-prices] | DECK_ID --list`: post a themed batch of suggestions (prices looked up), or list them with their state and votes.
 - `scripts/apply_list.py DECK_ID (--target LIST | --pairs JSON) [--plan] [--note TEXT]`: diff, dry run (printed), then apply as one version with `expect_version`, and verify.
 - `scripts/_api.py`: the small API client the scripts share (`get`/`post`/`put`/`delete`; raises `ApiError`, or `ConfirmRequired` carrying the preview and token). Import it for any other API call, with `scripts/` on `sys.path`.

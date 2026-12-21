@@ -1,12 +1,12 @@
 """Who owns each card, and where those copies are -- from the site's API
 (/api/v1/cards/owners), so no database snapshot is needed.
 
-    python3 scripts/who_owns.py NAME... | -
+    python3 scripts/who_owns.py [--json] NAME... | -
 """
 import sys
 
 import _api
-from _common import key, read_names
+from _common import emit_json, key, read_names
 
 NOT_IN_A_DECK = "not in a deck"
 CHUNK = 40  # names per request, to keep the URL short
@@ -29,11 +29,18 @@ def main(argv: list[str]) -> None:
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         return
+    as_json = "--json" in argv
+    argv = [a for a in argv if a != "--json"]
     wanted = {key(n): n for _, n in read_names(argv)}
     names = list(wanted.values())
+    found = []
     for i in range(0, len(names), CHUNK):
-        for line in lines(_api.get("/cards/owners", name=names[i:i + CHUNK])["cards"]):
-            print(line)
+        found += _api.get("/cards/owners", name=names[i:i + CHUNK])["cards"]
+    if as_json:
+        emit_json({"cards": found})
+        return
+    for line in lines(found):
+        print(line)
 
 
 if __name__ == "__main__":

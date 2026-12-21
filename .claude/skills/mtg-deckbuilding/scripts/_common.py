@@ -37,10 +37,28 @@ def read_names(args: list[str]) -> list[tuple[int, str]]:
     return out
 
 
-def read_list(path: str) -> tuple[collections.Counter, dict, str | None]:
-    """A decklist file -> (Counter by key, display names, commander name)."""
+def emit_json(data) -> None:
+    """What every script's --json prints: one JSON document on stdout."""
+    print(json.dumps(data, indent=2, ensure_ascii=False))
+
+
+def read_text(path: str) -> str:
+    """A file's text, or stdin's when path is '-'."""
+    if path == "-":
+        return sys.stdin.read()
     with open(path) as f:
-        parsed = parse(f.read())
+        return f.read()
+
+
+def read_list(path: str) -> tuple[collections.Counter, dict, str | None]:
+    """A decklist file (or '-' for stdin) -> (Counter by key, display names,
+    commander name)."""
+    return parse_list(read_text(path))
+
+
+def parse_list(text: str) -> tuple[collections.Counter, dict, str | None]:
+    """Decklist text -> (Counter by key, display names, commander name)."""
+    parsed = parse(text)
     counts, names, commander = collections.Counter(), {}, None
     for e in parsed.entries:
         counts[key(e.name)] += e.qty
