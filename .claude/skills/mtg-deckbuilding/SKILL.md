@@ -24,6 +24,8 @@ dry run first.
 
 Never put these on a command line, print them, or paste them into chat.
 
+**Keeping a downloaded copy current.** `python3 scripts/update.py` compares this copy with the site's current skill and says what differs; `--apply` replaces those files. It never touches your `.env` or the Scryfall cache. Run it when a script or an API field described here seems to be missing. (In the mtgtracker repo, `git pull` instead.)
+
 **Output.** Every script prints text for reading. `decks.py`, `analyze.py`, `check_list.py`, `search.py`, `prices.py`, `who_owns.py` and `tags.py` also take `--json` for one JSON document instead, when you want to pick fields out. Scripts that read a list or names take `-` for stdin, so they pipe: `decks.py 11 --export decklist | check_list.py -`.
 
 **Who you act for.** A token from someone's profile page acts for that person only. Their decks and collection are theirs to change. Friends' decks and copies are read-only views, as they are on the site, and anything aimed at someone else is refused (403).
@@ -188,4 +190,5 @@ Keep the notes short and current. Edit stale lines rather than appending forever
 - `scripts/who_owns.py [--json] NAME... | -`: every owner's copies of each card, and where they are.
 - `scripts/suggest.py DECK_ID FILE.json [--dry-run] [--no-prices] | DECK_ID --list`: post a themed batch of suggestions (prices looked up), or list them with their state and votes.
 - `scripts/apply_list.py DECK_ID (--target LIST | --pairs JSON) [--plan] [--note TEXT]`: diff, dry run (printed), then apply as one version with `expect_version`, and verify.
+- `scripts/update.py [--apply] [--json]`: compare this copy of the skill with the site's (`GET /api/v1/skill`) and, with `--apply`, replace what differs. The token stays.
 - `scripts/_api.py`: the small API client the scripts share (`get`/`post`/`put`/`delete`; raises `ApiError`, or `ConfirmRequired` carrying the preview and token). Import it for any other API call, with `scripts/` on `sys.path`.

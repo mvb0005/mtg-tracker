@@ -12,6 +12,7 @@ the skill with that token inside, built in memory and never stored.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import zipfile
 from pathlib import Path
@@ -43,6 +44,22 @@ def files(env_text: str | None = None) -> list[tuple[str, bytes]]:
     if env_text is not None:
         out.append((f"{NAME}/.env", env_text.encode()))
     return out
+
+
+def manifest() -> list[dict]:
+    """[{path, sha256, size}] of the skill's files, as paths inside the skill
+    folder ("SKILL.md", "scripts/decks.py"). Never a .env."""
+    prefix = f"{NAME}/"
+    return [{"path": name.removeprefix(prefix), "sha256": hashlib.sha256(data).hexdigest(),
+             "size": len(data)} for name, data in files()]
+
+
+def version() -> str:
+    """A short id of the skill's content: it changes when any file does."""
+    digest = hashlib.sha256()
+    for entry in manifest():
+        digest.update(f"{entry['path']}\0{entry['sha256']}\n".encode())
+    return digest.hexdigest()[:12]
 
 
 def build(env_text: str | None = None) -> bytes:

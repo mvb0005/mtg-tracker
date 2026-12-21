@@ -181,20 +181,39 @@ def _setup() -> tuple[httpx.Client, Config]:
     return _client, _config
 
 
-def request(method: str, path: str, *, params=None, json=None, files=None, confirm=None) -> dict:
-    """One API call; the parsed JSON body, or ApiError / ConfirmRequired."""
+def _send(method: str, path: str, *, params=None, json=None, files=None) -> httpx.Response:
     client, cfg = _setup()
-    params = dict(params or {})
-    if confirm:
-        params["confirm"] = confirm
     try:
         headers = headers_for(cfg, act_for=_server_wants_act_for(client, cfg))
         if _agent_of is not None and "X-Act-For" in headers:
             headers["X-Act-For"] = str(_agent_of)
-        resp = client.request(method, PREFIX + path, params=params or None, json=json, files=files,
+        return client.request(method, PREFIX + path, params=params or None, json=json, files=files,
                               headers=headers)
     except httpx.HTTPError as exc:
         raise ApiError(0, "network", f"couldn't reach {cfg.base_url} ({type(exc).__name__})") from None
+
+
+def download(path: str) -> bytes:
+    """A GET whose answer is a file (the skill zip), not JSON."""
+    resp = _send("GET", path)
+    kind = resp.headers.get("content-type", "")
+    if resp.is_success and not kind.startswith(("application/json", "text/html")):
+        return resp.content
+    _parse(resp)  # raises: an API error, or a sign-in page
+    raise ApiError(resp.status_code, "not_a_file", "the response wasn't a file")
+
+
+def request(method: str, path: str, *, params=None, json=None, files=None, confirm=None) -> dict:
+    """One API call; the parsed JSON body, or ApiError / ConfirmRequired."""
+    params = dict(params or {})
+    if confirm:
+        params["confirm"] = confirm
+    resp = _send(method, path, params=params, json=json, files=files)
+    return _parse(resp)
+
+
+def _parse(resp: httpx.Response) -> dict:
+    """The response's JSON body when it is a success, else the error it stands for."""
     try:
         body = resp.json()
     except ValueError:
