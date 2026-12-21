@@ -9,7 +9,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from mtgtracker import deckmods, users
+from mtgtracker import deckmods, decktags, users
 from mtgtracker.printings import default_json
 from mtgtracker.services import decks as deck_service
 from mtgtracker.services import exports as export_service
@@ -81,6 +81,7 @@ def deck_json(conn: sqlite3.Connection, deck_id: int, viewer: users.User) -> dic
             " WHERE deck_cards.deck_id = ? AND lots.owner_id = ?", (deck_id, viewer.id),
         )
     }
+    tags = decktags.for_deck(conn, deck_id)
     cards, friends = [], {}
     for g in detail["groups"]:
         friends[g["card_name"]] = g["friends"]
@@ -96,7 +97,7 @@ def deck_json(conn: sqlite3.Connection, deck_id: int, viewer: users.User) -> dic
                 "set": g["set_code"], "collector_number": g["collector_number"], "finish": g["finish"],
                 "equipped_here": here, "equipped_in": holder, "needs_printing": bool(g["needs_input"]),
                 "default_printing": default_json(g["scryfall_id"], g["card_name"], g["finish"]),
-                "friends": g["friends"],
+                "friends": g["friends"], "tags": tags.get(decktags.card_key(g["card_name"]), []),
             }
             if lot_id in mine:
                 card["cost_cents"] = mine[lot_id]
@@ -104,7 +105,8 @@ def deck_json(conn: sqlite3.Connection, deck_id: int, viewer: users.User) -> dic
     cards.sort(key=lambda c: (c["name"].casefold(), c["lot_id"]))
     wants = [
         {"want_id": r["id"], "name": r["card_name"], "scryfall_id": r["scryfall_id"],
-         "friends": friends.get(r["card_name"], [])}
+         "friends": friends.get(r["card_name"], []),
+         "tags": tags.get(decktags.card_key(r["card_name"]), [])}
         for r in conn.execute(
             "SELECT id, card_name, scryfall_id FROM deck_wants WHERE deck_id = ? ORDER BY card_name, id",
             (deck_id,),
@@ -161,7 +163,8 @@ def get_deck(deck_id: int, request: Request, conn: sqlite3.Connection = Depends(
     collector_number}; null when a printing is chosen or none is cached).
     `needs_printing` is kept for older clients and only means "a non-basic
     with no printing chosen"; nothing needs doing about it (`POST /printings`
-    changes a printing)."""
+    changes a printing). `tags` on every card and want are the deck's own
+    labels for that card (`POST /decks/{id}/tags`), [] when it has none."""
     return deck_json(conn, deck_id, me(request))
 
 
@@ -286,6 +289,41 @@ def set_commander(
         notice = deck_service.set_commander(conn, deck_id, name, commit=False)
         commander = conn.execute("SELECT commander FROM decks WHERE id = ?", (deck_id,)).fetchone()[0]
         return {"deck_id": deck_id, "commander": commander, "notice": notice}
+
+    return write(request, conn, save)
+
+
+# --- card tags ------------------------------------------------------------------------
+
+class CardTags(BaseModel):
+    model_config = _strict()
+    name: str
+    tags: list[str]
+
+
+class Tags(BaseModel):
+    model_config = _strict()
+    cards: list[CardTags]
+
+
+@router.post("/decks/{deck_id}/tags")
+def set_tags(deck_id: int, body: Tags, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
+    """Replace the tags of each named card on this deck's list: `{"cards":
+    [{"name": "Sol Ring", "tags": ["ramp"]}]}`. `tags: []` clears a card's
+    tags; cards not named keep theirs. Tags are lowercased and trimmed, at
+    most 32 characters each and 8 per card. All or nothing: a name that isn't
+    on the list (owned or wanted) or a bad tag refuses the request (422).
+    Tags belong to the card in this deck, whichever copy fills the slot.
+    A light update: no new deck version, and the Modify queue doesn't block
+    it. Owner only."""
+    require_own_deck(conn, deck_id, me(request))
+
+    def save() -> dict:
+        notice, updated = deck_service.set_tags(
+            conn, deck_id, [(c.name, c.tags) for c in body.cards], commit=False
+        )
+        return {"deck_id": deck_id, "updated": updated, "tag_counts": decktags.counts(conn, deck_id),
+                "notice": notice}
 
     return write(request, conn, save)
 

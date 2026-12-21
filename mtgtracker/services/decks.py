@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from mtgtracker import commanders, deckmods, users
+from mtgtracker import commanders, deckmods, decktags, users
 from mtgtracker.services import ServiceError, translate_errors
 
 MAX_LIST_CHARS = 50_000
@@ -44,3 +44,16 @@ def set_commander(
     except commanders.CommanderError as exc:
         raise ServiceError(str(exc)) from exc
     return f"{card_name} is now the commander." if card_name else "Commander cleared."
+
+
+def set_tags(
+    conn: sqlite3.Connection, deck_id: int, cards: list[tuple[str, list[str]]], *, commit: bool = True
+) -> tuple[str, list[dict]]:
+    """Replace the tags of the named cards on the deck's list (see
+    decktags.set_tags). Returns the notice and [{name, tags}]."""
+    try:
+        updated = decktags.set_tags(conn, deck_id, cards, commit=commit)
+    except decktags.TagError as exc:
+        raise ServiceError(str(exc)) from exc
+    n = len(updated)
+    return f"Tags set on {n} card{'s' if n != 1 else ''}.", updated
