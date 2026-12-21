@@ -207,12 +207,16 @@ class Git:
         return self.out("commit-tree", tree, *args, "-m", message)
 
     def merge_from_base(self, base_tree: str, theirs: str, message: str) -> None:
-        """Merge commit `theirs` into HEAD as if `base_tree` were their common
-        ancestor, for a repository whose history has no such commit. Leaves
-        the same state as `git merge`: a merge commit, or conflicts with
-        markers and MERGE_HEAD (so `git commit` finishes it and `git merge
-        --abort` undoes it)."""
+        """Merge commit `theirs` into HEAD with `base_tree` as their common
+        ancestor. Used instead of `git merge` for two reasons: a person's own
+        repository shares no commit with `upstream` on its first update, and
+        their files may be committed with Windows line endings, which must
+        not make every line a conflict (the three sides are compared with
+        Unix ones). Leaves the same state as `git merge`: a merge commit, or
+        conflicts with markers and MERGE_HEAD (so `git commit` finishes it
+        and `git merge --abort` undoes it)."""
         git_dir = self.dir / ".git"
+        self("update-index", "-q", "--refresh", check=False)  # so unchanged files count as up to date
         self("read-tree", "-m", "-u", "--aggressive", base_tree, "HEAD", theirs)
         stages: dict[str, dict[int, str]] = {}
         for line in filter(None, self("ls-files", "-u", "-z").stdout.decode().split("\0")):
@@ -226,7 +230,8 @@ class Git:
                 parts = []
                 for stage in (2, 1, 3):
                     part = Path(tmp) / f"stage{stage}"
-                    part.write_bytes(self("cat-file", "blob", blobs[stage]).stdout if stage in blobs else b"")
+                    blob = self("cat-file", "blob", blobs[stage]).stdout if stage in blobs else b""
+                    part.write_bytes(_lf(blob))
                     parts.append(str(part))
                 done = self("merge-file", "-p", "-L", "HEAD", "-L", "base", "-L", UPSTREAM, *parts,
                             check=False)
@@ -303,7 +308,7 @@ def merge(skill_dir: Path, manifest: dict, files: dict[str, bytes]) -> dict:
         # Line endings are not edits: store Unix ones, whatever the files on disk have.
         attributes = skill_dir / ".git" / "info" / "attributes"
         attributes.parent.mkdir(parents=True, exist_ok=True)
-        attributes.write_text("* text=auto\n")
+        attributes.write_text("* text=auto eol=lf\n")
     exclude = skill_dir / ".git" / "info" / "exclude"
     exclude.parent.mkdir(parents=True, exist_ok=True)
     if EXCLUDE not in (exclude.read_text() if exclude.exists() else ""):
@@ -347,17 +352,17 @@ def merge(skill_dir: Path, manifest: dict, files: dict[str, bytes]) -> dict:
     if git.out("rev-parse", f"{UPSTREAM}^{{tree}}") != tree:
         tip = git.commit_tree(tree, f"The site's skill, version {version}", tip)
         git("update-ref", f"refs/heads/{UPSTREAM}", tip)
-    if git("merge-base", "HEAD", UPSTREAM, check=False).returncode:
+    if git("merge-base", "--is-ancestor", UPSTREAM, "HEAD", check=False).returncode == 0:
+        return {"merged": True, "conflicts": []}  # already merged
+    common = git("merge-base", "HEAD", UPSTREAM, check=False)
+    if common.returncode == 0:
+        base = common.stdout.decode().strip()
+    else:
         # Their own history, not yet joined to `upstream` (a first update, or
         # one that was aborted): merge from upstream's first commit, the base.
-        root = git.out("rev-list", "--max-parents=0", UPSTREAM).splitlines()[-1]
-        git.merge_from_base(git.out("rev-parse", f"{root}^{{tree}}"), tip, message)
-        return {"merged": not git.unmerged(), "conflicts": git.unmerged()}
-    done = git("merge", "--no-edit", "-m", message, UPSTREAM, check=False)
+        base = git.out("rev-list", "--max-parents=0", UPSTREAM).splitlines()[-1]
+    git.merge_from_base(git.out("rev-parse", f"{base}^{{tree}}"), tip, message)
     conflicts = git.unmerged()
-    if done.returncode and not conflicts:
-        said = (done.stderr or done.stdout).decode(errors="replace").strip()[:300]
-        raise UpdateError(f"git merge failed: {said}")
     return {"merged": not conflicts, "conflicts": conflicts}
 
 
