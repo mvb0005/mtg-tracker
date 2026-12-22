@@ -7,6 +7,7 @@ from contextlib import contextmanager
 import pytest
 
 from mtgtracker import db
+from mtgtracker.play import routes as play
 
 from .test_discord import _room, _session, discord  # noqa: F401 (fixture)
 from .test_multiuser import _cf_client, signer  # noqa: F401 (fixture)
@@ -168,3 +169,19 @@ def test_a_signed_in_poll_takes_no_write_lock(db_path, forge, signer, no_waiting
     assert _lobby(client, code).status_code == 200
     with _writing(db_path):
         assert _lobby(client, code).status_code == 200
+
+
+def test_a_start_clears_the_lobbys_old_error(client, forge, monkeypatch, db_path):  # noqa: F811
+    code = _new_lobby(client)
+    _lobby(client, code, deckId=_deck(db_path)["id"], opponents=["neyali"])
+    assert "Moxfield" in _lobby(client, code, importUrl="https://example.com/bad").json()["error"]
+    seen = []
+    real_start = play.start_table
+
+    def start_table(*args, **kwargs):
+        seen.append(_lobby(client, code).json())  # a poll while the table comes up
+        return real_start(*args, **kwargs)
+
+    monkeypatch.setattr(play, "start_table", start_table)
+    assert _lobby(client, code, start=True).json()["error"] is None
+    assert [(v["starting"], v["error"]) for v in seen] == [(True, None)]
