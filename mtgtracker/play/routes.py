@@ -213,6 +213,11 @@ def play_page(request: Request):
     return RedirectResponse(f"{path}?{query}" if query else path, status_code=303)
 
 
+def _problem(request: Request, status: int, heading: str, text: str) -> HTMLResponse:
+    """A page for someone whose link or button leads nowhere, with the way back to Play."""
+    return render(request, "play_problem.html", status_code=status, heading=heading, text=text)
+
+
 def _tables(request: Request, conn: sqlite3.Connection, person) -> dict:
     """The lobby page's games: running ones (a friend's you sit in, yours to rejoin or end, others' to
     spectate) and your recent ones. Settles games that ended while nobody was looking."""
@@ -630,7 +635,8 @@ def play_lobby_page(
     conn: sqlite3.Connection = Depends(get_conn),
 ):
     if not lobbies.valid_code(code):
-        raise HTTPException(status_code=404, detail="No such lobby")
+        text = "Part of it may be missing. Ask your friend to copy it again, or open a lobby of your own."
+        return _problem(request, 404, "That lobby link isn't right", text)
     person = me(request)
     return render(
         request,
@@ -704,10 +710,9 @@ async def play_end(request: Request, conn: sqlite3.Connection = Depends(get_conn
         return redirect(back, error="No game server is set up for this tracker")
     match_id = str(form.get("match_id", ""))
     game = conn.execute("SELECT host_id, status FROM play_games WHERE match_id = ?", (match_id,)).fetchone()
-    if game is not None and game["host_id"] != person.id and not person.is_admin:
-        raise HTTPException(status_code=403, detail="That isn't your game")
-    if game is None and not person.is_admin:
-        raise HTTPException(status_code=403, detail="That isn't your game")
+    if not person.is_admin and (game is None or game["host_id"] != person.id):
+        text = "Only whoever started a game can end it."
+        return _problem(request, 403, "That isn't your game", text)
     try:
         server = where.server_for(match_id)
         ended = server is not None and server.end(match_id)
@@ -796,16 +801,23 @@ def _may_watch(match_id: str, request: Request, conn: sqlite3.Connection) -> Non
         raise HTTPException(status_code=404, detail="No such game")
 
 
+def _replay_or_page(match_id: str, seat: int | None, request: Request, conn: sqlite3.Connection) -> Response:
+    """The replay. When there is none to show, a page for a browser that came by a link; the replay page
+    itself fetches this, and gets JSON."""
+    try:
+        return _replay(match_id, seat, request, conn)
+    except HTTPException as exc:
+        if exc.status_code != 404 or "text/html" not in request.headers.get("accept", ""):
+            raise
+        text = "That game has no replay, or it isn't one you played in."
+        return _problem(request, 404, "No replay here", text)
+
+
 @router.get("/play/games/{match_id}/replay")
 def play_replay_first(match_id: str, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
     """What the replay page (/play/table/<id>/replay/) shows without ?seat: everyone's view of a game with one
     replay, or the first seat's file of an older game."""
-    table = games.table_replay_path(request.app.state.db_path, match_id)
-    if table is not None and table.exists():
-        _may_watch(match_id, request, conn)
-        return _projected(table, match_id, None)
-    seats = games.replay_seats(request.app.state.db_path, match_id)
-    return play_replay_download(match_id, seats[0] if seats else 0, request, conn)
+    return _replay_or_page(match_id, None, request, conn)
 
 
 @router.get("/play/games/{match_id}/replay/{seat}")
@@ -813,10 +825,17 @@ def play_replay_download(
     match_id: str, seat: int, request: Request, conn: sqlite3.Connection = Depends(get_conn)
 ):
     """A seat's view of the game, as a per-seat replay file."""
+    return _replay_or_page(match_id, seat, request, conn)
+
+
+def _replay(match_id: str, seat: int | None, request: Request, conn: sqlite3.Connection) -> Response:
     _may_watch(match_id, request, conn)
     table = games.table_replay_path(request.app.state.db_path, match_id)
     if table is not None and table.exists():
         return _projected(table, match_id, seat)
+    if seat is None:
+        seats = games.replay_seats(request.app.state.db_path, match_id)
+        seat = seats[0] if seats else 0
     path = games.replay_path(request.app.state.db_path, match_id, seat)
     if path is None or not path.exists():
         raise HTTPException(status_code=404, detail="No replay for that game")

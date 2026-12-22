@@ -1,6 +1,7 @@
 """Play when something is wrong: the game server down, refusing or busy, bad posts from it, replays with
 nothing to play on, and the cluster's own errors. What people are told, and that no game is lost for it."""
 
+import html
 import json
 
 import httpx
@@ -240,12 +241,12 @@ PAGE = {"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}  # what a browser
 def _is_a_page(res, status, heading):
     assert res.status_code == status
     assert res.headers["content-type"].startswith("text/html")
-    assert f"<h1>{heading}</h1>" in res.text
+    assert f"<h1>{heading}</h1>" in html.unescape(res.text)
     assert '<a class="btn primary" href="/play">' in res.text
 
 
 def test_a_bad_lobby_link_is_a_page_with_a_way_on(client, forge):  # noqa: F811
-    _is_a_page(client.get("/play/lobby/not-a-code"), 404, "That lobby link isn’t right")
+    _is_a_page(client.get("/play/lobby/not-a-code"), 404, "That lobby link isn't right")
     poll = _lobby(client, "not-a-code")
     assert (poll.status_code, poll.json()) == (404, {"detail": "No such lobby"}), "the poll stays JSON"
 
@@ -270,4 +271,4 @@ def test_ending_someone_elses_game_is_refused_with_a_page(db_path, forge):  # no
     other = TestClient(create_app(db_path, auth=AuthConfig(mode="dev")))
     other.cookies.set(DEV_COOKIE, str(friend.id))
     for match_id in (MATCH, "f" * 16):
-        _is_a_page(other.post("/play/end", data={"match_id": match_id}), 403, "That isn’t your game")
+        _is_a_page(other.post("/play/end", data={"match_id": match_id}), 403, "That isn't your game")
