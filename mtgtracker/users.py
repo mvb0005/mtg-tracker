@@ -292,19 +292,21 @@ def revoke_credential(conn: sqlite3.Connection, credential_id: int, *, commit: b
 def credential_user(conn: sqlite3.Connection, cf_client_id: str) -> User | None:
     """The system user behind a service token's Client ID, or None if it is
     unknown, revoked, or its user is disabled or not a system user. Marks
-    the credential used."""
+    the credential used, at most once a minute (last_used_at is shown to the
+    minute); otherwise it only reads, so it takes no write lock."""
     row = conn.execute(
-        "SELECT c.id AS cid, u.* FROM service_credentials c JOIN users u ON u.id = c.user_id"
+        "SELECT c.id AS cid, c.last_used_at, u.* FROM service_credentials c JOIN users u ON u.id = c.user_id"
         " WHERE c.cf_client_id = ? AND c.revoked_at IS NULL AND u.kind = 'system' AND u.disabled_at IS NULL",
         (cf_client_id,),
     ).fetchone()
     if row is None:
         return None
-    conn.execute(
-        "UPDATE service_credentials SET last_used_at = ? WHERE id = ?",
-        (datetime.now(UTC).isoformat(), row["cid"]),
-    )
-    conn.commit()
+    now = datetime.now(UTC)
+    if row["last_used_at"] is None or row["last_used_at"] < (now - timedelta(minutes=1)).isoformat():
+        conn.execute(
+            "UPDATE service_credentials SET last_used_at = ? WHERE id = ?", (now.isoformat(), row["cid"])
+        )
+        conn.commit()
     return _user(row)
 
 

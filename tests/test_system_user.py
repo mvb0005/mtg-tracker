@@ -5,6 +5,7 @@ import base64
 import json
 import sqlite3
 import time
+from datetime import UTC, datetime, timedelta
 
 import jwt
 import pytest
@@ -81,6 +82,32 @@ def test_migration_0008_on_a_populated_db(tmp_path):
         conn.execute("INSERT INTO audit_log (at, actor_id, principal_id, method, path, action)"
                      " VALUES ('t', 1, 99, 'POST', '/', 'x')")
     conn.close()
+
+
+def test_a_credentials_use_is_recorded_at_most_once_a_minute(world):
+    conn, other = db.connect(world["db_path"]), db.connect(world["db_path"])
+    conn.execute("PRAGMA busy_timeout = 0")
+    used = lambda: other.execute("SELECT last_used_at FROM service_credentials").fetchone()[0]  # noqa: E731
+    logs = "SELECT COUNT(*) FROM changelog WHERE tbl = 'service_credentials'"
+    assert used() is None
+    assert users.credential_user(conn, CLIENT_ID).id == world["claude"].id
+    first, rows = used(), other.execute(logs).fetchone()[0]
+    assert first is not None
+
+    other.execute("BEGIN IMMEDIATE")  # someone else is writing: the next request mustn't even try to
+    assert users.credential_user(conn, CLIENT_ID).id == world["claude"].id
+    other.rollback()
+    assert (used(), other.execute(logs).fetchone()[0]) == (first, rows)
+
+    old = (datetime.now(UTC) - timedelta(seconds=61)).isoformat()
+    other.execute("UPDATE service_credentials SET last_used_at = ?", (old,))
+    other.commit()
+    rows = other.execute(logs).fetchone()[0]
+    users.credential_user(conn, CLIENT_ID)
+    assert used() >= first
+    assert other.execute(logs).fetchone()[0] == rows + 1
+    conn.close()
+    other.close()
 
 
 def test_users_module_rules(db_path):
