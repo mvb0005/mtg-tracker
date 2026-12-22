@@ -172,7 +172,7 @@ export function createLobby(opts) {
     const seats = seated.length + r.opponents.length;
     const full = seats >= r.maxSeats;
     const starting = r.starting || pressedStart;
-    const ready = seated.length > 0 && seats >= 2 && seats <= r.maxSeats && !starting && !r.started;
+    const ready = seated.length > 0 && seats >= 2 && seats <= r.maxSeats && !starting && !r.started && !r.problem;
 
     const mini = (item, fallback) => (hasArt(item?.commander)
       ? el('img', {
@@ -296,13 +296,13 @@ export function createLobby(opts) {
       players,
       el('div', { class: 'lb-actions', 'data-key': 'actions' },
         el('button', { type: 'button', class: 'primary', 'data-key': 'start', disabled: !ready, 'aria-busy': starting ? 'true' : null,
-          onclick: pressStart },
+          title: r.problem, onclick: pressStart },
           starting ? 'Starting… setting up the table' : `Start game · ${seats} seat${seats === 1 ? '' : 's'}`),
         starting ? el('span', { class: opts.note }, 'This can take up to a minute while a table comes up.')
           : null,
-        !full && !starting ? el('span', { class: opts.note }, 'Pick your commander below, or hit + to add an AI.') : null,
+        !full && !starting && !r.problem ? el('span', { class: opts.note }, 'Pick your commander below, or hit + to add an AI.') : null,
         opts.notes?.(r, seated)),
-      r.error ? el('p', { class: opts.error }, r.error) : null,
+      r.error && r.error !== r.problem ? el('p', { class: opts.error }, r.error) : null,
       el('h2', {}, 'Import a deck'),
       el('form', { class: 'lb-import', 'data-key': 'import', onsubmit: submitImport },
         el('input', {
@@ -322,8 +322,10 @@ export function createLobby(opts) {
         el('h2', {}, 'Shared decks ', r.sharedBy ? el('span', { class: opts.note }, `${r.sharedBy}’s`) : null),
         el('ul', { class: 'lb-decks', 'data-key': 'shared' }, r.shared.map((d) => deckRow(d, d.id, `deck:${d.id}`, d.name))),
       ] : null,
-      el('h2', {}, 'Bracket 2 precons ', el('span', { class: opts.note }, `${r.roster.length} decks`)),
-      el('ul', { class: 'lb-decks', 'data-key': 'precons' }, r.roster.map((o) => deckRow(o, o.id, o.id, o.deck))),
+      r.roster.length ? [
+        el('h2', {}, 'Bracket 2 precons ', el('span', { class: opts.note }, `${r.roster.length} decks`)),
+        el('ul', { class: 'lb-decks', 'data-key': 'precons' }, r.roster.map((o) => deckRow(o, o.id, o.id, o.deck))),
+      ] : null,
       modal,
     );
   }
