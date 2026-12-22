@@ -121,7 +121,8 @@ async function start() {
     status.textContent = 'Asking for the camera…';
     video.srcObject = await navigator.mediaDevices.getUserMedia({
       audio: false,
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      // resizeMode none: a size the camera really has, never a crop of one.
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, resizeMode: 'none' },
     });
     await video.play();
     guide.hidden = false;
