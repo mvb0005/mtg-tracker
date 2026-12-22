@@ -1,0 +1,47 @@
+{
+  "seats": [
+    {"index": 0, "person": "1"},
+    {"index": 1, "person": "2"},
+    {"index": 2}
+  ],
+  "events": [
+    {"t": "deck", "seat": 0, "cards": ["Diabolic Edict", "Healer's Hawk", "Krenko's Command", "Lightning Bolt", "Lightning Bolt", "Mogg Fanatic", "Swords to Plowshares"]},
+    {"t": "deck", "seat": 1, "cards": ["Grizzly Bears", "Shock"]},
+    {"t": "deck", "seat": 2, "cards": ["Shock"]},
+    {"t": "cast", "turn": 1, "seat": 0, "card": "Lightning Bolt", "id": 10},
+    {"t": "damage", "turn": 1, "seat": 0, "card": "Lightning Bolt", "id": 10, "amount": 3, "combat": false, "target": {"kind": "card", "id": 20, "seat": 1}},
+    {"t": "leave", "turn": 1, "id": 20, "seat": 1, "creature": true, "to": "graveyard", "cause": null},
+    {"t": "cast", "turn": 2, "seat": 0, "card": "Swords to Plowshares", "id": 11},
+    {"t": "leave", "turn": 2, "id": 21, "seat": 1, "creature": true, "to": "exile", "cause": {"seat": 0, "card": "Swords to Plowshares", "id": 11}},
+    {"t": "cast", "turn": 3, "seat": 0, "card": "Diabolic Edict", "id": 12},
+    {"t": "leave", "turn": 3, "id": 22, "seat": 1, "creature": true, "to": "graveyard", "cause": {"seat": 0, "card": "Diabolic Edict", "id": 12}},
+    {"t": "leave", "turn": 3, "id": 90, "seat": 1, "creature": false, "to": "exile", "cause": {"seat": 0, "card": "Lightning Bolt", "id": 10}},
+    {"t": "damage", "turn": 4, "seat": 0, "card": "Lightning Bolt", "id": 10, "amount": 1, "combat": false, "target": {"kind": "card", "id": 81, "seat": 1}},
+    {"t": "leave", "turn": 4, "id": 30, "seat": 0, "creature": true, "to": "graveyard", "cause": {"seat": 0, "card": "Mogg Fanatic", "id": 30}},
+    {"t": "leave", "turn": 5, "id": 81, "seat": 1, "creature": true, "to": "graveyard", "cause": null},
+    {"t": "life", "turn": 5, "seat": 0, "card": "Healer's Hawk", "id": 40, "amount": 1},
+    {"t": "damage", "turn": 5, "seat": 0, "card": "Krenko's Command", "id": 50, "amount": 2, "combat": true, "target": {"kind": "player", "seat": 1}},
+    {"t": "damage", "turn": 6, "seat": 2, "card": "Shock", "id": 60, "amount": 2, "combat": false, "target": {"kind": "player", "seat": 0}},
+    {"t": "damage", "turn": 8, "seat": 1, "card": "Shock", "id": 61, "amount": 1, "combat": false, "target": {"kind": "card", "id": 80, "seat": 0}},
+    {"t": "damage", "turn": 8, "seat": 0, "card": "Lightning Bolt", "id": 10, "amount": 1, "combat": false, "target": {"kind": "card", "id": 80, "seat": 0}},
+    {"t": "leave", "turn": 8, "id": 80, "seat": 0, "creature": true, "to": "graveyard", "cause": null},
+    {"t": "end", "winner": 0, "battlefield": [
+      {"seat": 0, "cards": ["Healer's Hawk", "Healer's Hawk", "Krenko's Command"]},
+      {"seat": 1, "cards": ["Grizzly Bears"]}
+    ]}
+  ],
+  "stats": {
+    "1": {
+      "Diabolic Edict": {"casts": 1, "games": 1, "kills": 1},
+      "Healer's Hawk": {"games": 1, "life": 1, "wins": 1},
+      "Krenko's Command": {"damage": 2, "games": 1, "wins": 1},
+      "Lightning Bolt": {"casts": 1, "damage": 5, "games": 1, "kills": 1},
+      "Mogg Fanatic": {"games": 1},
+      "Swords to Plowshares": {"casts": 1, "games": 1, "kills": 1}
+    },
+    "2": {
+      "Grizzly Bears": {"games": 1},
+      "Shock": {"damage": 1, "games": 1, "kills": 1}
+    }
+  }
+}

@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from mtgtracker import db, users
@@ -11,9 +12,8 @@ from mtgtracker.play import card_stats, games
 from mtgtracker.web.app import create_app
 from mtgtracker.web.auth import DEV_COOKIE, AuthConfig
 
-FIXTURE = (
-    Path(__file__).resolve().parents[2] / "forge" / "forge-gui-web" / "tools" / "card-stats-fixture.json"
-)
+FIXTURE = Path(__file__).parent / "fixtures" / "card_stats_fixture.json"  # a copy of Forge's, checked below
+FORGE_FIXTURE = Path("forge", "forge-gui-web", "tools", "card-stats-fixture.json")
 SECRET = "s3cret-for-tests"
 
 
@@ -52,6 +52,16 @@ def _result(data, match_id="m-stats", **extra):
         "events": data["events"],
         **extra,
     }
+
+
+def test_the_fixture_is_still_forges():
+    """The contract is Forge's file (forge.web.CardStats tests against it). Compared with the nearest Forge
+    checkout beside this one; where there is none, the copy is all there is to test."""
+    nearby = (p / FORGE_FIXTURE for p in Path(__file__).resolve().parents)
+    found = next((p for p in nearby if p.exists()), None)
+    if found is None:
+        pytest.skip("no Forge checkout beside this one")
+    assert json.loads(found.read_text(encoding="utf-8")) == _fixture(), f"copy {found} to {FIXTURE.name}"
 
 
 def test_fold_matches_the_shared_fixture():
