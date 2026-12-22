@@ -3,6 +3,7 @@ const { createLobby, el } = await import(`/discord/static/lobby.js?v=${document.
 
 const POLL_MS = 1500;
 let sent = 0; // the last change we sent: a poll answered after it is stale
+let picking = 0; // deck and AI changes not answered yet: the server may answer a later poll before them
 let leaving = false; // our game started and we're on our way to its table: keep the "Starting…" screen
 let failed = 0; // polls in a row without an answer
 let trouble = null; // what to say about them, above the lobby
@@ -12,18 +13,21 @@ const UNREACHABLE = 'Can’t reach the tracker, trying again…';
 
 async function send(change = {}) {
   const mine = Object.keys(change).length ? ++sent : sent;
+  const pick = 'deckId' in change || 'opponents' in change;
+  const early = !Object.keys(change).length && picking > 0;
+  if (pick) picking += 1;
   const res = await fetch(location.pathname, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(change),
     redirect: 'manual', // Cloudflare Access answers an ended sign-in with a redirect to its own page
-  }).catch(() => { throw new Error(UNREACHABLE); });
+  }).catch(() => { throw new Error(UNREACHABLE); }).finally(() => { if (pick) picking -= 1; });
   if (res.status === 401 || res.type === 'opaqueredirect') throw new SignedOut('Your sign-in has ended.');
   if (!res.ok) throw new Error(`Lobby failed (${res.status})`);
   const body = await res.json();
   failed = 0;
   trouble = null;
-  if (mine < sent || leaving) return body; // a newer change of ours is on its way, or we're leaving
+  if (mine < sent || early || leaving) return body; // it may miss a change of ours, or we're leaving
   // A game with a seat for us started while we were here, whoever pressed Start: straight to the table. One
   // that was already on when the page opened is one we came back from: takeover shows the way to it.
   if (body.started?.tableUrl && lobby.room && lobby.room.started?.matchId !== body.started.matchId) {
