@@ -13,7 +13,9 @@ STATIC = {
     "activity.mjs": ROOT / "mtgtracker" / "discord" / "static" / "activity.js",
 }
 LOBBY_IMPORT = {
-    "play-lobby.mjs": "import(`/discord/static/lobby.js?v=${document.getElementById('lobby').dataset.lobby}`)",
+    "play-lobby.mjs": (
+        "import(`/discord/static/lobby.js?v=${document.getElementById('lobby').dataset.lobby}`)"
+    ),
     "activity.mjs": "import(`./lobby.js?v=${document.body.dataset.lobby}`)",
 }
 SDK_IMPORT = "'./discord-sdk.js?v=2.5.0'"  # the test stands in for Discord
