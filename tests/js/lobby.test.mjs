@@ -290,7 +290,7 @@ async function openPage(first) {
   globalThis.fetch = async (_url, options) => {
     page.asked = options;
     if (next instanceof Error) throw next;
-    return next.status ? { ok: false, type: 'basic', ...next } : { ok: true, status: 200, type: 'basic', json: async () => next };
+    return 'status' in next ? { ok: false, type: 'basic', ...next } : { ok: true, status: 200, type: 'basic', json: async () => next };
   };
   page.poll = async (answer) => { next = answer; page.tick(); await tick(); };
   await import(`./play-lobby.mjs?load=${++loads}`);

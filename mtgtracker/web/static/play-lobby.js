@@ -4,6 +4,11 @@ const { createLobby, el } = await import(`/discord/static/lobby.js?v=${document.
 const POLL_MS = 1500;
 let sent = 0; // the last change we sent: a poll answered after it is stale
 let leaving = false; // our game started and we're on our way to its table: keep the "Starting…" screen
+let failed = 0; // polls in a row without an answer
+let trouble = null; // what to say about them, above the lobby
+
+class SignedOut extends Error {}
+const UNREACHABLE = 'Can’t reach the tracker, trying again…';
 
 async function send(change = {}) {
   const mine = Object.keys(change).length ? ++sent : sent;
@@ -11,42 +16,66 @@ async function send(change = {}) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(change),
-  });
-  if (!res.ok) throw new Error(res.status === 401 ? 'Sign in to join this lobby.' : `Lobby failed (${res.status})`);
+    redirect: 'manual', // Cloudflare Access answers an ended sign-in with a redirect to its own page
+  }).catch(() => { throw new Error(UNREACHABLE); });
+  if (res.status === 401 || res.type === 'opaqueredirect') throw new SignedOut('Your sign-in has ended.');
+  if (!res.ok) throw new Error(`Lobby failed (${res.status})`);
   const body = await res.json();
+  failed = 0;
+  trouble = null;
   if (mine < sent || leaving) return body; // a newer change of ours is on its way, or we're leaving
+  // A game with a seat for us started while we were here, whoever pressed Start: straight to the table. One
+  // that was already on when the page opened is one we came back from: takeover shows the way to it.
+  if (body.started?.tableUrl && lobby.room && lobby.room.started?.matchId !== body.started.matchId) {
+    // Drawing the started lobby first would flash an empty seat list (the seated players are at the table now).
+    leaving = true;
+    location.href = body.started.tableUrl;
+    return body;
+  }
   lobby.set(body);
   return body;
+}
+
+const troubleLine = () => (trouble instanceof SignedOut
+  ? el('p', { class: 'flash err' }, `${trouble.message} `, el('a', { href: location.pathname }, 'Sign in again'))
+  : trouble && el('p', { class: 'flash err' }, trouble.message));
+
+function pollFailed(e) {
+  failed += 1;
+  if (leaving) return;
+  if (e instanceof SignedOut) trouble = e;
+  else if (failed >= 3) trouble = new Error(UNREACHABLE);
+  else if (!lobby.room) trouble = e; // nothing else to show yet
+  if (lobby.room) lobby.render();
+  else document.getElementById('lobby').replaceChildren(troubleLine());
 }
 
 const lobby = createLobby({
   root: document.getElementById('lobby'),
   send: (change) => send(change).catch((e) => lobby.set({ ...lobby.room, error: e.message })),
   start: async () => {
-    let body;
     try {
-      body = await send({ start: true });
+      await send({ start: true });
     } catch (e) {
       lobby.set({ ...lobby.room, error: e.message });
       return;
     }
-    if (body.started?.tableUrl) {
-      // Straight to the table. Drawing the started lobby first would flash an empty seat list (the seated
-      // players are at the table now), so keep showing "Starting…" until the browser leaves this page.
-      leaving = true;
-      location.href = body.started.tableUrl;
-      await new Promise(() => {});
-    }
+    if (leaving) await new Promise(() => {}); // keep showing "Starting…" until the browser leaves this page
   },
   cardImg: (name) => `/discord/api/card-img?name=${encodeURIComponent(name)}`,
   decksTitle: 'Your decks',
   noDecks: 'No commander decks yet. Import a URL or make one under Decks.',
   note: 'subtle',
   error: 'flash err',
+  // Your own game is on: the way back to your seat, instead of picking for a game that can't start yet.
+  takeover: (r) => (r.started?.tableUrl
+    ? el('div', { 'data-key': 'on' },
+        troubleLine(),
+        el('h2', {}, 'Your game is on'),
+        el('div', { class: 'lb-actions' }, el('a', { class: 'btn primary', href: r.started.tableUrl }, 'Rejoin')))
+    : null),
   top: (r) => [
-    r.started?.tableUrl
-      ? el('div', { class: 'lb-actions' }, el('a', { class: 'btn primary', href: r.started.tableUrl }, 'Join the table'))
-      : null,
+    troubleLine(),
     r.started && !r.started.ticket
       ? el('p', { class: 'subtle' }, 'This lobby’s game is on. You can spectate it from At the tables above (reload), or join the next one.')
       : null,
@@ -72,5 +101,5 @@ if (copyBtn && linkInp) {
 // Back from the table with the Back button restores this page as it was left, mid-"Starting…": reload it.
 window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
 
-send().catch((e) => { document.getElementById('lobby').replaceChildren(el('p', { class: 'flash err' }, e.message)); });
-setInterval(() => send().catch(() => {}), POLL_MS);
+send().catch(pollFailed);
+setInterval(() => send().catch(pollFailed), POLL_MS);
