@@ -127,6 +127,7 @@ def apply(
     if not body.get("start") or lobby.started or lobby.starting:
         return None
     lobby.starting = True
+    lobby.error = None
     seated = sorted(
         (m for m in lobby.members.values() if m.deck_id is not None and not m.in_game), key=lambda m: m.joined
     )
