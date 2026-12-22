@@ -181,6 +181,9 @@ def test_play_is_a_new_lobby_with_your_decks_and_the_roster(client, forge):
 
 
 def test_play_without_a_game_server(client, cache_dir, monkeypatch):
+    from mtgtracker.play import routes as play
+
+    monkeypatch.setattr(play, "_roster", (0.0, []))  # another test's game server may have filled it
     monkeypatch.delenv("FORGE_CONTROL_URL", raising=False)
     view = _start(client, _deck(client.app.state.db_path)["id"], "neyali")
     assert view["problem"].startswith("No game server")
@@ -639,6 +642,7 @@ def test_a_slow_start_doesnt_stall_the_lobbys_polls(client, forge, monkeypatch):
             await ac.post(url, json={"deckId": deck_id, "opponents": ["neyali"]})
             starting = asyncio.create_task(ac.post(url, json={"start": True}))
             while not began.is_set():
+                assert not starting.done(), "the start never reached the table"
                 await asyncio.sleep(0.01)
             poll = (await ac.post(url, json={})).json()
             assert not starting.done()
