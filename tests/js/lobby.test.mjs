@@ -4,22 +4,50 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
+class Text {
+  constructor(text) { Object.assign(this, { nodeName: '#text', textContent: String(text), parent: null }); }
+  remove() { this.parent?.drop(this); }
+}
 class El {
-  constructor(tag) { Object.assign(this, { tag, attrs: {}, kids: [], on: {}, className: '', parent: null }); }
-  setAttribute(k, v) { this.attrs[k] = String(v); }
+  constructor(tag) { Object.assign(this, { nodeName: tag.toUpperCase(), attrs: {}, kids: [], on: {}, className: '', parent: null }); }
+  get attributes() { return Object.entries({ ...this.attrs, ...(this.className && { class: this.className }) }).map(([name, value]) => ({ name, value })); }
+  getAttribute(k) { return (k === 'class' ? this.className : this.attrs[k]) ?? null; }
+  setAttribute(k, v) { if (k === 'class') this.className = v; else this.attrs[k] = String(v); }
+  removeAttribute(k) { if (k === 'class') this.className = ''; else delete this.attrs[k]; }
+  // An input's own state: its attributes until someone types or picks, as in a browser.
+  get value() { return this.typed ?? this.attrs.value ?? ''; }
+  set value(v) { this.typed = v; }
+  get checked() { return this.picked ?? 'checked' in this.attrs; }
+  set checked(v) { this.picked = v; }
   addEventListener(k, f) { (this.on[k] ||= []).push(f); }
-  append(...kids) { for (const k of kids) { if (k instanceof El) k.parent = this; this.kids.push(k); } }
-  replaceChildren(...kids) { this.kids = []; this.append(...kids); }
+  get childNodes() { return this.kids; }
+  get firstChild() { return this.kids[0] ?? null; }
+  insertBefore(k, ref) {
+    k.remove(); // moving a node takes it out first, which drops its focus
+    k.parent = this;
+    this.kids.splice(ref ? this.kids.indexOf(ref) : this.kids.length, 0, k);
+  }
+  append(...kids) { for (const k of kids) this.insertBefore(typeof k === 'object' ? k : new Text(k), null); }
+  replaceChildren(...kids) { for (const k of [...this.kids]) k.remove(); this.append(...kids); }
+  drop(k) {
+    this.kids.splice(this.kids.indexOf(k), 1);
+    k.parent = null;
+    if (k instanceof El && k.contains(document.activeElement)) document.activeElement = null;
+  }
+  remove() { this.parent?.drop(this); }
+  contains(e) { for (; e; e = e.parent) if (e === this) return true; return false; }
   get classList() { return { contains: (c) => this.className.split(' ').includes(c) }; }
-  get textContent() { return this.kids.map((k) => (k instanceof El ? k.textContent : String(k))).join(''); }
-  set textContent(t) { this.kids = [t]; }
+  get textContent() { return this.kids.map((k) => k.textContent).join(''); }
+  set textContent(t) { this.replaceChildren(t); }
   all(test) { return this.kids.filter((k) => k instanceof El).flatMap((k) => [...(test(k) ? [k] : []), ...k.all(test)]); }
   querySelector(sel) { return this.all((e) => e.classList.contains(sel.slice(1)))[0] ?? null; }
   focus() { document.activeElement = this; }
   select() {}
+  setSelectionRange() {}
   fire(type, event = {}) {
     if (type === 'click' && 'disabled' in this.attrs) return undefined;
-    return Promise.all((this.on[type] || []).map((f) => f({ preventDefault() {}, stopPropagation() {}, target: this, ...event })));
+    const heard = [...(this[`on${type}`] ? [this[`on${type}`]] : []), ...(this.on[type] || [])];
+    return Promise.all(heard.map((f) => f({ preventDefault() {}, stopPropagation() {}, target: this, ...event })));
   }
 }
 const ids = {};
@@ -32,7 +60,7 @@ globalThis.document = {
 globalThis.window = { scrollY: 0, scrollTo() {}, addEventListener() {} };
 globalThis.Image = class { set src(_url) { queueMicrotask(() => this.onload?.()); } };
 
-const { createLobby } = await import('./lobby.mjs');
+const { createLobby, el } = await import('./lobby.mjs');
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 const precon = (id) => ({ id, commander: `${id} the Commander`, deck: `${id} precon`, archetype: 'Aggro' });
@@ -132,6 +160,91 @@ test('the import box keeps its text through polls and a failed import', async ()
   lobby.set(room());
   await root.querySelector('.lb-import').fire('submit');
   assert.equal(root.querySelector('.lb-import-input').attrs.value, '');
+});
+
+const nodes = () => [root, ...root.all(() => true)].flatMap((e) => e.kids);
+const inputFor = (id) => root.all((e) => e.attrs.name === 'deck').find((e) => e.attrs.value === String(id));
+const removeFor = (name) => byClass('lb-remove').find((b) => b.attrs.title === `Remove ${name} the Commander`);
+
+test('a poll that says the same keeps every node', async () => {
+  lobby.set(seated({ opponents: ['a', 'a'] }));
+  await tick(); // the commanders' pictures load
+  const before = nodes();
+  lobby.set(seated({ opponents: ['a', 'a'] }));
+  assert.ok(before.length > 50);
+  assert.deepEqual(nodes().map((n, i) => n === before[i]), before.map(() => true));
+});
+
+test('a poll with news keeps the focus, and the button being pressed', async () => {
+  lobby.set(seated({ opponents: ['a'] }));
+  await tick();
+  const news = seated({
+    members: [{ id: '1', name: 'Ann', deck: DRAGONS }, { id: '2', name: 'Bob', deck: null }],
+    opponents: ['b', 'a'], error: 'Not supported', shared: [{ id: 9, name: 'Cats', commander: 'Arahbo' }],
+  });
+  const kept = [inputFor('c'), startButton(), removeFor('a'), byClass('lb-add').at(-1), root.querySelector('.lb-import-input')];
+  inputFor('c').focus();
+  lobby.set(news);
+  assert.match(root.textContent, /Bob.*Not supported.*Cats/);
+  assert.ok(document.activeElement === kept[0], 'the focus');
+  assert.deepEqual([inputFor('c'), startButton(), removeFor('a'), byClass('lb-add').at(-1), root.querySelector('.lb-import-input')]
+    .map((n, i) => n === kept[i]), kept.map(() => true));
+  await kept[2].fire('click'); // pressed before the news, released after it
+  assert.deepEqual(sent, [{ opponents: ['b'] }], 'the AI it was pressed on goes, wherever it sits now');
+});
+
+test('a button never turns into another one under the pointer', async () => {
+  lobby.set(seated({ opponents: ['a', 'b'] }));
+  const pressed = removeFor('a');
+  lobby.set(seated({ opponents: ['b'] }));
+  assert.ok(!root.contains(pressed));
+  // The Activity's own part of the page has no keys: a game that ended must not hand its button to the next.
+  const ended = [];
+  const game = (id) => el('div', {}, el('p', {}, `Game ${id}`), el('button', { class: 'end', onclick: () => ended.push(id) }, 'End game'));
+  let live = ['m1', 'm2'];
+  const other = new El('div');
+  const activity = createLobby({ root: other, send() {}, cardImg: (n) => n, note: 'subtle', top: () => el('section', {}, live.map(game)) });
+  activity.set(room());
+  const [first] = other.all((e) => e.className === 'end');
+  live = ['m2'];
+  activity.set(room());
+  assert.ok(!other.contains(first));
+  await other.querySelector('.end').fire('click');
+  assert.deepEqual(ended, ['m2']);
+});
+
+test('the deck marked as yours is the one the server has, also when it refuses a pick', () => {
+  lobby.set(seated());
+  inputFor(7).checked = false;
+  inputFor('c').checked = true; // the browser marks it at once
+  lobby.set(seated());
+  assert.deepEqual([inputFor(7).checked, inputFor('c').checked], [true, false]);
+});
+
+test('the lobby comes back after the page put a message in its place', () => {
+  lobby.set(room());
+  root.replaceChildren(el('p', {}, "The lobby isn't answering"));
+  lobby.set(room());
+  assert.doesNotMatch(root.textContent, /isn't answering/);
+  assert.match(root.textContent, /Players 0 of 4 seats/);
+});
+
+test('a takeover replaces the lobby, stays put, and gives it back', () => {
+  let own = null;
+  const other = new El('div');
+  const mini = createLobby({ root: other, send() {}, cardImg: (n) => n, note: 'subtle', takeover: () => own && el('div', { class: own }, 'Mini') });
+  own = 'mini';
+  mini.set(room());
+  const tile = other.firstChild;
+  own = 'mini act';
+  mini.set(room());
+  assert.equal(other.textContent, 'Mini');
+  assert.ok(other.firstChild === tile);
+  assert.equal(tile.className, 'mini act');
+  own = null;
+  mini.set(room());
+  assert.ok(!other.contains(tile));
+  assert.match(other.textContent, /Players/);
 });
 
 test('the web lobby ignores a poll older than your change, and goes to the table when the game starts', async () => {
