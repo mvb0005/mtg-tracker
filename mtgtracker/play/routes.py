@@ -102,12 +102,13 @@ DECK_BLURBS: dict[str, tuple[str, str]] = {
 }
 
 
-def deck_blurb(deck: dict) -> tuple[str, str]:
-    """(archetype, one-sentence plan) for a tracker deck."""
+def deck_blurb(deck: dict, own: bool = False) -> tuple[str, str]:
+    """(archetype, one-sentence plan) for a tracker deck. Notes are private: only `own`, a view nobody but
+    the deck's owner gets, takes the plan from them."""
     known = DECK_BLURBS.get(deck.get("name") or "")
     if known:
         return known
-    notes = (deck.get("notes") or "").strip()
+    notes = (deck.get("notes") or "").strip() if own else ""
     for line in notes.splitlines():
         s = line.strip()
         if not s or s.upper() in ("PLAN", "RULES", "STATUS"):
@@ -120,8 +121,8 @@ def deck_blurb(deck: dict) -> tuple[str, str]:
     return ("Commander", "Custom Commander list.")
 
 
-def with_blurb(deck: dict) -> dict:
-    archetype, plan = deck_blurb(deck)
+def with_blurb(deck: dict, own: bool = False) -> dict:
+    archetype, plan = deck_blurb(deck, own)
     cmd = deck.get("commander") or ""
     info = cardinfo.lookup(None, cmd, "nonfoil") if cmd else None
     face = info.faces[0] if info and info.faces else {}
@@ -463,11 +464,11 @@ LOBBY_DECK_KEYS = (
 )
 
 
-def _tracker_decks(conn: sqlite3.Connection, person_id: int) -> list[dict]:
+def _tracker_decks(conn: sqlite3.Connection, person_id: int, own: bool = False) -> list[dict]:
     out = []
     for d in queries.list_decks(conn, person_id):
         if d["commander"]:
-            enriched = with_blurb(d)
+            enriched = with_blurb(d, own)
             colors = "".join(d.get("identity") or ())
             out.append({k: enriched.get(k) for k in LOBBY_DECK_KEYS} | {"colors": colors})
     return out
@@ -478,12 +479,15 @@ def importer(person_id: int | None = None, discord_id: str | None = None) -> str
     return f"person:{person_id}" if person_id is not None else f"discord:{discord_id}"
 
 
-def lobby_decks(conn: sqlite3.Connection, person_id: int, by: str | None = None) -> list[dict]:
+def lobby_decks(
+    conn: sqlite3.Connection, person_id: int, by: str | None = None, own: bool = False
+) -> list[dict]:
     """The decks a lobby offers: the ones `by` imported (the person's own by default), then this person's
-    with a commander. Others' imports stay playable by id (a lobby member's pick) but aren't listed."""
+    with a commander. Others' imports stay playable by id (a lobby member's pick) but aren't listed. `own`:
+    the list is for this person alone (see deck_blurb)."""
     by = by or importer(person_id)
     out = [{k: imp.get(k) for k in LOBBY_DECK_KEYS} for imp in imported_decks(conn) if by in imp.get("by", ())]
-    return out + _tracker_decks(conn, person_id)
+    return out + _tracker_decks(conn, person_id, own)
 
 
 def shared_decks(conn: sqlite3.Connection, person_id: int) -> tuple[list[dict], str | None]:
@@ -498,17 +502,19 @@ def shared_decks(conn: sqlite3.Connection, person_id: int) -> tuple[list[dict], 
 
 
 def _picked_deck(conn: sqlite3.Connection, deck_id: int | str | None, roster: list[dict]) -> dict | None:
-    """A web lobby member's deck: each picks from their own decks, so look it up wherever it is."""
+    """A web lobby member's deck: each picks from their own decks, so look it up wherever it is. Everyone in
+    the lobby gets it, so only LOBBY_DECK_KEYS."""
     if deck_id is None:
         return None
     if isinstance(deck_id, int) or (isinstance(deck_id, str) and str(deck_id).isdigit()):
-        row = conn.execute("SELECT id, name, commander, notes FROM decks WHERE id = ?", (int(deck_id),)).fetchone()
+        row = conn.execute("SELECT id, name, commander FROM decks WHERE id = ?", (int(deck_id),)).fetchone()
         if row is None:
             return None
-        return with_blurb(dict(row))
+        deck = with_blurb(dict(row))
+        return {k: deck.get(k) for k in LOBBY_DECK_KEYS}
     for imp in imported_decks(conn):
         if imp["id"] == deck_id:
-            return imp
+            return {k: imp.get(k) for k in LOBBY_DECK_KEYS}
     for o in roster:
         if o["id"] == deck_id:
             return roster_deck(o)
@@ -633,7 +639,7 @@ async def play_lobby_sync(code: str, request: Request, conn: sqlite3.Connection 
 def _lobby_sync(conn: sqlite3.Connection, code: str, person, body: dict) -> dict:
     you = str(person.id)
     imported = lobby_import(conn, body, importer(person.id))
-    decks = lobby_decks(conn, person.id)
+    decks = lobby_decks(conn, person.id, own=True)
     shared, shared_by = shared_decks(conn, person.id)
     try:
         roster, problem = opponents(), None
