@@ -381,3 +381,48 @@ def test_ending_a_game_from_the_activity(client, discord, db_path):
     conn = db.connect(db_path)
     assert conn.execute("SELECT status FROM play_games").fetchone()["status"] == "ended"
     conn.close()
+
+
+def _status(db_path):
+    conn = db.connect(db_path)
+    row = conn.execute("SELECT status, summary, events FROM play_games").fetchone()
+    conn.close()
+    return tuple(row)
+
+
+def test_a_failed_end_keeps_the_game(client, discord, db_path, monkeypatch):
+    ann = _session(client, discord, "111", "Ann")
+    _room(client, ann, deckId=_deck(db_path)["id"], opponents=["neyali"])
+    match_id = _room(client, ann, start=True).json()["started"]["matchId"]
+
+    def down(request):
+        raise httpx.ConnectError("refused", request=request)
+
+    install_transport(monkeypatch, httpx.MockTransport(down))
+    failed = _room(client, ann, endMatchId=match_id).json()
+    assert failed["error"] == "The game server isn't answering"
+    assert failed["started"]["matchId"] == match_id, "the way back to the table stays"
+    assert _status(db_path)[0] == "playing"
+    install_transport(monkeypatch, httpx.MockTransport(discord.forge))
+    ended = _room(client, ann, endMatchId=match_id).json()
+    assert (ended["error"], ended["started"]) == (None, None)
+    assert _status(db_path)[0] == "ended"
+
+
+def test_an_ended_game_keeps_the_result_its_server_sends(client, discord, db_path):
+    """The server takes a moment to end a game, then posts its result: the seats and card events are in it."""
+    ann = _session(client, discord, "111", "Ann")
+    _room(client, ann, deckId=_deck(db_path)["id"], opponents=["neyali"])
+    match_id = _room(client, ann, start=True).json()["started"]["matchId"]
+    discord.forge.ends_later = True
+    ended = _room(client, ann, endMatchId=match_id).json()
+    assert ended["started"] is None, "the lobby picks again at once"
+    result = {
+        "matchId": match_id, "status": "ended", "summary": "Ended on turn 4", "events": [],
+        "seats": [{"index": 0, "kind": "human", "name": "Ann", "person": "discord:111"}],
+    }
+    res = client.post("/play/results", json=result, headers={"Authorization": f"Bearer {SECRET}"})
+    assert res.status_code == 204
+    status, summary, events = _status(db_path)
+    assert (status, summary) == ("ended", "Ended on turn 4")
+    assert json.loads(events)["seats"] == [{"index": 0, "person": "discord:111"}]

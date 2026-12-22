@@ -47,6 +47,7 @@ class FakeGameServer:
         self.calls = []
         self.match = None  # the running match's id
         self.result = None
+        self.ends_later = False  # an end is only accepted: the match is still playing when it answers
         self.specs = []
         self.n = 0
 
@@ -113,6 +114,8 @@ class FakeGameServer:
         if path.startswith("/match/") and method == "DELETE":
             if self.match != path.split("/")[-1]:
                 return httpx.Response(404, json={"error": "No running match with that id"})
+            if self.ends_later:
+                return httpx.Response(202, json={"ok": True})
             self.result = {"matchId": self.match, "status": "ended", "summary": "Ended", "turn": 3}
             self.match = None
             return httpx.Response(202, json={"ok": True})

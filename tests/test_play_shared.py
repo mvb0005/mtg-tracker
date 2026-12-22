@@ -84,7 +84,8 @@ def test_a_seat_whose_ticket_is_lost_is_not_a_game_to_spectate(client, forge, db
 def _finish(client, match_id, seats, **extra):
     """The game server's result, as it posts it: the seats say who sat in each."""
     result = {
-        "matchId": match_id, "status": "finished", "summary": "Alex won on turn 9", "seats": seats, "events": [],
+        "matchId": match_id, "status": "finished", "summary": "Alex won on turn 9",
+        "seats": seats, "events": [],
         **extra,
     }
     assert client.post("/play/results", json=result, headers=AUTH).status_code == 204
@@ -198,3 +199,31 @@ def test_a_discord_players_linked_account_has_the_game(client, forge, db_path): 
     ])
     assert _history(alex) == _cells(("B", "Someone", "Alex won on turn 9"))
     assert _history(client) == _cells(("A", "Alex", "Alex won on turn 9")), "as recorded"
+
+
+def _end_step(html):
+    """The confirm step behind an End button: its words. The button that posts is inside it."""
+    step = html.split('<details class="play-end">')[1].split("</details>")[0]
+    assert 'action="/play/end"' in step.split("</summary>")[1]
+    assert html.count('action="/play/end"') == 1
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", step.split("</summary>")[1])).strip()
+
+
+def test_ending_a_game_asks_first_and_names_who_is_in_it(client, forge, db_path):  # noqa: F811
+    alex, _, alex_deck = _friend(db_path)
+    _shared_game(client, alex, alex_deck, db_path, starter=alex)
+    [game] = _tables(alex.get("/play").text)
+    assert "This ends the game for you and Owner." in _end_step(game)
+    [game] = _tables(client.get("/play").text)
+    assert "This ends the game for you and Alex." in _end_step(game)
+
+
+def test_ending_a_game_alone_or_as_an_admin_asks_too(client, forge, db_path):  # noqa: F811
+    _start(client, _deck(db_path)["id"], "neyali")
+    [game] = _tables(client.get("/play").text)
+    assert "This ends the game for good." in _end_step(game)
+    forge.match = None
+    alex, _, alex_deck = _friend(db_path)
+    _start(alex, alex_deck, "neyali")
+    [game] = _tables(client.get("/play").text)
+    assert "This ends the game for Alex." in _end_step(game)
