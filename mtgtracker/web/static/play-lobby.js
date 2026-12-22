@@ -2,6 +2,7 @@
 const { createLobby, el } = await import(`/discord/static/lobby.js?v=${document.getElementById('lobby').dataset.lobby}`);
 
 const POLL_MS = 1500;
+const HUNG_MS = 20000; // longer than the tracker itself waits for the game server
 let sent = 0; // the last change we sent: a poll answered after it is stale
 let picking = 0; // deck and AI changes not answered yet: the server may answer a later poll before them
 let leaving = false; // our game started and we're on our way to its table: keep the "Starting…" screen
@@ -15,12 +16,14 @@ async function send(change = {}) {
   const mine = Object.keys(change).length ? ++sent : sent;
   const pick = 'deckId' in change || 'opponents' in change;
   const early = !Object.keys(change).length && picking > 0;
+  const slow = 'start' in change || 'importUrl' in change; // these can take a minute
   if (pick) picking += 1;
   const res = await fetch(location.pathname, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(change),
     redirect: 'manual', // Cloudflare Access answers an ended sign-in with a redirect to its own page
+    signal: slow ? undefined : AbortSignal.timeout(HUNG_MS),
   }).catch(() => { throw new Error(UNREACHABLE); }).finally(() => { if (pick) picking -= 1; });
   if (res.status === 401 || res.type === 'opaqueredirect') throw new SignedOut('Your sign-in has ended.');
   if (!res.ok) throw new Error(`Lobby failed (${res.status})`);

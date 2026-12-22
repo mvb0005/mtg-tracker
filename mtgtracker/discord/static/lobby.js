@@ -183,7 +183,7 @@ export function createLobby(opts) {
         })
       : el('span', { class: 'lb-mini empty' }, fallback));
 
-    const seat = (key, cls, ...children) => el('li', { 'data-key': key }, el('div', { class: `lb-seat ${cls}` }, ...children));
+    const seat = (key, cls, ...children) => el('li', { 'data-key': key }, el('div', { class: `lb-seat ${cls}`, 'data-key': 'seat' }, ...children));
     const players = el('ul', { class: 'lb-seats', 'data-key': 'seats' },
       r.members.map((m) => {
         const pic = opts.face?.(m);
@@ -231,7 +231,7 @@ export function createLobby(opts) {
       const cmd = item.commander || deckName;
       const line = stats(item);
       return el('li', { class: 'lb-deck', 'data-key': `deck:${pickId}` },
-        el('label', { class: 'lb-pick' },
+        el('label', { class: 'lb-pick', 'data-key': 'pick' },
           el('input', {
             type: 'radio',
             name: 'deck',
