@@ -55,6 +55,7 @@ const lobby = createLobby({
 
 const copyBtn = document.getElementById('lobby-copy');
 const linkInp = document.getElementById('lobby-link');
+if (linkInp) linkInp.value = location.origin + location.pathname; // the server sees http behind the tunnel
 if (copyBtn && linkInp) {
   copyBtn.addEventListener('click', async () => {
     linkInp.select();
