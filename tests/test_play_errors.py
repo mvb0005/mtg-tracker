@@ -232,3 +232,42 @@ def test_a_poll_that_isnt_json_is_only_a_poll(client, forge):  # noqa: F811
         res = client.post(f"/play/lobby/{code}", content=content)
         assert res.status_code == 200
         assert (res.json()["started"], res.json()["members"][0]["deck"]) == (None, None)
+
+
+PAGE = {"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}  # what a browser sends for a page
+
+
+def _is_a_page(res, status, heading):
+    assert res.status_code == status
+    assert res.headers["content-type"].startswith("text/html")
+    assert f"<h1>{heading}</h1>" in res.text
+    assert '<a class="btn primary" href="/play">' in res.text
+
+
+def test_a_bad_lobby_link_is_a_page_with_a_way_on(client, forge):  # noqa: F811
+    _is_a_page(client.get("/play/lobby/not-a-code"), 404, "That lobby link isn’t right")
+    poll = _lobby(client, "not-a-code")
+    assert (poll.status_code, poll.json()) == (404, {"detail": "No such lobby"}), "the poll stays JSON"
+
+
+def test_a_missing_replay_is_a_page_in_the_browser_and_json_to_the_viewer(client, forge, db_path):  # noqa: F811
+    _game(db_path, status="finished")
+    for path in (f"{MATCH}/replay", f"{MATCH}/replay/0", f"{'f' * 16}/replay"):
+        url = f"/play/games/{path}"
+        _is_a_page(client.get(url, headers=PAGE), 404, "No replay here")
+        assert client.get(url).json()["detail"] in ("No such game", "No replay for that game")
+    assert _upload(client, f"/play/replays/{MATCH}", body=FILE).status_code == 204
+    _is_a_page(client.get(f"/play/games/{MATCH}/replay/5", headers=PAGE), 404, "No replay here")
+    got = client.get(f"/play/games/{MATCH}/replay/0", headers=PAGE)
+    assert (got.status_code, got.headers["content-type"]) == (200, "application/gzip")
+
+
+def test_ending_someone_elses_game_is_refused_with_a_page(db_path, forge):  # noqa: F811
+    conn = db.connect(db_path)
+    friend = users.create(conn, "Alex", "alex@example.com")
+    conn.close()
+    _game(db_path)
+    other = TestClient(create_app(db_path, auth=AuthConfig(mode="dev")))
+    other.cookies.set(DEV_COOKIE, str(friend.id))
+    for match_id in (MATCH, "f" * 16):
+        _is_a_page(other.post("/play/end", data={"match_id": match_id}), 403, "That isn’t your game")
