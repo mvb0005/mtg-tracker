@@ -1224,6 +1224,9 @@ pre.export-text { box-sizing: border-box; margin: 0 0 12px; white-space: pre-wra
 .play-start { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 14px 0; margin-top: 18px; background: var(--bg); border-top: 2px solid var(--text); }
 .play-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .play-actions form { margin: 0; }
+.play-end > summary { list-style: none; width: fit-content; cursor: pointer; }
+.play-end > summary::-webkit-details-marker { display: none; }
+.play-end > form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding-top: 10px; }
 .play-when { white-space: nowrap; color: var(--muted); width: 1%; }
 .play-actions button.btn { font: inherit; cursor: pointer; }
 /* The lobby's own buttons (lobby.js draws bare <button>s): squared accent outlines like .btn, Start filled. */

@@ -1,6 +1,16 @@
 {% extends "base.html" %}
 {% set active = "play" %}
 {% block title %}Lobby{% endblock %}
+{% macro end_game(match_id, label) %}
+<details class="play-end">
+  <summary class="btn">{{ label }}</summary>
+  <form method="post" action="/play/end">
+    <input type="hidden" name="back" value="/play/lobby/{{ code }}"><input type="hidden" name="match_id" value="{{ match_id }}">
+    <span>This ends the game for {{ players[match_id] if players[match_id] not in ("", "you") else "good" }}.</span>
+    <button type="submit" class="btn">End it</button>
+  </form>
+</details>
+{% endmacro %}
 {% block content %}
 <h1>Lobby</h1>
 <p class="subtle">Share this page with friends who can sign in, or play alone: each of you picks a commander, and + adds an AI. <a href="/play/stats">Card stats</a></p>
@@ -16,12 +26,12 @@
   <h2>At the tables</h2>
   {% for t in seated %}
   <div class="play-game">
-    <p>{{ t.who }} are playing.{% if t.against %} <span class="subtle">Against {{ t.against }}.</span>{% endif %}</p>
+    <p>{{ players[t.matchId] | replace("you", "You", 1) }} are playing.{% if t.against %} <span class="subtle">Against {{ t.against }}.</span>{% endif %}</p>
     {% if not t.ticket %}<p class="subtle">The tracker restarted and lost the link to your seat. The table’s page in your browser’s history still opens it.</p>{% endif %}
     <div class="play-actions">
       {% if t.ticket and table_link %}<a class="btn primary" href="{{ table_link(t.matchId, t.ticket) }}">Rejoin game</a>{% endif %}
       {% if can_end_any %}
-      <form method="post" action="/play/end"><input type="hidden" name="back" value="/play/lobby/{{ code }}"><input type="hidden" name="match_id" value="{{ t.matchId }}"><button type="submit" class="btn">End their game</button></form>
+      {{ end_game(t.matchId, "End their game") }}
       {% endif %}
     </div>
   </div>
@@ -31,7 +41,7 @@
     <p><strong>{{ g.deck_name }}</strong> against {{ g.opponents | map(attribute="name") | join(", ") }}, started {{ g.started_at[:16] | replace("T", " ") }} UTC.</p>
     <div class="play-actions">
       {% if g.ticket and table_link %}<a class="btn primary" href="{{ table_link(g.match_id, g.ticket) }}">Back to the table</a>{% endif %}
-      <form method="post" action="/play/end"><input type="hidden" name="back" value="/play/lobby/{{ code }}"><input type="hidden" name="match_id" value="{{ g.match_id }}"><button type="submit" class="btn">End this game</button></form>
+      {{ end_game(g.match_id, "End this game") }}
     </div>
   </div>
   {% endfor %}
@@ -41,7 +51,7 @@
     <div class="play-actions">
       {% if t.watchTicket and table_link %}<a class="btn" href="{{ table_link(t.matchId, t.watchTicket) }}">Spectate</a>{% endif %}
       {% if can_end_any %}
-      <form method="post" action="/play/end"><input type="hidden" name="back" value="/play/lobby/{{ code }}"><input type="hidden" name="match_id" value="{{ t.matchId }}"><button type="submit" class="btn">End their game</button></form>
+      {{ end_game(t.matchId, "End their game") }}
       {% endif %}
     </div>
   </div>

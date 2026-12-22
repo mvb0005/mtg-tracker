@@ -179,19 +179,23 @@ def _live(you: str, my_name: str = "") -> tuple[list[dict], set[str]]:
     return out, in_game
 
 
-def _end_match(conn: sqlite3.Connection, match_id: str) -> None:
-    """Ends a running match from the Activity lobby."""
+def _end_match(conn: sqlite3.Connection, match_id: str) -> str | None:
+    """Ends a running match from the Activity lobby: None, or why it couldn't be, and then the game is still
+    on. How it ended is the game server's to say, in the result it posts: written here, it would lose that
+    result's seats and card events."""
     where = tables.from_env()
-    if where is None or not match_id:
-        return
+    if where is None:
+        return "No game server is set up for this tracker"
     try:
         server = where.server_for(match_id)
         if server is not None:
             server.end(match_id)
-    except ServiceError:
-        pass
-    play.games.record_result(conn, {"matchId": match_id, "status": "ended", "summary": "Ended"})
+        play._settle(conn, where)
+        conn.commit()
+    except ServiceError as exc:
+        return str(exc)
     lobbies.clear_match(match_id)
+    return None
 
 
 def _view(
@@ -250,7 +254,9 @@ def _room_sync(conn: sqlite3.Connection, me: dict, body: dict):
             room.members[me["d"]].left_table = not bool(body["inGame"])
         start = lobbies.apply(conn, room, me["d"], body, decks, roster, play.MAX_SEATS, imported)
     if isinstance(body.get("endMatchId"), str) and body["endMatchId"].strip():
-        _end_match(conn, body["endMatchId"].strip())
+        failed = _end_match(conn, body["endMatchId"].strip())
+        with lobbies.LOCK:
+            room.error = failed
     if start:
         # Back from the table is the Activity's lobby (its root). Recorded under the deck owner.
         play.start_lobby(

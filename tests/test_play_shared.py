@@ -206,6 +206,7 @@ def _end_step(html):
     step = html.split('<details class="play-end">')[1].split("</details>")[0]
     assert 'action="/play/end"' in step.split("</summary>")[1]
     assert html.count('action="/play/end"') == 1
+    assert re.search(r'name="back" value="/play/lobby/[0-9a-f]{8}"', step)
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", step.split("</summary>")[1])).strip()
 
 

@@ -61,11 +61,13 @@ def _who(table: dict | None) -> str:
     return ", ".join(humans) or "Someone"
 
 
-def _with_you(table: dict, you: list[str]) -> str:
-    """Who is playing, to someone who is one of them."""
-    seats = [s for s in table.get("seats", []) if s.get("kind") == "human"]
-    rest = [s["name"] for s in seats if s.get("person") not in you]
-    return " and ".join([", ".join(["You", *rest[:-1]]), *rest[-1:]])
+def _players(table: dict, you: list[str]) -> str:
+    """The people in a game as `you` (games.person_keys) would say it: "you and Alex", "Alex and Sam"."""
+    seats = [s for s in table.get("seats") or [] if s.get("kind") == "human"]
+    names = [s["name"] for s in seats if s.get("person") not in you]
+    if len(names) < len(seats):
+        names.insert(0, "you")
+    return " and ".join(filter(None, [", ".join(names[:-1]), *names[-1:]]))
 
 
 def _against(table: dict | None) -> str:
@@ -224,13 +226,14 @@ def _tables(request: Request, conn: sqlite3.Connection, person) -> dict:
             conn.commit()
         except ServiceError:
             pass  # the lobby's poll says what's wrong
+    keys = games.person_keys(conn, person.id)
     seats = {t.get("matchId"): t.get("seats") or [] for t in running}
+    players = {t.get("matchId"): _players(t, keys) for t in running}
     mine = [
         games.seen_by(conn, g, seats[g["match_id"]], person.id)
         for g in games.playing(conn, person.id) if g["match_id"] in seats
     ]
     my_ids = {g["match_id"] for g in mine}
-    keys = games.person_keys(conn, person.id)
     seated, others = [], []
     for t in running:
         if t.get("matchId") in my_ids:
@@ -238,11 +241,12 @@ def _tables(request: Request, conn: sqlite3.Connection, person) -> dict:
         if any(s.get("person") in keys for s in t.get("seats") or []):
             tickets = [lobbies.ticket_for(t["matchId"], k.removeprefix("discord:")) for k in keys]
             ticket = next(filter(None, tickets), None)
-            seated.append(dict(t, who=_with_you(t, keys), against=_against(t), ticket=ticket))
+            seated.append(dict(t, against=_against(t), ticket=ticket))
         else:
             others.append(dict(t, who=_who(t), against=_against(t)))
     capacity = where.capacity if where else 0
     return {
+        "players": players,
         "seated": seated,
         "mine": mine,
         "others": others,
