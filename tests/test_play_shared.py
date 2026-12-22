@@ -264,3 +264,16 @@ def test_a_result_the_server_kept_still_says_who_sat_down(client, forge, db_path
     conn.close()
     assert [s["person"] for s in seats] == ["1", str(friend.id), "deck:Rebellion Rising"]
     assert stats == [(str(friend.id), "Sol Ring", 1)], "and the cards count for them"
+
+
+def test_a_namesake_only_spectates(client, forge, db_path):  # noqa: F811
+    """A seat is its person's: someone else called Owner gets no way into Owner's."""
+    alex, _, alex_deck = _friend(db_path)
+    namesake, _, _ = _friend(db_path, "Owner", "other@example.com")
+    _shared_game(client, alex, alex_deck, db_path)
+    for _ in range(2):
+        [game] = _tables(namesake.get("/play").text)
+        assert ">Spectate</a>" in game
+        assert "Rejoin" not in game
+        assert "t1" not in game, "no seat's ticket"
+        lobbies.clear()  # and again after a restart

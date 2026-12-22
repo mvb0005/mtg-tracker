@@ -15,7 +15,7 @@ from mtgtracker.play import routes as play
 
 from .conftest import install_transport
 from .test_multiuser import _cf_client, signer  # noqa: F401 (fixture)
-from .test_play import SECRET, FakeGameServer, _deck
+from .test_play import SECRET, FakeGameServer, _deck, _start
 
 GUILD = "616087028823621642"
 INSTANCE = "i-1566323350148616243-gc-616087028823621642-616087028823621653"
@@ -426,3 +426,54 @@ def test_an_ended_game_keeps_the_result_its_server_sends(client, discord, db_pat
     status, summary, events = _status(db_path)
     assert (status, summary) == ("ended", "Ended on turn 4")
     assert json.loads(events)["seats"] == [{"index": 0, "person": "discord:111"}]
+
+
+def _seat_of(view):
+    """What the Activity's one live game says of the reader's own seat."""
+    [game] = view["live"]
+    return game["ticket"], game["seated"]
+
+
+def test_a_seat_is_never_given_out_by_name(client, discord, db_path):
+    """Display names aren't unique, and anyone may change theirs."""
+    ann = _session(client, discord, "111", "Ann")
+    _room(client, ann, deckId=_deck(db_path)["id"], opponents=["neyali"])
+    _room(client, ann, start=True)
+    namesake = _session(client, discord, "999", "Ann")
+    for instance in ("another-activity", INSTANCE):
+        view = _room(client, namesake, instance=instance).json()
+        assert _seat_of(view) == (None, False), instance
+        assert "t10" not in json.dumps(view), instance
+        assert "999" in [m["id"] for m in view["members"]], "in the lobby, not in the game"
+    # An AI's seat that a spectator took over keeps the AI's name, and has a ticket.
+    discord.forge.seats[1].update(kind="human", ticket="taken")
+    neyali = _session(client, discord, "888", discord.forge.seats[1]["name"])
+    assert _seat_of(_room(client, neyali, instance="another-activity").json()) == (None, False)
+
+
+def test_a_web_players_seat_is_not_their_discord_namesakes(client, discord, db_path):
+    _start(client, _deck(db_path)["id"], "neyali")
+    assert discord.forge.seats[0]["name"] == "Owner"
+    namesake = _session(client, discord, "999", "Owner")
+    assert _seat_of(_room(client, namesake).json()) == (None, False)
+
+
+@pytest.mark.parametrize("instance", [INSTANCE, "another-activity"])
+def test_your_own_seat_is_yours_after_a_tracker_restart(client, discord, db_path, instance):
+    """The lobby and its tickets are gone: the game server's seat says whose it is, by Discord id."""
+    ann = _session(client, discord, "111", "Ann")
+    _room(client, ann, deckId=_deck(db_path)["id"], opponents=["neyali"])
+    _room(client, ann, start=True)
+    lobbies.clear()
+    renamed = _session(client, discord, "111", "Annie")
+    assert _seat_of(_room(client, renamed, instance=instance).json()) == ("t10" * 4, True)
+
+
+def test_your_own_seat_is_yours_from_the_lobbys_ticket(client, discord, db_path):
+    """A game server that doesn't send seat tickets: the lobby kept them."""
+    ann = _session(client, discord, "111", "Ann")
+    _room(client, ann, deckId=_deck(db_path)["id"], opponents=["neyali"])
+    _room(client, ann, start=True)
+    for seat in discord.forge.seats:
+        seat.pop("ticket", None)
+    assert _seat_of(_room(client, ann, instance="another-activity").json()) == ("t10" * 4, True)
