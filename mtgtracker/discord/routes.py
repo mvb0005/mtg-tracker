@@ -137,8 +137,9 @@ def _decks(conn: sqlite3.Connection, by: str) -> list[dict]:
     return [] if owner is None else play.lobby_decks(conn, owner.id, by)
 
 
-def _live(you: str, my_name: str = "") -> tuple[list[dict], set[str]]:
-    """Running games across the tables, and the Discord user ids of everyone seated in them."""
+def _live(you: str) -> tuple[list[dict], set[str]]:
+    """Running games across the tables, and the Discord user ids of everyone seated in them. A seat, and the
+    ticket into it, is `you`'s only by its `person`: names aren't unique and anyone may change theirs."""
     where = tables.from_env()
     if where is None:
         return [], set()
@@ -159,9 +160,8 @@ def _live(you: str, my_name: str = "") -> tuple[list[dict], set[str]]:
             p = s.get("person") or ""
             if p.startswith("discord:"):
                 in_game.add(p.removeprefix("discord:"))
-            if s.get("kind") == "human" and s.get("ticket"):
-                if p == person or (my_name and s.get("name") == my_name):
-                    seat_ticket = s.get("ticket")
+            if p == person:
+                seat_ticket = s.get("ticket")
         in_game.update(lobbies.seated_ids(match_id))
         humans = [s.get("name", "Player") for s in seats if s.get("kind") == "human"]
         ais = [s.get("name", "AI") for s in seats if s.get("kind") == "ai"]
@@ -262,7 +262,7 @@ def _room_sync(conn: sqlite3.Connection, me: dict, body: dict):
         play.start_lobby(
             conn, room, auth.deck_owner(conn), *start, return_url="/", person=lambda m: f"discord:{m.id}"
         )
-    live, in_game = _live(me["d"], me.get("n", ""))
+    live, in_game = _live(me["d"])
     with lobbies.LOCK:
         return _view(room, me["d"], decks, roster, live, in_game, problem, guest=guest, imported=play.imported_decks(conn))
 
