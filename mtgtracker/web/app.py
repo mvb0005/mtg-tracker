@@ -45,6 +45,7 @@ from mtgtracker.web.routes import (
     people,
     printings,
     purchases,
+    scan,
     suggestions,
 )
 
@@ -270,6 +271,8 @@ def create_app(
     app.state.agent_spawn = deckagent.spawn  # tests swap in their own
     for module in (pages, decks, people, modify, assemble, exports, printings, purchases, suggestions, ask):
         app.include_router(module.router)
+    if scan.assets_dir():  # the on-device card scanner prototype, off by default
+        app.include_router(scan.router)
     app.include_router(play_routes.router)
     discord_routes.install(app)
     api_v1.install(app)
