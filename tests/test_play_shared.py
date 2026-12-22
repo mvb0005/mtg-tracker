@@ -39,7 +39,8 @@ def test_a_friend_gets_back_to_their_own_seat(client, forge, db_path):  # noqa: 
     assert "End" not in game, "ending it is still its host's"
     [game] = _tables(sam.get("/play").text)
     assert "Owner, Alex are playing." in game
-    assert ">Spectate</a>" in game and "Rejoin" not in game
+    assert ">Spectate</a>" in game
+    assert "Rejoin" not in game
     assert "t1" not in game, "no seat's ticket"
 
 
@@ -48,7 +49,8 @@ def test_an_admin_in_a_friends_game_may_still_end_it(client, forge, db_path):  #
     _shared_game(client, alex, alex_deck, db_path, starter=alex)
     [game] = _tables(client.get("/play").text)
     assert "You and Alex are playing." in game
-    assert "Rejoin game" in game and "End their game" in game
+    assert "Rejoin game" in game
+    assert "End their game" in game
 
 
 def test_your_own_seat_comes_before_other_games(client, cluster, db_path):  # noqa: F811
@@ -59,19 +61,23 @@ def test_your_own_seat_comes_before_other_games(client, cluster, db_path):  # no
     for match in cluster.matches.values():
         match["watchTicket"] = "watch"
     first, second = _tables(alex.get("/play").text)
-    assert f"/play/table/{ours}/" in first and "Rejoin game" in first
-    assert f"/play/table/{other}/" in second and "Spectate" in second
-    assert "btn primary" in first and "btn primary" not in second
+    assert f"/play/table/{ours}/" in first
+    assert "Rejoin game" in first
+    assert f"/play/table/{other}/" in second
+    assert "Spectate" in second
+    assert "btn primary" in first
+    assert "btn primary" not in second
 
 
 def test_a_seat_whose_ticket_is_lost_is_not_a_game_to_spectate(client, forge, db_path):  # noqa: F811
-    """Seat tickets live in the lobby, in memory: after a restart the game goes on, but the way back is gone."""
+    """Seat tickets live in the lobby, in memory: after a restart the game goes on without them."""
     alex, _, alex_deck = _friend(db_path)
     _shared_game(client, alex, alex_deck, db_path)
     lobbies.clear()
     [game] = _tables(alex.get("/play").text)
     assert "You and Owner are playing." in game
-    assert "Spectate" not in game and "Rejoin" not in game
+    assert "Spectate" not in game
+    assert "Rejoin" not in game
     assert "lost the link to your seat" in game
 
 

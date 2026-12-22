@@ -69,10 +69,54 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def person_keys(person) -> set[str]:
+def person_keys(conn: sqlite3.Connection, person_id: int) -> list[str]:
     """What a seat's `person` says when this tracker person sits in it: their id, or in a game from the
-    Discord Activity their Discord account's."""
-    return {str(person.id)} | ({f"discord:{person.discord_id}"} if person.discord_id else set())
+    Discord Activity their linked Discord account's."""
+    row = conn.execute("SELECT discord_id FROM users WHERE id = ?", (person_id,)).fetchone()
+    return [str(person_id)] + ([f"discord:{row['discord_id']}"] if row and row["discord_id"] else [])
+
+
+# A game someone sat down in: a seat of its result (play_games.events, card_stats.payload) is theirs. The
+# instr only spares parsing the other games' events, which can be hundreds of kilobytes each.
+_SAT_IN = (
+    "(instr(events, ?) AND EXISTS (SELECT 1 FROM json_each(events, '$.seats') s"
+    " WHERE json_extract(s.value, '$.person') = ?))"
+)
+
+
+def _sat_in(keys: list[str]) -> tuple[str, list[str]]:
+    params = [p for key in keys for p in (f'"person":{json.dumps(key)}', key)]
+    return "(" + " OR ".join([_SAT_IN] * len(keys)) + ")", params
+
+
+def may_watch(conn: sqlite3.Connection, match_id: str, person_id: int) -> bool:
+    """Whether this person hosted the game or sat down in it. Who sat down comes with the result, so a
+    game still being played is its host's only."""
+    sat_in, params = _sat_in(person_keys(conn, person_id))
+    sql = f"SELECT 1 FROM play_games WHERE match_id = ? AND (host_id = ? OR {sat_in})"
+    return conn.execute(sql, (match_id, person_id, *params)).fetchone() is not None
+
+
+def seen_by(conn: sqlite3.Connection, game: dict, seats: list[dict], person_id: int) -> dict:
+    """The game as this person played it: their own deck, against everyone else. A lobby's game is stored
+    from its first seat's side (deck_name is that seat's, opponents the other seats in order), whoever
+    pressed Start. `seats` are {index, person}. A game with one person in it is stored from their side,
+    wherever they sat (play from here)."""
+    people = {s["index"]: s.get("person") or "" for s in seats}
+    people = {i: who for i, who in people.items() if who and not who.startswith("deck:")}
+    keys = person_keys(conn, person_id)
+    mine = next((i for i, who in people.items() if who in keys), 0)
+    if len(people) < 2 or not 0 < mine <= len(game["opponents"]):
+        return game
+    row = conn.execute(
+        "SELECT display_name FROM users WHERE CAST(id AS TEXT) = ?1 OR 'discord:' || discord_id = ?1",
+        (people.get(0),),
+    ).fetchone()
+    first = {"name": row["display_name"] if row else "Someone", "deck": game["deck_name"]}
+    others = [o for i, o in enumerate(game["opponents"], 1) if i != mine]
+    return game | {
+        "deck_id": None, "deck_name": game["opponents"][mine - 1]["deck"], "opponents": [first, *others],
+    }
 
 
 def record_start(
@@ -137,13 +181,21 @@ def _game(row: sqlite3.Row) -> dict:
     return g
 
 
-def recent(conn: sqlite3.Connection, host_id: int, limit: int = 12) -> list[dict]:
-    """A person's games, newest first, without the log."""
+def recent(
+    conn: sqlite3.Connection, person_id: int, limit: int = 12, running: dict[str, list[dict]] | None = None
+) -> list[dict]:
+    """A person's games, newest first, without the log: the ones they hosted and the ones they sat down in,
+    each as they played it. `running` is the seats of the games still on, by match id."""
+    sat_in, params = _sat_in(person_keys(conn, person_id))
     rows = conn.execute(
-        "SELECT * FROM play_games WHERE host_id = ? ORDER BY started_at DESC, id DESC LIMIT ?",
-        (host_id, limit),
+        f"SELECT * FROM play_games WHERE host_id = ? OR {sat_in} ORDER BY started_at DESC, id DESC LIMIT ?",
+        (person_id, *params, limit),
     ).fetchall()
-    return [_game(r) for r in rows]
+    out = []
+    for r in rows:
+        seats = json.loads(r["events"])["seats"] if r["events"] else (running or {}).get(r["match_id"], [])
+        out.append(seen_by(conn, _game(r), seats, person_id))
+    return out
 
 
 def playing(conn: sqlite3.Connection, host_id: int | None = None) -> list[dict]:

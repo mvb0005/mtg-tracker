@@ -61,10 +61,10 @@ def _who(table: dict | None) -> str:
     return ", ".join(humans) or "Someone"
 
 
-def _with_you(table: dict, person) -> str:
+def _with_you(table: dict, you: list[str]) -> str:
     """Who is playing, to someone who is one of them."""
     seats = [s for s in table.get("seats", []) if s.get("kind") == "human"]
-    rest = [s["name"] for s in seats if s.get("person") not in games.person_keys(person)]
+    rest = [s["name"] for s in seats if s.get("person") not in you]
     return " and ".join([", ".join(["You", *rest[:-1]]), *rest[-1:]])
 
 
@@ -224,10 +224,13 @@ def _tables(request: Request, conn: sqlite3.Connection, person) -> dict:
             conn.commit()
         except ServiceError:
             pass  # the lobby's poll says what's wrong
-    ids = {t.get("matchId") for t in running}
-    mine = [g for g in games.playing(conn, person.id) if g["match_id"] in ids]
+    seats = {t.get("matchId"): t.get("seats") or [] for t in running}
+    mine = [
+        games.seen_by(conn, g, seats[g["match_id"]], person.id)
+        for g in games.playing(conn, person.id) if g["match_id"] in seats
+    ]
     my_ids = {g["match_id"] for g in mine}
-    keys = games.person_keys(person)
+    keys = games.person_keys(conn, person.id)
     seated, others = [], []
     for t in running:
         if t.get("matchId") in my_ids:
@@ -235,7 +238,7 @@ def _tables(request: Request, conn: sqlite3.Connection, person) -> dict:
         if any(s.get("person") in keys for s in t.get("seats") or []):
             tickets = [lobbies.ticket_for(t["matchId"], k.removeprefix("discord:")) for k in keys]
             ticket = next(filter(None, tickets), None)
-            seated.append(dict(t, who=_with_you(t, person), against=_against(t), ticket=ticket))
+            seated.append(dict(t, who=_with_you(t, keys), against=_against(t), ticket=ticket))
         else:
             others.append(dict(t, who=_who(t), against=_against(t)))
     capacity = where.capacity if where else 0
@@ -253,7 +256,7 @@ def _tables(request: Request, conn: sqlite3.Connection, person) -> dict:
                 replays=games.replay_seats(request.app.state.db_path, g["match_id"]),
                 one_replay=games.has_table_replay(request.app.state.db_path, g["match_id"]),
             )
-            for g in games.recent(conn, person.id)
+            for g in games.recent(conn, person.id, running=seats)
         ],
     }
 
@@ -781,10 +784,11 @@ async def play_table_replay_upload(match_id: str, request: Request):
 
 
 def _may_watch(match_id: str, request: Request, conn: sqlite3.Connection) -> None:
-    """The game's host or an admin (docs/REPLAYS.md Q-R2, Q-R9: any perspective)."""
+    """The game's host, everyone who sat down in it, or an admin (docs/REPLAYS.md Q-R2, Q-R9: any
+    perspective)."""
     person = me(request)
-    game = conn.execute("SELECT host_id FROM play_games WHERE match_id = ?", (match_id,)).fetchone()
-    if game is None or (game["host_id"] != person.id and not person.is_admin):
+    known = conn.execute("SELECT 1 FROM play_games WHERE match_id = ?", (match_id,)).fetchone()
+    if known is None or not (person.is_admin or games.may_watch(conn, match_id, person.id)):
         raise HTTPException(status_code=404, detail="No such game")
 
 
