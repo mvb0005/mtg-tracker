@@ -193,6 +193,15 @@ test('a poll with news keeps the focus, and the button being pressed', async () 
   assert.deepEqual(sent, [{ opponents: ['b'] }], 'the AI it was pressed on goes, wherever it sits now');
 });
 
+test('a picture that loads keeps the row being pressed', async () => {
+  lobby.set(seated({ opponents: ['a'] }));
+  const [pick, remove] = [inputFor('c'), removeFor('a')];
+  pick.focus();
+  await tick();
+  assert.equal(byClass('empty').length, 0, 'the pictures are in');
+  assert.deepEqual([root.contains(pick), root.contains(remove), document.activeElement === pick], [true, true, true]);
+});
+
 test('a button never turns into another one under the pointer', async () => {
   lobby.set(seated({ opponents: ['a', 'b'] }));
   const pressed = removeFor('a');
@@ -386,6 +395,19 @@ test('an ended sign-in asks you to sign in again', async () => {
     await page.poll(seated());
     assert.doesNotMatch(page.root.textContent, /Sign in/);
   }
+});
+
+test('a poll or a pick that hangs counts as failed in the end; a start or an import may take its time', async () => {
+  const page = await openPage(seated({ opponents: ['b'] }));
+  assert.ok(page.asked.signal instanceof AbortSignal);
+  await page.root.querySelector('.lb-random').fire('click');
+  assert.ok(page.asked.signal instanceof AbortSignal);
+  page.root.querySelector('.lb-import-input').fire('input', { target: { value: 'https://a.test' } });
+  page.root.querySelector('.lb-import').fire('submit');
+  assert.deepEqual([JSON.parse(page.asked.body), page.asked.signal], [{ importUrl: 'https://a.test' }, undefined]);
+  await tick();
+  page.root.all((e) => e.attrs['data-key'] === 'start')[0].fire('click');
+  assert.deepEqual([JSON.parse(page.asked.body), page.asked.signal], [{ start: true }, undefined]);
 });
 
 test('a change that did not get through says so', async () => {
