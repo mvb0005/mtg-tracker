@@ -5,16 +5,60 @@
 // reach the server, the URLs (inside Discord they go through its proxy), avatars, and what goes above the
 // list. Both servers send the same lobby shape (play/routes.py lobby_view).
 
+const handlers = new Set(); // the on… properties el() has set on anything, for patch()
+
 export function el(tag, attrs = {}, ...children) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
     if (k === 'class') e.className = v;
-    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k.startsWith('on')) {
+      handlers.add(k);
+      e[k] = v;
+    }
     else if (v === true) e.setAttribute(k, '');
     else if (v !== false && v != null) e.setAttribute(k, v);
   }
   for (const c of children.flat(Infinity)) if (c != null && c !== false) e.append(c);
   return e;
+}
+
+// Whether an element on the page can become `next`: they have the same data-key, or neither has one and they
+// say the same. Without a key a new text means a new element, so a button never turns into another one (the
+// next game's "End game") while it is being pressed or has the focus.
+function same(old, next) {
+  if (old.nodeName !== next.nodeName) return false;
+  const key = next.getAttribute?.('data-key');
+  if (key !== old.getAttribute?.('data-key')) return false;
+  return key != null || old.textContent === next.textContent;
+}
+
+// Makes `parent` hold `next`, keeping the nodes it already has wherever they still fit: a click under way, the
+// focus and the scroll position survive a redraw. Nodes that stay in order are never moved, which would drop
+// their focus.
+function patch(parent, next) {
+  const old = [...parent.childNodes];
+  const nodes = next.map((node) => {
+    const i = old.findIndex((o) => same(o, node));
+    if (i < 0) return node;
+    const [kept] = old.splice(i, 1);
+    if (kept.attributes) patchElement(kept, node);
+    return kept;
+  });
+  for (const gone of old) gone.remove();
+  nodes.forEach((node, i) => {
+    if (parent.childNodes[i] !== node) parent.insertBefore(node, parent.childNodes[i] ?? null);
+  });
+}
+
+function patchElement(e, next) {
+  for (const { name } of [...e.attributes]) if (next.getAttribute(name) == null) e.removeAttribute(name);
+  for (const { name, value } of [...next.attributes]) if (e.getAttribute(name) !== value) e.setAttribute(name, value);
+  for (const k of handlers) if (e[k] !== next[k]) e[k] = next[k];
+  if (e.nodeName === 'INPUT') { // what was typed or picked is not in the attributes
+    if (e.value !== next.value) e.value = next.value;
+    if (e.checked !== next.checked) e.checked = next.checked;
+  }
+  patch(e, [...next.childNodes]);
 }
 
 /**
@@ -55,7 +99,7 @@ export function createLobby(opts) {
     }
   }
 
-  // Each commander's art loads once, outside the redraws (the lobby redraws on every poll). Until it has
+  // Each commander's art loads once, outside the redraws (every poll draws the lobby again, see patch()). Until it has
   // loaded, or if Scryfall doesn't know the name, the row shows a placeholder.
   const art = new Map();
   const hasArt = (name) => {
@@ -73,19 +117,7 @@ export function createLobby(opts) {
   const stats = (item) => [item.manaCost, item.typeLine, item.pt].filter(Boolean).join(' · ');
 
   function show(...children) {
-    const y = window.scrollY;
-    const focused = document.activeElement?.classList?.contains('lb-import-input');
-    const start = focused ? document.activeElement.selectionStart : null;
-    const end = focused ? document.activeElement.selectionEnd : null;
-    root.replaceChildren(...[opts.title?.(), ...children].flat(Infinity).filter((c) => c != null && c !== false));
-    if (focused) {
-      const inp = root.querySelector('.lb-import-input');
-      if (inp) {
-        inp.focus();
-        if (start != null && end != null) inp.setSelectionRange(start, end);
-      }
-    }
-    window.scrollTo(0, y);
+    patch(root, [opts.title?.(), ...children].flat(Infinity).filter((c) => c != null && c !== false));
   }
 
   function change(next) {
@@ -132,7 +164,7 @@ export function createLobby(opts) {
     if (!r) return;
     const own = opts.takeover?.(r);
     if (own) {
-      root.replaceChildren(own);
+      patch(root, [own]);
       return;
     }
     const me = r.members.find((m) => m.id === r.you);
@@ -152,12 +184,12 @@ export function createLobby(opts) {
         })
       : el('span', { class: 'lb-mini empty' }, fallback));
 
-    const seat = (cls, ...children) => el('li', {}, el('div', { class: `lb-seat ${cls}` }, ...children));
-    const players = el('ul', { class: 'lb-seats' },
+    const seat = (key, cls, ...children) => el('li', { 'data-key': key }, el('div', { class: `lb-seat ${cls}` }, ...children));
+    const players = el('ul', { class: 'lb-seats', 'data-key': 'seats' },
       r.members.map((m) => {
         const pic = opts.face?.(m);
         const name = m.id === r.you ? `${m.name} (you)` : m.guest ? `${m.name} (guest)` : m.name;
-        return seat('',
+        return seat(`member:${m.id}`, '',
           mini(m.deck, '?'),
           pic,
           el('div', { class: 'lb-text' },
@@ -168,7 +200,8 @@ export function createLobby(opts) {
         const info = aiDeck(key);
         const title = info ? info.commander : String(key);
         const sub = info ? [info.archetype, info.deck || info.name].filter(Boolean).join(' · ') : 'AI';
-        return seat('ai',
+        const nth = r.opponents.slice(0, idx).filter((o) => o === key).length; // the same AI can sit twice
+        return seat(`ai:${key}:${nth}`, 'ai',
           mini(info, 'AI'),
           el('div', { class: 'lb-text' },
             el('span', { class: 'lb-name' }, `${title} · AI`),
@@ -181,8 +214,8 @@ export function createLobby(opts) {
           }, '×'));
       }),
       // Open seats keep the list at the table's size, so adding an AI doesn't push the page down.
-      Array.from({ length: Math.max(0, r.maxSeats - r.members.length - r.opponents.length) }, () =>
-        seat('open',
+      Array.from({ length: Math.max(0, r.maxSeats - r.members.length - r.opponents.length) }, (_, i) =>
+        seat(`open:${r.members.length + r.opponents.length + i}`, 'open',
           el('span', { class: 'lb-mini open' }),
           el('div', { class: 'lb-text' },
             el('span', { class: 'lb-name' }, 'Open seat'),
@@ -198,7 +231,7 @@ export function createLobby(opts) {
     const deckRow = (item, pickId, aiKey, deckName) => {
       const cmd = item.commander || deckName;
       const line = stats(item);
-      return el('li', { class: 'lb-deck' },
+      return el('li', { class: 'lb-deck', 'data-key': `deck:${pickId}` },
         el('label', { class: 'lb-pick' },
           el('input', {
             type: 'radio',
@@ -261,8 +294,8 @@ export function createLobby(opts) {
       opts.top?.(r, me),
       el('h2', {}, 'Players ', el('span', { class: opts.note }, `${seats} of ${r.maxSeats} seats`)),
       players,
-      el('div', { class: 'lb-actions' },
-        el('button', { type: 'button', class: 'primary', disabled: !ready, 'aria-busy': starting ? 'true' : null,
+      el('div', { class: 'lb-actions', 'data-key': 'actions' },
+        el('button', { type: 'button', class: 'primary', 'data-key': 'start', disabled: !ready, 'aria-busy': starting ? 'true' : null,
           onclick: pressStart },
           starting ? 'Starting… setting up the table' : `Start game · ${seats} seat${seats === 1 ? '' : 's'}`),
         starting ? el('span', { class: opts.note }, 'This can take up to a minute while a table comes up.')
@@ -271,7 +304,7 @@ export function createLobby(opts) {
         opts.notes?.(r, seated)),
       r.error ? el('p', { class: opts.error }, r.error) : null,
       el('h2', {}, 'Import a deck'),
-      el('form', { class: 'lb-import', onsubmit: submitImport },
+      el('form', { class: 'lb-import', 'data-key': 'import', onsubmit: submitImport },
         el('input', {
           type: 'text',
           class: 'lb-import-input',
@@ -283,14 +316,14 @@ export function createLobby(opts) {
         el('button', { type: 'submit', disabled: importing }, importing ? 'Importing…' : 'Import URL')),
       el('h2', {}, opts.decksTitle),
       r.decks.length
-        ? el('ul', { class: 'lb-decks' }, r.decks.map((d) => deckRow(d, d.id, `deck:${d.id}`, d.name)))
+        ? el('ul', { class: 'lb-decks', 'data-key': 'own' }, r.decks.map((d) => deckRow(d, d.id, `deck:${d.id}`, d.name)))
         : el('p', { class: opts.note }, opts.noDecks),
       r.shared?.length ? [
         el('h2', {}, 'Shared decks ', r.sharedBy ? el('span', { class: opts.note }, `${r.sharedBy}’s`) : null),
-        el('ul', { class: 'lb-decks' }, r.shared.map((d) => deckRow(d, d.id, `deck:${d.id}`, d.name))),
+        el('ul', { class: 'lb-decks', 'data-key': 'shared' }, r.shared.map((d) => deckRow(d, d.id, `deck:${d.id}`, d.name))),
       ] : null,
       el('h2', {}, 'Bracket 2 precons ', el('span', { class: opts.note }, `${r.roster.length} decks`)),
-      el('ul', { class: 'lb-decks' }, r.roster.map((o) => deckRow(o, o.id, o.id, o.deck))),
+      el('ul', { class: 'lb-decks', 'data-key': 'precons' }, r.roster.map((o) => deckRow(o, o.id, o.id, o.deck))),
       modal,
     );
   }
