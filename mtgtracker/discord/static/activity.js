@@ -32,6 +32,7 @@ let sent = 0; // the last change we sent: a poll answered before it landed is st
 let table = null; // the open table's frame, and its match
 let closed = null; // the match whose table this player closed: not reopened by itself
 let pip = false; // Discord minimized the Activity into Picture-in-Picture
+let ending = null; // the match whose End was pressed and not yet confirmed
 const speaking = new Set(); // Discord user ids talking in the voice channel now
 
 function openTable(matchId, ticket) {
@@ -213,7 +214,8 @@ const avatar = (m) => (m.avatar
   ? el('img', { class: speaking.has(m.id) ? 'face talking' : 'face', src: face(m.avatar), alt: '' })
   : el('span', { class: speaking.has(m.id) ? 'face talking' : 'face' }));
 
-/** Running games: rejoin your seat, spectate, or end one. Discord only: anyone in the Activity may end a game. */
+/** Running games: rejoin your seat, spectate, or end one. Discord only: anyone in the Activity may end a game,
+ *  so it asks first and says whose it is. */
 function liveGames(r) {
   return (r.live || []).map((g) => {
     const ticket = g.ticket || (r.started?.matchId === g.matchId ? r.started.ticket : null);
@@ -222,6 +224,7 @@ function liveGames(r) {
     return el('div', { class: 'game' },
       el('div', { class: 'name' }, summary),
       decks ? el('div', { class: 'meta' }, decks) : null,
+      ending === g.matchId ? el('div', { class: 'status' }, `This ends the game for ${g.who}.`) : null,
       el('div', { class: 'actions' },
         ticket ? el('button', {
           type: 'button',
@@ -235,11 +238,23 @@ function liveGames(r) {
           type: 'button',
           onclick: () => openTable(g.matchId, g.watchTicket),
         }, 'Spectate') : null,
-        el('button', {
-          type: 'button',
-          onclick: () => send({ endMatchId: g.matchId }),
-        }, 'End game')));
+        // "End it" isn't where "End game" was: a double press ends nothing.
+        ending === g.matchId ? [
+          el('button', { type: 'button', onclick: () => askToEnd(null) }, 'Keep playing'),
+          el('button', {
+            type: 'button',
+            onclick: () => {
+              askToEnd(null);
+              return send({ endMatchId: g.matchId });
+            },
+          }, 'End it'),
+        ] : el('button', { type: 'button', onclick: () => askToEnd(g.matchId) }, 'End game')));
   });
+}
+
+function askToEnd(matchId) {
+  ending = matchId;
+  lobby.render();
 }
 
 const lobby = createLobby({
