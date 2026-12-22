@@ -271,3 +271,38 @@ def test_two_spares_are_kept_warm_but_never_past_the_cap(cluster, monkeypatch):
 
 def test_the_defaults_fit_the_node():
     assert (tables.CAPACITY, tables.SPARES) == (30, 2)
+
+
+def _spare_still_starting(client, cluster, db_path):
+    """One game on, and the next table still coming up."""
+    cluster.ready = False
+    first = _start(client, _deck(db_path)["id"], "neyali")["started"]["matchId"]
+    assert [p["status"]["conditions"][0]["status"] for p in cluster.by_state("spare")] == ["False"]
+    return first
+
+
+def test_a_start_waits_for_a_table_to_be_ready(client, cluster, db_path, monkeypatch):
+    client.get("/play")
+    first = _spare_still_starting(client, cluster, db_path)
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 2:
+            cluster.by_state("spare")[0]["status"]["conditions"][0]["status"] = "True"
+
+    monkeypatch.setattr(tables.time, "sleep", sleep)
+    monkeypatch.setattr(tables, "READY_WAIT", 30.0)
+    started = _start(client, _deck(db_path)["id"], "neyali")
+    assert started["error"] is None
+    assert started["started"]["matchId"] in set(cluster.matches) - {first}
+    assert len(waits) == 2
+
+
+def test_a_start_gives_up_when_no_table_comes_up(client, cluster, db_path, monkeypatch):
+    client.get("/play")
+    first = _spare_still_starting(client, cluster, db_path)
+    monkeypatch.setattr(tables, "READY_WAIT", -1.0)
+    started = _start(client, _deck(db_path)["id"], "neyali")
+    assert started["error"] == "No table came up in time. Try again in a moment."
+    assert (started["started"], started["starting"], list(cluster.matches)) == (None, False, [first])

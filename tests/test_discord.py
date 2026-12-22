@@ -69,6 +69,7 @@ def discord(monkeypatch, cache_dir):
     monkeypatch.setenv("FORGE_CONTROL_SECRET", SECRET)
     monkeypatch.setenv("PLAY_RESULTS_URL", "http://tracker.test")
     monkeypatch.setattr(auth, "EXCHANGES", auth.Limiter())
+    monkeypatch.setattr(play, "_roster", (0.0, []))
     lobbies.clear()
     play._IMPORTED.clear()
     fake, forge = FakeDiscord(), FakeGameServer()
@@ -367,3 +368,16 @@ def test_without_discord_configured(client, monkeypatch, cache_dir):
     assert 'data-client-id=""' in client.get("/discord/").text
     assert client.post("/discord/api/session", json={"code": "x"}).status_code == 503
     assert client.post("/discord/api/room", json={"instanceId": INSTANCE}).status_code == 401
+
+
+def test_ending_a_game_from_the_activity(client, discord, db_path):
+    ann = _session(client, discord, "111", "Ann")
+    _room(client, ann, deckId=_deck(db_path)["id"], opponents=["neyali"])
+    match_id = _room(client, ann, start=True).json()["started"]["matchId"]
+    assert [g["matchId"] for g in _room(client, ann).json()["live"]] == [match_id]
+    ended = _room(client, ann, endMatchId=match_id).json()
+    assert discord.forge.match is None
+    assert (ended["live"], ended["started"]) == ([], None)
+    conn = db.connect(db_path)
+    assert conn.execute("SELECT status FROM play_games").fetchone()["status"] == "ended"
+    conn.close()
