@@ -324,6 +324,24 @@ test('coming back from the table shows the way to your seat, and the next game t
   assert.equal(location.href, '/play/table/m2/?ticket=t');
 });
 
+test('a poll sent while your change is on its way does not undo it', async () => {
+  const page = await openPage(seated());
+  const answers = [];
+  globalThis.fetch = () => new Promise((ok) => answers.push((r) => ok({ ok: true, json: async () => r })));
+  page.root.querySelector('.lb-random').fire('click');
+  page.tick();
+  const added = page.root.querySelector('.lb-remove');
+  answers[1](seated()); // the server got to the poll first
+  await tick();
+  assert.ok(page.root.contains(added), 'the new AI stays');
+  answers[0](seated({ opponents: ['a'] }));
+  await tick();
+  page.tick();
+  answers[2](seated({ opponents: [] })); // someone else removed it
+  await tick();
+  assert.equal(page.root.querySelector('.lb-remove'), null);
+});
+
 test('a game you have no seat in leaves you in the lobby', async () => {
   const page = await openPage(room());
   await page.poll(room({ started: { matchId: 'm1', ticket: null } }));
