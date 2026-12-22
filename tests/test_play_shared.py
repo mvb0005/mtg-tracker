@@ -36,6 +36,14 @@ def test_a_friend_gets_back_to_their_own_seat(client, forge, db_path):  # noqa: 
     assert "t1" not in game, "no seat's ticket"
 
 
+def test_an_admin_in_a_friends_game_may_still_end_it(client, forge, db_path):  # noqa: F811
+    alex, _, alex_deck = _friend(db_path)
+    _shared_game(client, alex, alex_deck, db_path, starter=alex)
+    [game] = _tables(client.get("/play").text)
+    assert "You and Alex are playing." in game
+    assert "Rejoin game" in game and "End their game" in game
+
+
 def test_your_own_seat_comes_before_other_games(client, cluster, db_path):  # noqa: F811
     alex, _, alex_deck = _friend(db_path)
     sam, _, sam_deck = _friend(db_path, "Sam", "sam@example.com")

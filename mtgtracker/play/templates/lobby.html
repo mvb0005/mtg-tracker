@@ -11,9 +11,21 @@
   </label>
   <button type="button" id="lobby-copy">Copy link</button>
 </p>
-{% if mine or others %}
+{% if seated or mine or others %}
 <section class="play-running">
   <h2>At the tables</h2>
+  {% for t in seated %}
+  <div class="play-game">
+    <p>{{ t.who }} are playing.{% if t.against %} <span class="subtle">Against {{ t.against }}.</span>{% endif %}</p>
+    {% if not t.ticket %}<p class="subtle">The tracker restarted and lost the link to your seat. The table’s page in your browser’s history still opens it.</p>{% endif %}
+    <div class="play-actions">
+      {% if t.ticket and table_link %}<a class="btn primary" href="{{ table_link(t.matchId, t.ticket) }}">Rejoin game</a>{% endif %}
+      {% if can_end_any %}
+      <form method="post" action="/play/end"><input type="hidden" name="back" value="/play/lobby/{{ code }}"><input type="hidden" name="match_id" value="{{ t.matchId }}"><button type="submit" class="btn">End their game</button></form>
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
   {% for g in mine %}
   <div class="play-game">
     <p><strong>{{ g.deck_name }}</strong> against {{ g.opponents | map(attribute="name") | join(", ") }}, started {{ g.started_at[:16] | replace("T", " ") }} UTC.</p>
@@ -27,7 +39,7 @@
   <div class="play-game">
     <p>{{ t.who }} {{ "is" if "," not in t.who else "are" }} playing.{% if t.against %} <span class="subtle">Against {{ t.against }}.</span>{% endif %}</p>
     <div class="play-actions">
-      {% if t.ticket and table_link %}<a class="btn primary" href="{{ table_link(t.matchId, t.ticket) }}">Rejoin game</a>{% elif t.watchTicket and table_link %}<a class="btn primary" href="{{ table_link(t.matchId, t.watchTicket) }}">Spectate</a>{% endif %}
+      {% if t.watchTicket and table_link %}<a class="btn" href="{{ table_link(t.matchId, t.watchTicket) }}">Spectate</a>{% endif %}
       {% if can_end_any %}
       <form method="post" action="/play/end"><input type="hidden" name="back" value="/play/lobby/{{ code }}"><input type="hidden" name="match_id" value="{{ t.matchId }}"><button type="submit" class="btn">End their game</button></form>
       {% endif %}

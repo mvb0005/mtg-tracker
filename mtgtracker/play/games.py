@@ -69,6 +69,12 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def person_keys(person) -> set[str]:
+    """What a seat's `person` says when this tracker person sits in it: their id, or in a game from the
+    Discord Activity their Discord account's."""
+    return {str(person.id)} | ({f"discord:{person.discord_id}"} if person.discord_id else set())
+
+
 def record_start(
     conn: sqlite3.Connection,
     *,
