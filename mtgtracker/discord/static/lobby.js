@@ -14,8 +14,7 @@ export function el(tag, attrs = {}, ...children) {
     else if (k.startsWith('on')) {
       handlers.add(k);
       e[k] = v;
-    }
-    else if (v === true) e.setAttribute(k, '');
+    } else if (v === true) e.setAttribute(k, '');
     else if (v !== false && v != null) e.setAttribute(k, v);
   }
   for (const c of children.flat(Infinity)) if (c != null && c !== false) e.append(c);
@@ -99,8 +98,8 @@ export function createLobby(opts) {
     }
   }
 
-  // Each commander's art loads once, outside the redraws (every poll draws the lobby again, see patch()). Until it has
-  // loaded, or if Scryfall doesn't know the name, the row shows a placeholder.
+  // Each commander's art loads once, outside the redraws (every poll draws the lobby again, see patch()).
+  // Until it has loaded, or if Scryfall doesn't know the name, the row shows a placeholder.
   const art = new Map();
   const hasArt = (name) => {
     if (!name) return false;
