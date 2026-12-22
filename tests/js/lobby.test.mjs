@@ -441,3 +441,49 @@ test('the invite link is the address the browser is on, https included', async (
   assert.equal(ids['lobby-link'].value, 'https://tracker.test/play/lobby/0123abcd');
   delete ids['lobby-link'];
 });
+
+test('the Activity asks before it ends a game, and names who is in it', async () => {
+  const live = [
+    { matchId: 'm1', who: 'Matt, Alex', against: '', seats: [], ticket: null, watchTicket: 'w' },
+    { matchId: 'm2', who: 'Sam', against: 'Neyali', seats: [], ticket: null, watchTicket: 'w' },
+  ];
+  const app = ids.app = new El('div');
+  document.body = Object.assign(new El('body'), { dataset: { clientId: 'c', lobby: 'v', legal: '' } });
+  Object.defineProperty(document.body, 'classList', { value: { toggle() {} } });
+  const realTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (f, ms) => (ms > 1000 ? 0 : realTimeout(f, ms)); // Discord answers: no 15 s limits left behind
+  document.querySelector = () => null;
+  Object.assign(globalThis, { innerWidth: 1366, innerHeight: 768, addEventListener() {}, location: { origin: 'https://discord.test' } });
+  window.parent = {};
+  let poll;
+  globalThis.setInterval = (f) => { poll = f; };
+  const posted = [];
+  globalThis.fetch = async (url, options) => {
+    if (url.endsWith('room')) posted.push(JSON.parse(options.body));
+    return { status: 200, json: async () => (url.endsWith('session') ? { session: 's', accessToken: 'a' } : { ...room(), live }) };
+  };
+  await import('./activity.mjs');
+  await tick();
+  await tick();
+  globalThis.setTimeout = realTimeout;
+  const buttons = (text) => app.all((e) => e.nodeName === 'BUTTON' && e.textContent === text);
+  const ends = () => posted.filter((p) => 'endMatchId' in p).map((p) => p.endMatchId);
+
+  assert.equal(buttons('End game').length, 2);
+  await buttons('End game')[0].fire('click');
+  assert.deepEqual(ends(), [], 'one press ends nothing');
+  assert.match(app.textContent, /This ends the game for Matt, Alex\./);
+  assert.equal(buttons('End game').length, 1, 'only that game asks');
+  poll();
+  await tick();
+  assert.equal(buttons('End it').length, 1, 'a poll does not take the question away');
+  await buttons('Keep playing')[0].fire('click');
+  assert.deepEqual([buttons('End game').length, buttons('End it').length], [2, 0]);
+
+  await buttons('End game')[1].fire('click');
+  assert.match(app.textContent, /This ends the game for Sam\./);
+  await buttons('End it')[0].fire('click');
+  await tick();
+  assert.deepEqual(ends(), ['m2']);
+  assert.equal(buttons('End it').length, 0);
+});

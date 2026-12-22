@@ -10,8 +10,13 @@ ROOT = Path(__file__).resolve().parents[1]
 STATIC = {
     "lobby.mjs": ROOT / "mtgtracker" / "discord" / "static" / "lobby.js",
     "play-lobby.mjs": ROOT / "mtgtracker" / "web" / "static" / "play-lobby.js",
+    "activity.mjs": ROOT / "mtgtracker" / "discord" / "static" / "activity.js",
 }
-LOBBY_IMPORT = "import(`/discord/static/lobby.js?v=${document.getElementById('lobby').dataset.lobby}`)"
+LOBBY_IMPORT = {
+    "play-lobby.mjs": "import(`/discord/static/lobby.js?v=${document.getElementById('lobby').dataset.lobby}`)",
+    "activity.mjs": "import(`./lobby.js?v=${document.body.dataset.lobby}`)",
+}
+SDK_IMPORT = "'./discord-sdk.js?v=2.5.0'"  # the test stands in for Discord
 
 
 def test_the_lobby_scripts(tmp_path):
@@ -20,11 +25,15 @@ def test_the_lobby_scripts(tmp_path):
         pytest.skip("needs Node")
     for name, source in STATIC.items():
         text = source.read_text(encoding="utf-8")
-        if name == "play-lobby.mjs":
-            assert LOBBY_IMPORT in text
-            text = text.replace(LOBBY_IMPORT, "import('./lobby.mjs')")
+        if name in LOBBY_IMPORT:
+            assert LOBBY_IMPORT[name] in text
+            text = text.replace(LOBBY_IMPORT[name], "import('./lobby.mjs')")
+        if name == "activity.mjs":
+            assert SDK_IMPORT in text
+            text = text.replace(SDK_IMPORT, "'./discord-sdk.mjs'")
         (tmp_path / name).write_text(text, encoding="utf-8")
-    shutil.copy(ROOT / "tests" / "js" / "lobby.test.mjs", tmp_path)
+    for name in ("lobby.test.mjs", "discord-sdk.mjs"):
+        shutil.copy(ROOT / "tests" / "js" / name, tmp_path)
     run = subprocess.run(
         [node, "--test", "lobby.test.mjs"], cwd=tmp_path, capture_output=True, encoding="utf-8", timeout=60
     )
