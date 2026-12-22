@@ -1,0 +1,86 @@
+"""What a lobby's server side gives away and writes down: a member's deck notes stay theirs, in the web lobby
+and in the Discord Activity, and a poll that changes nothing leaves nothing in the database."""
+
+from mtgtracker import db
+
+from .test_discord import _room, _session, discord  # noqa: F401 (fixture)
+from .test_play import _friend, _lobby, _new_lobby, forge  # noqa: F401 (fixture)
+
+URL = "https://moxfield.com/decks/abc123"
+FIRST, LATER = "FIRSTLINE of person {}", "LATERLINE of person {}"
+# All a lobby tells one member about another's deck (play/routes.py LOBBY_DECK_KEYS).
+DECK_KEYS = {
+    "id", "name", "commander", "archetype", "plan", "colors",
+    "img", "manaCost", "typeLine", "oracleText", "pt",
+}
+
+
+def _noted_deck(db_path, owner_id=1, name="Quiet Brew"):
+    """A commander deck with private notes, and no hard-coded blurb to hide them."""
+    conn = db.connect(db_path)
+    cur = conn.execute(
+        "INSERT INTO decks (name, format, commander, created_at, owner_id, notes)"
+        " VALUES (?, 'Commander', 'Lathliss, Dragon Queen', '2026-11-01', ?, ?)",
+        (name, owner_id, f"PLAN\n{FIRST}. More of it.\n{LATER}\n".format(owner_id, owner_id)),
+    )
+    conn.commit()
+    conn.close()
+    return cur.lastrowid
+
+
+def _no_notes(res, owner_id=1):
+    """The answer, which says nothing from this person's deck notes."""
+    assert res.status_code == 200
+    for secret in (FIRST, LATER):
+        assert secret.format(owner_id) not in res.text
+    return res
+
+
+def test_a_lobby_keeps_everyones_deck_notes_from_the_others(client, forge, db_path):  # noqa: F811
+    alex, friend, _ = _friend(db_path)
+    owners, alexs = _noted_deck(db_path), _noted_deck(db_path, friend.id, "Alex's Brew")
+    code = _new_lobby(client)
+
+    shared = _no_notes(_lobby(alex, code)).json()["shared"]
+    assert owners in [d["id"] for d in shared], "the owner's deck is offered, without its notes"
+    _lobby(client, code, deckId=owners, opponents=[f"deck:{owners}"])
+    view = _no_notes(_lobby(alex, code)).json()
+    [picked] = [m["deck"] for m in view["members"] if m["id"] == "1"]
+    assert set(picked) == DECK_KEYS
+    assert (picked["name"], picked["commander"]) == ("Quiet Brew", "Lathliss, Dragon Queen")
+    _no_notes(alex.get(f"/play/lobby/{code}"))
+    _no_notes(_lobby(alex, code, deckId=owners))
+
+    # And the other way round: an admin gets no more of a friend's deck than anyone else.
+    _lobby(alex, code, deckId=alexs)
+    view = _no_notes(_lobby(client, code), friend.id).json()
+    [picked] = [m["deck"] for m in view["members"] if m["id"] == str(friend.id)]
+    assert set(picked) == DECK_KEYS
+    _no_notes(client.get(f"/play/lobby/{code}"), friend.id)
+
+    _lobby(client, code, start=True)
+    _no_notes(_lobby(alex, code))
+    _no_notes(alex.get(f"/play/lobby/{_new_lobby(alex)}"))
+
+
+def test_your_own_deck_list_still_says_your_plan(client, forge, db_path):  # noqa: F811
+    deck = _noted_deck(db_path)
+    [mine] = [d for d in _lobby(client, _new_lobby(client)).json()["decks"] if d["id"] == deck]
+    assert mine["plan"] == f"{FIRST.format(1)}."
+
+
+def test_a_picked_import_doesnt_carry_its_list_or_who_imported_it(client, forge, db_path):  # noqa: F811
+    alex, _, _ = _friend(db_path)
+    code = _new_lobby(client)
+    _lobby(client, code, importUrl=URL)
+    [owner] = [m for m in _lobby(alex, code).json()["members"] if m["id"] == "1"]
+    assert owner["deck"]["name"] == "Moxfield Dragons"
+    assert set(owner["deck"]) == DECK_KEYS
+
+
+def test_an_activity_keeps_the_owners_deck_notes_too(client, discord, db_path):  # noqa: F811
+    deck = _noted_deck(db_path)
+    matt, alex = _session(client, discord, "111", "Matt"), _session(client, discord, "222", "Alex")
+    assert deck in [d["id"] for d in _no_notes(_room(client, matt)).json()["decks"]]
+    _no_notes(_room(client, matt, deckId=deck))
+    _no_notes(_room(client, alex))
