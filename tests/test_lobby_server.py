@@ -1,10 +1,16 @@
 """What a lobby's server side gives away and writes down: a member's deck notes stay theirs, in the web lobby
 and in the Discord Activity, and a poll that changes nothing leaves nothing in the database."""
 
+import sqlite3
+from contextlib import contextmanager
+
+import pytest
+
 from mtgtracker import db
 
 from .test_discord import _room, _session, discord  # noqa: F401 (fixture)
-from .test_play import _friend, _lobby, _new_lobby, forge  # noqa: F401 (fixture)
+from .test_multiuser import _cf_client, signer  # noqa: F401 (fixture)
+from .test_play import _deck, _friend, _lobby, _new_lobby, forge  # noqa: F401 (fixture)
 
 URL = "https://moxfield.com/decks/abc123"
 FIRST, LATER = "FIRSTLINE of person {}", "LATERLINE of person {}"
@@ -84,3 +90,81 @@ def test_an_activity_keeps_the_owners_deck_notes_too(client, discord, db_path): 
     assert deck in [d["id"] for d in _no_notes(_room(client, matt)).json()["decks"]]
     _no_notes(_room(client, matt, deckId=deck))
     _no_notes(_room(client, alex))
+
+
+def _counts(db_path):
+    conn = db.connect(db_path)
+    counts = tuple(conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("audit_log", "changelog"))
+    conn.close()
+    return counts
+
+
+@contextmanager
+def _writing(db_path):
+    """Another connection in the middle of a write, holding SQLite's one write lock."""
+    conn = db.connect(db_path)
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+    finally:
+        conn.rollback()
+        conn.close()
+
+
+@pytest.fixture
+def no_waiting(monkeypatch):
+    """A connection that finds the database locked says so at once, not after sqlite3's 5 seconds."""
+    connect = sqlite3.connect
+    monkeypatch.setattr(db.sqlite3, "connect", lambda *a, **kw: connect(*a, **{**kw, "timeout": 0}))
+
+
+def test_polls_and_picks_write_nothing(client, forge, db_path, no_waiting, caplog):  # noqa: F811
+    code, deck = _new_lobby(client), _deck(db_path)["id"]
+    before = _counts(db_path)
+    with _writing(db_path):
+        for change in ({}, {"deckId": deck}, {"opponents": ["neyali"]}, *[{}] * 5):
+            assert _lobby(client, code, **change).status_code == 200
+    assert "locked" not in caplog.text, "nothing even tried to write"
+    assert _counts(db_path) == before
+
+
+def test_an_activitys_polls_write_nothing(client, discord, db_path, no_waiting, caplog):  # noqa: F811
+    matt = _session(client, discord, "111", "Matt")
+    before = _counts(db_path)
+    with _writing(db_path):
+        for _ in range(5):
+            assert _room(client, matt).status_code == 200
+    assert "locked" not in caplog.text
+    assert _counts(db_path) == before
+
+
+def test_a_start_and_an_import_are_still_audited(client, forge, db_path):  # noqa: F811
+    code = _new_lobby(client)
+    _lobby(client, code, deckId=_deck(db_path)["id"], opponents=["neyali"])
+    before, _ = _counts(db_path)
+    _lobby(client, code, importUrl=URL)
+    assert _counts(db_path)[0] == before + 1
+    assert _lobby(client, code, start=True).json()["started"]
+    assert _counts(db_path)[0] == before + 2
+    conn = db.connect(db_path)
+    row = conn.execute(
+        "SELECT a.action FROM changelog c JOIN audit_log a ON a.id = c.batch_id"
+        " WHERE c.tbl = 'play_games' AND c.op = 'I'"
+    ).fetchone()
+    conn.close()
+    assert row["action"] == "play_lobby_sync", "the game's row belongs to the start's audit row"
+
+
+@pytest.mark.xfail(
+    strict=True, raises=sqlite3.OperationalError,
+    reason="users.touch runs an UPDATE on every signed-in request (TR-2, users.py)",
+)
+def test_a_signed_in_poll_takes_no_write_lock(db_path, forge, signer, no_waiting):  # noqa: F811
+    """As on the live site, behind Cloudflare Access: each request records when the person was last seen."""
+    _friend(db_path)
+    client = _cf_client(db_path, signer)
+    client.headers["Cf-Access-Jwt-Assertion"] = signer("alex@example.com")
+    code = "0123abcd"
+    assert _lobby(client, code).status_code == 200
+    with _writing(db_path):
+        assert _lobby(client, code).status_code == 200
