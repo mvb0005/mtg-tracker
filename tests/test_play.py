@@ -3,7 +3,7 @@ back, usernames and the people list, and importing the game server's old history
 
 import gzip
 import json
-import time
+import threading
 
 import httpx
 import pytest
@@ -621,9 +621,11 @@ def test_a_slow_start_doesnt_stall_the_lobbys_polls(client, forge, monkeypatch):
     from mtgtracker.play import routes as play
 
     real_start = play.start_table
+    began, release = threading.Event(), threading.Event()
 
     def slow_start(*args, **kwargs):
-        time.sleep(1.0)
+        began.set()
+        assert release.wait(30), "nothing else was answered while the table came up"
         return real_start(*args, **kwargs)
 
     monkeypatch.setattr(play, "start_table", slow_start)
@@ -636,9 +638,11 @@ def test_a_slow_start_doesnt_stall_the_lobbys_polls(client, forge, monkeypatch):
             url = f"/play/lobby/{code}"
             await ac.post(url, json={"deckId": deck_id, "opponents": ["neyali"]})
             starting = asyncio.create_task(ac.post(url, json={"start": True}))
-            await asyncio.sleep(0.3)
-            poll = (await asyncio.wait_for(ac.post(url, json={}), timeout=0.6)).json()
+            while not began.is_set():
+                await asyncio.sleep(0.01)
+            poll = (await ac.post(url, json={})).json()
             assert not starting.done()
+            release.set()
             assert poll["starting"] is True
             assert poll["started"] is None
             done = (await starting).json()
