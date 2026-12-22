@@ -47,6 +47,7 @@ class FakeGameServer:
         self.calls = []
         self.match = None  # the running match's id
         self.result = None
+        self.seats = None
         self.ends_later = False  # an end is only accepted: the match is still playing when it answers
         self.specs = []
         self.n = 0
@@ -84,13 +85,14 @@ class FakeGameServer:
                         "state": "playing",
                         "matchId": self.match,
                         "watchTicket": f"w{self.n}" * 16,
-                        "seats": getattr(self, "seats", None)
+                        "seats": self.seats
                         or [{"index": 0, "kind": "human", "name": "Owner", "person": "1"}],
                     },
                 )
             body = {"state": "finished" if self.result else "idle"}
             if self.result:
-                body.update(matchId=self.result["matchId"], result=self.result)
+                # as MatchHost.status(): the seats are beside the result it kept, not in it
+                body.update(matchId=self.result["matchId"], result=self.result, seats=self.seats)
             return httpx.Response(200, json=body)
         if path == "/match" and method == "POST":
             if self.match:

@@ -1,11 +1,13 @@
 """Games with friends (mtgtracker/play), from each side of the table: the way back to your own seat, the
 history and the replay of everyone who sat down, and ending a game others are in."""
 
+import json
 import re
 
 import pytest
 
 from mtgtracker import db
+from mtgtracker.discord import routes as activity
 from mtgtracker.play import games, lobbies
 
 from .test_play import _deck, _friend, _lobby, _new_lobby, _start, _upload, forge  # noqa: F401 (fixture)
@@ -69,16 +71,27 @@ def test_your_own_seat_comes_before_other_games(client, cluster, db_path):  # no
     assert "btn primary" not in second
 
 
-def test_a_seat_whose_ticket_is_lost_is_not_a_game_to_spectate(client, forge, db_path):  # noqa: F811
-    """Seat tickets live in the lobby, in memory: after a restart the game goes on without them."""
+def test_a_friend_gets_back_to_their_seat_after_a_tracker_restart(client, forge, db_path):  # noqa: F811
+    """The lobbies are gone with the old process, but the game server still knows whose seat is whose."""
     alex, _, alex_deck = _friend(db_path)
     _shared_game(client, alex, alex_deck, db_path)
     lobbies.clear()
     [game] = _tables(alex.get("/play").text)
+    assert '<a class="btn primary" href="/play/table/m1/?ticket=' + "t11" * 4 + '">Rejoin game</a>' in game
+    assert "t10" not in game, "not Owner's"
+
+
+def test_your_own_game_is_never_one_to_spectate(client, forge, db_path):  # noqa: F811
+    alex, _, alex_deck = _friend(db_path)
+    _shared_game(client, alex, alex_deck, db_path)
+    lobbies.clear()
+    for seat in forge.seats:
+        seat.pop("ticket", None)
+    [game] = _tables(alex.get("/play").text)
     assert "You and Owner are playing." in game
     assert "Spectate" not in game
     assert "Rejoin" not in game
-    assert "lost the link to your seat" in game
+    assert "The link to your seat isn't available." in game
 
 
 def _finish(client, match_id, seats, **extra):
@@ -228,3 +241,26 @@ def test_ending_a_game_alone_or_as_an_admin_asks_too(client, forge, db_path):  #
     _start(alex, alex_deck, "neyali")
     [game] = _tables(client.get("/play").text)
     assert "This ends the game for Alex." in _end_step(game)
+
+
+@pytest.mark.parametrize("ended_in", ["the tracker", "Discord"])
+def test_a_result_the_server_kept_still_says_who_sat_down(client, forge, db_path, ended_in):  # noqa: F811
+    """The post never came. What GET /match keeps has the seats beside the result, not in it."""
+    alex, friend, alex_deck = _friend(db_path)
+    match = _shared_game(client, alex, alex_deck, db_path)
+    forge.match = None
+    forge.result = {
+        "matchId": match, "status": "ended", "summary": "Ended on turn 4", "turn": 4,
+        "events": [{"t": "deck", "seat": 1, "cards": ["Sol Ring"]}],
+    }
+    if ended_in == "Discord":
+        conn = db.connect(db_path)
+        assert activity._end_match(conn, match) is None
+        conn.close()
+    assert _history(alex) == _cells(("Alex&#39;s deck", "Owner, Neyali", "Ended"))
+    conn = db.connect(db_path)
+    seats = json.loads(conn.execute("SELECT events FROM play_games").fetchone()["events"])["seats"]
+    stats = [tuple(r) for r in conn.execute("SELECT person, card_name, games FROM card_stats")]
+    conn.close()
+    assert [s["person"] for s in seats] == ["1", str(friend.id), "deck:Rebellion Rising"]
+    assert stats == [(str(friend.id), "Sol Ring", 1)], "and the cards count for them"
