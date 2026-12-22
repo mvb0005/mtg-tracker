@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 OWNER_ID = 1
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -189,13 +189,13 @@ def claim_owner(conn: sqlite3.Connection, email: str) -> User | None:
 
 
 def touch(conn: sqlite3.Connection, user_id: int) -> None:
-    """Record a sign-in (at most once a minute, to keep writes rare)."""
+    """Record a sign-in, at most once an hour. This runs on every request, so it reads first: an UPDATE
+    takes SQLite's write lock even when it matches no row."""
     now = datetime.now(UTC)
-    conn.execute(
-        "UPDATE users SET last_seen_at = ? WHERE id = ?"
-        " AND (last_seen_at IS NULL OR last_seen_at < ?)",
-        (now.isoformat(), user_id, now.replace(second=0, microsecond=0).isoformat()),
-    )
+    seen = conn.execute("SELECT last_seen_at FROM users WHERE id = ?", (user_id,)).fetchone()[0]
+    if seen is not None and seen >= (now - timedelta(hours=1)).isoformat():
+        return
+    conn.execute("UPDATE users SET last_seen_at = ? WHERE id = ?", (now.isoformat(), user_id))
     conn.commit()
 
 

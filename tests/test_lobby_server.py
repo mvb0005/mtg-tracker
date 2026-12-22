@@ -157,10 +157,6 @@ def test_a_start_and_an_import_are_still_audited(client, forge, db_path):  # noq
     assert row["action"] == "play_lobby_sync", "the game's row belongs to the start's audit row"
 
 
-@pytest.mark.xfail(
-    strict=True, raises=sqlite3.OperationalError,
-    reason="users.touch runs an UPDATE on every signed-in request (TR-2, users.py)",
-)
 def test_a_signed_in_poll_takes_no_write_lock(db_path, forge, signer, no_waiting):  # noqa: F811
     """As on the live site, behind Cloudflare Access: each request records when the person was last seen."""
     _friend(db_path)

@@ -1,6 +1,7 @@
 import re
 import sqlite3
 import time
+from datetime import UTC, datetime, timedelta
 
 import jwt
 import pytest
@@ -283,6 +284,32 @@ def _cf_client(db_path, signer, *, client=("10.0.0.5", 50000), owner_email=None)
     config = AuthConfig(mode="cloudflare", team_domain=TEAM, audience=AUD, owner_email=owner_email)
     app = create_app(db_path, auth=config, jwks_client=_FakeJWKS(signer.public_key))
     return TestClient(app, client=client)
+
+
+def test_a_sign_in_is_recorded_at_most_once_an_hour(db_path):
+    conn, other = db.connect(db_path), db.connect(db_path)
+    conn.execute("PRAGMA busy_timeout = 0")
+    seen = lambda: other.execute("SELECT last_seen_at FROM users WHERE id = 1").fetchone()[0]  # noqa: E731
+    logged = lambda: other.execute("SELECT COUNT(*) FROM changelog WHERE tbl = 'users'").fetchone()[0]  # noqa: E731
+    assert seen() is None
+    users.touch(conn, 1)
+    first, rows = seen(), logged()
+    assert first is not None
+
+    other.execute("BEGIN IMMEDIATE")  # someone else is writing: a second sign-in mustn't even try to
+    users.touch(conn, 1)
+    other.rollback()
+    assert (seen(), logged()) == (first, rows)
+
+    old = (datetime.now(UTC) - timedelta(minutes=61)).isoformat()
+    other.execute("UPDATE users SET last_seen_at = ? WHERE id = 1", (old,))
+    other.commit()
+    rows = logged()
+    users.touch(conn, 1)
+    assert seen() >= first
+    assert logged() == rows + 1
+    conn.close()
+    other.close()
 
 
 def test_cloudflare_sign_in(db_path, two_users, signer):
