@@ -277,3 +277,127 @@ test('the web lobby ignores a poll older than your change, and goes to the table
   assert.equal(location.href, '/play/table/m1/?ticket=t');
   assert.match(ids.lobby.textContent, /Starting…/);
 });
+
+// A fresh web lobby page: `answers` are the server's next ones, `poll()` is its timer.
+let loads = 0;
+async function openPage(first) {
+  ids.lobby = new El('div');
+  ids.lobby.dataset = { lobby: 'v' };
+  const page = { root: ids.lobby };
+  globalThis.setInterval = (f) => { page.tick = f; };
+  globalThis.location = { origin: 'https://tracker.test', pathname: '/play/lobby/0123abcd', href: '' };
+  let next = first;
+  globalThis.fetch = async (_url, options) => {
+    page.asked = options;
+    if (next instanceof Error) throw next;
+    return next.status ? { ok: false, type: 'basic', ...next } : { ok: true, status: 200, type: 'basic', json: async () => next };
+  };
+  page.poll = async (answer) => { next = answer; page.tick(); await tick(); };
+  await import(`./play-lobby.mjs?load=${++loads}`);
+  await tick();
+  return page;
+}
+const onTable = (id) => seated({
+  members: [], started: { matchId: id, ticket: 't', tableUrl: `/play/table/${id}/?ticket=t` },
+});
+
+test('everyone with a seat goes to the table when someone else starts the game', async () => {
+  const page = await openPage(seated());
+  await page.poll(seated({ starting: true }));
+  assert.equal(location.href, '');
+  await page.poll(onTable('m1'));
+  assert.equal(location.href, '/play/table/m1/?ticket=t');
+  assert.match(page.root.textContent, /Starting…/, 'no flash of an empty seat list on the way');
+});
+
+test('coming back from the table shows the way to your seat, and the next game takes you along', async () => {
+  const page = await openPage(onTable('m1'));
+  await page.poll(onTable('m1'));
+  assert.equal(location.href, '', 'you came back on purpose');
+  assert.match(page.root.textContent, /Your game is on/);
+  assert.doesNotMatch(page.root.textContent, /Open seat/);
+  const links = page.root.all((e) => 'href' in e.attrs);
+  assert.deepEqual(links.map((a) => [a.textContent, a.attrs.href]), [['Rejoin', '/play/table/m1/?ticket=t']]);
+  await page.poll(seated());
+  assert.match(page.root.textContent, /Players 1 of 4 seats/);
+  await page.poll(onTable('m2'));
+  assert.equal(location.href, '/play/table/m2/?ticket=t');
+});
+
+test('a game you have no seat in leaves you in the lobby', async () => {
+  const page = await openPage(room());
+  await page.poll(room({ started: { matchId: 'm1', ticket: null } }));
+  assert.equal(location.href, '');
+  assert.match(page.root.textContent, /game is on.*Players/);
+});
+
+const lost = new TypeError('Failed to fetch');
+test('failed polls say so after a few, and the next good one clears it', async () => {
+  const page = await openPage(seated());
+  for (const answer of [lost, { status: 502 }]) await page.poll(answer);
+  assert.doesNotMatch(page.root.textContent, /Can’t reach/, 'one or two can just be a blip');
+  await page.poll(lost);
+  assert.match(page.root.textContent, /Can’t reach the tracker, trying again….*Players/);
+  await page.poll(seated());
+  assert.doesNotMatch(page.root.textContent, /Can’t reach/);
+  for (const answer of [lost, lost]) await page.poll(answer);
+  assert.doesNotMatch(page.root.textContent, /Can’t reach/, 'counted from the last good one');
+});
+
+test('failed polls show beside the way back to your game too', async () => {
+  const page = await openPage(onTable('m1'));
+  for (const answer of [lost, lost, lost]) await page.poll(answer);
+  assert.match(page.root.textContent, /Can’t reach the tracker.*Your game is on/);
+});
+
+test('a lobby that never loaded says why, and comes up once the tracker answers', async () => {
+  const page = await openPage(lost);
+  assert.match(page.root.textContent, /Can’t reach the tracker/);
+  await page.poll(seated());
+  assert.match(page.root.textContent, /^Players 1 of 4 seats/);
+});
+
+test('an ended sign-in asks you to sign in again', async () => {
+  // The tracker's own 401, or Cloudflare Access sending the poll to its sign-in page.
+  for (const answer of [{ status: 401 }, { status: 0, type: 'opaqueredirect' }]) {
+    const page = await openPage(seated());
+    await page.poll(answer);
+    assert.equal(page.asked.redirect, 'manual');
+    const link = page.root.all((e) => 'href' in e.attrs)[0];
+    assert.deepEqual([link.textContent, link.attrs.href], ['Sign in again', '/play/lobby/0123abcd']);
+    await page.poll(seated());
+    assert.doesNotMatch(page.root.textContent, /Sign in/);
+  }
+});
+
+test('a change that did not get through says so', async () => {
+  const page = await openPage(seated());
+  globalThis.fetch = async () => { throw lost; };
+  await page.root.querySelector('.lb-random').fire('click');
+  await tick();
+  assert.match(page.root.textContent, /Can’t reach the tracker/);
+  assert.doesNotMatch(page.root.textContent, /Failed to fetch/);
+});
+
+test('without a game server Start is off and says why, once', () => {
+  const problem = 'No game server is set up for this tracker';
+  lobby.set(seated({ opponents: ['deck:7'], roster: [], problem, error: problem }));
+  assert.equal(canStart(), false);
+  assert.equal(startButton().attrs.title, problem);
+  assert.equal(root.textContent.split(problem).length - 1, 1);
+  assert.doesNotMatch(root.textContent, /Bracket 2 precons|Pick your commander below/);
+  lobby.set(seated({ opponents: ['deck:7'], roster: [], problem, error: 'Not supported' }));
+  assert.match(root.textContent, /Not supported/, 'another error still shows');
+  lobby.set(seated({ opponents: ['a'] }));
+  assert.ok(canStart());
+  assert.ok(!('title' in startButton().attrs));
+  assert.match(root.textContent, /Bracket 2 precons 4 decks/);
+});
+
+test('the invite link is the address the browser is on, https included', async () => {
+  ids['lobby-link'] = new El('input');
+  ids['lobby-link'].setAttribute('value', 'http://tracker.test/play/lobby/0123abcd');
+  await openPage(seated());
+  assert.equal(ids['lobby-link'].value, 'https://tracker.test/play/lobby/0123abcd');
+  delete ids['lobby-link'];
+});
