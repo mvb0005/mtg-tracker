@@ -1,9 +1,16 @@
 """Games with friends (mtgtracker/play), from each side of the table: the way back to your own seat, the
 history and the replay of everyone who sat down, and ending a game others are in."""
 
-from mtgtracker.play import lobbies
+import re
 
-from .test_play import _deck, _friend, _lobby, _new_lobby, _start, forge  # noqa: F401 (fixture)
+import pytest
+
+from mtgtracker import db
+from mtgtracker.play import games, lobbies
+
+from .test_play import _deck, _friend, _lobby, _new_lobby, _start, _upload, forge  # noqa: F401 (fixture)
+from .test_play_errors import AUTH
+from .test_play_replays import FILE, MATCH
 from .test_play_tables import cluster  # noqa: F401 (fixture)
 
 
@@ -66,3 +73,122 @@ def test_a_seat_whose_ticket_is_lost_is_not_a_game_to_spectate(client, forge, db
     assert "You and Owner are playing." in game
     assert "Spectate" not in game and "Rejoin" not in game
     assert "lost the link to your seat" in game
+
+
+def _finish(client, match_id, seats, **extra):
+    """The game server's result, as it posts it: the seats say who sat in each."""
+    result = {
+        "matchId": match_id, "status": "finished", "summary": "Alex won on turn 9", "seats": seats, "events": [],
+        **extra,
+    }
+    assert client.post("/play/results", json=result, headers=AUTH).status_code == 204
+
+
+def _history(client):
+    """The Recent games table's rows as (deck, against, result)."""
+    page = client.get("/play").text
+    if "No games yet." in page:
+        return []
+    rows = page.split("<tbody>")[1].split("</tbody>")[0].split("<tr>")[1:]
+    return [tuple(re.sub(r"<[^>]+>", "", c).strip() for c in r.split("<td")[2:]) for r in rows]
+
+
+def _cells(*rows):
+    return [tuple(">" + c for c in row) for row in rows]
+
+
+@pytest.mark.parametrize("alex_starts", [False, True])
+def test_everyone_seated_has_the_game_in_their_history(client, forge, db_path, alex_starts):  # noqa: F811
+    alex, _, alex_deck = _friend(db_path)
+    sam, _, _ = _friend(db_path, "Sam", "sam@example.com")
+    match = _shared_game(client, alex, alex_deck, db_path, starter=alex if alex_starts else client)
+    seats, forge.match = forge.seats, None
+    _finish(client, match, seats)
+    assert _history(client) == _cells(("Reign of Dragons", "Alex, Neyali", "Alex won on turn 9"))
+    assert _history(alex) == _cells(("Alex&#39;s deck", "Owner, Neyali", "Alex won on turn 9"))
+    assert _history(sam) == []
+
+
+def test_a_running_shared_game_shows_your_own_deck(client, forge, db_path):  # noqa: F811
+    alex, _, alex_deck = _friend(db_path)
+    _shared_game(client, alex, alex_deck, db_path, starter=alex)
+    [game] = _tables(alex.get("/play").text)
+    assert "<strong>Alex&#39;s deck</strong> against Owner, Neyali" in game
+    assert _history(alex) == _cells(("Alex&#39;s deck", "Owner, Neyali", "Playing"))
+
+
+def test_everyone_seated_may_watch_the_replay_and_nobody_else(client, forge, db_path):  # noqa: F811
+    alex, friend, _ = _friend(db_path)
+    sam, _, _ = _friend(db_path, "Sam", "sam@example.com")
+    conn = db.connect(db_path)
+    games.record_start(
+        conn, match_id=MATCH, host_id=1, format="commander", deck_id=None, deck_name="A",
+        opponents=[{"name": "Alex", "deck": "B"}], ticket="t",
+    )
+    conn.close()
+    assert _upload(client, f"/play/replays/{MATCH}", body=FILE).status_code == 204
+    replay = f"/play/games/{MATCH}/replay"
+    assert alex.get(replay).status_code == 404, "not while the game may still be on"
+    _finish(client, MATCH, [
+        {"index": 0, "kind": "human", "name": "Owner", "person": "1"},
+        {"index": 1, "kind": "human", "name": "Alex", "person": str(friend.id)},
+    ])
+    for url in (replay, replay + "/0", replay + "/1"):
+        assert [c.get(url).status_code for c in (client, alex, sam)] == [200, 200, 404], url
+    assert f'href="/play/table/{MATCH}/replay/"' in alex.get("/play").text
+    refused = sam.post(replay + "/play", json={"turn": 1, "seat": 0})
+    assert refused.status_code == 404
+    assert alex.post("/play/end", data={"match_id": MATCH}, follow_redirects=False).status_code == 403
+
+
+def test_only_the_seats_say_who_sat_down(client, forge, db_path):  # noqa: F811
+    """Card events, names and AI decks may hold anything; none of it lets anyone in."""
+    alex, friend, _ = _friend(db_path)
+    conn = db.connect(db_path)
+    games.record_start(
+        conn, match_id=MATCH, host_id=1, format="commander", deck_id=None, deck_name="A",
+        opponents=[{"name": "Alex", "deck": "B"}], ticket=None,
+    )
+    conn.close()
+    _finish(
+        client, MATCH,
+        [{"index": 0, "kind": "human", "name": "Owner", "person": "1"},
+         {"index": 1, "kind": "ai", "name": "Alex", "person": f"deck:{friend.id}"}],
+        events=[{"k": "note", "person": str(friend.id)}],
+    )
+    assert _upload(client, f"/play/replays/{MATCH}", body=FILE).status_code == 204
+    assert _history(alex) == []
+    assert alex.get(f"/play/games/{MATCH}/replay").status_code == 404
+
+
+def test_a_game_played_on_from_a_replay_keeps_its_own_deck(client, forge, db_path):  # noqa: F811
+    """Its row leaves out the person's own seat, which needn't be the first, unlike a lobby's."""
+    conn = db.connect(db_path)
+    games.record_start(
+        conn, match_id=MATCH, host_id=1, format="commander", deck_id=None, deck_name="B, from turn 1",
+        opponents=[{"name": "Ann", "deck": "A"}], ticket=None,
+    )
+    conn.close()
+    _finish(client, MATCH, [
+        {"index": 0, "kind": "ai", "name": "Ann"},
+        {"index": 1, "kind": "human", "name": "Owner", "person": "1"},
+    ])
+    assert _history(client) == _cells(("B, from turn 1", "Ann", "Alex won on turn 9"))
+
+
+def test_a_discord_players_linked_account_has_the_game(client, forge, db_path):  # noqa: F811
+    alex, friend, _ = _friend(db_path)
+    conn = db.connect(db_path)
+    conn.execute("UPDATE users SET discord_id = '222' WHERE id = ?", (friend.id,))
+    conn.commit()
+    games.record_start(
+        conn, match_id=MATCH, host_id=1, format="commander", deck_id=None, deck_name="A",
+        opponents=[{"name": "Alex", "deck": "B"}], ticket=None,
+    )
+    conn.close()
+    _finish(client, MATCH, [
+        {"index": 0, "kind": "human", "name": "Kim", "person": "discord:111"},
+        {"index": 1, "kind": "human", "name": "Alex", "person": "discord:222"},
+    ])
+    assert _history(alex) == _cells(("B", "Someone", "Alex won on turn 9"))
+    assert _history(client) == _cells(("A", "Alex", "Alex won on turn 9")), "as recorded"
