@@ -27,7 +27,7 @@
   {% for t in seated %}
   <div class="play-game">
     <p>{{ players[t.matchId] | replace("you", "You", 1) }} are playing.{% if t.against %} <span class="subtle">Against {{ t.against }}.</span>{% endif %}</p>
-    {% if not t.ticket %}<p class="subtle">The tracker restarted and lost the link to your seat. The table’s page in your browser’s history still opens it.</p>{% endif %}
+    {% if not t.ticket %}<p class="subtle">The link to your seat isn't available.</p>{% endif %}
     <div class="play-actions">
       {% if t.ticket and table_link %}<a class="btn primary" href="{{ table_link(t.matchId, t.ticket) }}">Rejoin game</a>{% endif %}
       {% if can_end_any %}

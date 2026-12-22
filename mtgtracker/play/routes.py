@@ -43,7 +43,8 @@ def _settle(conn: sqlite3.Connection, where: tables.OneServer | tables.Pods) -> 
             continue
         result = (table or {}).get("result") or {}
         if result.get("matchId") == g["match_id"]:
-            games.record_result(conn, result, commit=False)
+            # a kept result has its seats beside it, not in it as a posted one does
+            games.record_result(conn, {"seats": table.get("seats"), **result}, commit=False)
         else:
             games.record_result(
                 conn,
@@ -243,9 +244,10 @@ def _tables(request: Request, conn: sqlite3.Connection, person) -> dict:
     for t in running:
         if t.get("matchId") in my_ids:
             continue
-        if any(s.get("person") in keys for s in t.get("seats") or []):
-            tickets = [lobbies.ticket_for(t["matchId"], k.removeprefix("discord:")) for k in keys]
-            ticket = next(filter(None, tickets), None)
+        yours = next((s for s in t.get("seats") or [] if s.get("person") in keys), None)
+        if yours:
+            you = yours["person"].removeprefix("discord:")
+            ticket = yours.get("ticket") or lobbies.ticket_for(t["matchId"], you)
             seated.append(dict(t, against=_against(t), ticket=ticket))
         else:
             others.append(dict(t, who=_who(t), against=_against(t)))
