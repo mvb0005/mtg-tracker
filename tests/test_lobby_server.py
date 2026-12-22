@@ -95,7 +95,8 @@ def test_an_activity_keeps_the_owners_deck_notes_too(client, discord, db_path): 
 
 def _counts(db_path):
     conn = db.connect(db_path)
-    counts = tuple(conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("audit_log", "changelog"))
+    tables = ("audit_log", "changelog")
+    counts = tuple(conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tables)
     conn.close()
     return counts
 
