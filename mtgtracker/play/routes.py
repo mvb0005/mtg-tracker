@@ -630,6 +630,9 @@ async def play_lobby_sync(code: str, request: Request, conn: sqlite3.Connection 
         body = {}
     if not isinstance(body, dict):
         body = {}
+    # Polls, picks and AIs change only the lobby, in memory. An audit row for each (a poll every 1.5 s per open
+    # tab) would bury everything else a person did.
+    request.state.no_audit = not (body.get("start") or body.get("importUrl"))
     # The rest blocks (a deck import, the opponent roster, starting a table can take many seconds while a
     # game server pod comes up), so it runs in a worker thread: on the event loop it would stall every
     # request, including this lobby's own polls, which then can't show "Starting…".
