@@ -52,6 +52,7 @@ def summary(deck: dict, notes: str | None) -> dict:
         "identity": deck.get("identity"), "counts": deck["counts"],
         "pending_changes": len(deck.get("pending_changes") or []),
         "tag_counts": tag_counts(deck), "notes": notes, "notes_private": notes is None,
+        "value": deck.get("value"),  # cost basis and recorded prices; None on someone else's deck
     }
 
 

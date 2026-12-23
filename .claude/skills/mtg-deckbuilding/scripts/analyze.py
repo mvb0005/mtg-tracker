@@ -21,6 +21,7 @@ import decks
 from _common import emit_json, parse_list, read_names
 
 from mtgtracker import scryfall
+from mtgtracker.money import format_cents
 
 
 def analyze(deck_id: int) -> dict:
@@ -42,6 +43,20 @@ def analyze(deck_id: int) -> dict:
     }
 
 
+def value_line(v: dict) -> str:
+    """The owner's cost basis and the prices they recorded, over their cards on the list."""
+    text = f"Cost basis {format_cents(v['cost_cents'])} on {v['with_cost']} of {v['copies']} owned cards"
+    if not v["with_price"]:
+        return text + "; no prices recorded"
+    days = sorted({v["price_as_of_oldest"], v["price_as_of_newest"]})
+    text += (f"; recorded price {format_cents(v['price_cents'])} on {v['with_price']}"
+             f" ({', '.join(v['price_sources'])}, as of {' to '.join(days)}")
+    text += f", {v['old_prices']} old)" if v["old_prices"] else ")"
+    if v["gain_copies"]:
+        text += f"; gain/loss {format_cents(v['gain_cents'])} on the {v['gain_copies']} with both"
+    return text
+
+
 def render(data: dict) -> str:
     deck, counts = data["deck"], data["deck"]["counts"]
     owner = f", {deck['owner']}'s" if deck.get("owner") else ""
@@ -56,6 +71,8 @@ def render(data: dict) -> str:
         out.append("Tags: " + ", ".join(f"{tag} {n}" for tag, n in deck["tag_counts"].items()))
     else:
         out.append("Tags: none yet (tags.py DECK_ID --from-check --plan shows a first pass)")
+    if deck.get("value"):
+        out.append(value_line(deck["value"]))
     if deck["notes_private"]:
         notes = "(notes are private to the deck's owner)"
     else:

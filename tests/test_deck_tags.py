@@ -414,9 +414,20 @@ def test_analyze_is_one_report_and_reads_only(world, scryfall_api, capsys):
     assert data["check"]["cards"] == 100
     assert snapshot(world, skip=("service_credentials",)) == before
 
-    # A friend's deck: the report still comes, without the notes.
+    # The owner's cost basis and recorded prices.
+    assert "owned cards; no prices recorded" in out
+    client.patch(f"{API}/lots/{world['my_lot']}", json={
+        "cost_cents": 100, "price_cents": 90, "price_as_of": "2026-01-02"})
+    analyze.main([str(keen)])
+    line = "recorded price $0.90 on 1 (Card Kingdom, as of 2026-01-02, 1 old);" \
+        " gain/loss -$0.10 on the 1 with both"
+    assert line in capsys.readouterr().out
+
+    # A friend's deck: the report still comes, without the notes or money.
     analyze.main([str(world["friend_deck"])])
-    assert "(notes are private to the deck's owner)" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "(notes are private to the deck's owner)" in out
+    assert "Cost basis" not in out
 
 
 def test_new_scripts_have_help_and_the_download_has_its_requirements(capsys):

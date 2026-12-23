@@ -138,6 +138,14 @@ Run `scripts/check_list.py` on any candidate list. It checks the count, singleto
     - `cart`: the store's list again, with sets. Each line pins its card's copies that have no printing chosen when the set has one printing of it.
     - `pins`: `[{lot_id, set, collector_number, finish?}]` for the ones a set can't settle, like two Sol Rings in one set. The lot ids come from `GET /api/v1/purchases/<id>`. To correct a printing that's already set, add `replace: true`. For a precon, take the printings from its published decklist.
   - An undo is `DELETE /api/v1/purchases/<id>` and needs a confirm.
+- **Costs and prices of owned cards.** Each owned copy (lot) can have a cost basis (`cost_cents`, what it cost) and a recorded price (`price_cents`, what it sold for, with `price_as_of`, the day it was seen, and `price_source`). `GET /api/v1/decks/<id>` and `GET /api/v1/collection` give them per lot, with `gain_cents` and a `value` total, on the user's own cards only. The deck page and `/values` show them.
+  - **The site never looks a price up.** You or the user find it, and you record it with its real date and source. Only do this when the user asks for it.
+  - `POST /api/v1/lots/prices` with `{as_of, source, updates: [{lot_id, price_cents}]}` records many (`as_of` defaults to today, `source` to "Card Kingdom"; a row may carry its own `as_of` and `source`).
+  - **Name the source truthfully.** `prices.py` gives Scryfall's USD, which is TCGplayer's market price for the cheapest printing: send `source: "TCGplayer"`, never "Card Kingdom". A Card Kingdom price comes from the user, or from a cart or order they paste. Don't scrape the store's site: its terms forbid it.
+  - A price is for that lot's printing and finish (a lot with no printing chosen: the card in its finish). Choosing another printing or finish clears it. Don't put a nonfoil price on a foil.
+  - `POST /api/v1/lots/costs` with `{updates: [{lot_id, cost_cents}]}` sets cost bases. `PATCH /api/v1/lots/<lot_id>` with `{cost_cents?, price_cents?, price_as_of?, price_source?}` changes one lot. `null` clears a number; `0` is a real one (a gift).
+  - `POST /api/v1/lots/costs/from-prices` with exactly one of `{deck_id}`, `{import_id}`, `{purchase_id}` makes the recorded prices the cost basis. It fills only cards without one, unless `overwrite: true`: that replaces what the user really paid, so ask first.
+  - All of them are all or nothing. Dry-run (`?dry_run=1`) and show the user before posting for real.
 - **After recording a purchase, assemble the deck.**
   - `GET /api/v1/decks/<id>/assembly` is the plan:
     - `fill`: a wanted card you now own a free copy of.
@@ -187,7 +195,7 @@ Keep the notes short and current. Edit stale lines rather than appending forever
 
 ## Scripts
 
-- `scripts/analyze.py DECK_ID [--json]`: the first look at a deck in one report: version and counts, notes, the commander's text, the check, the tags, and what is still to buy. Read-only.
+- `scripts/analyze.py DECK_ID [--json]`: the first look at a deck in one report: version and counts, notes, the commander's text, the check, the tags, the user's cost basis and recorded prices, and what is still to buy. Read-only.
 - `scripts/decks.py [DECK_ID] [--owner ID] [--export KIND] [--set-notes FILE|-] [--json]`: the user's decks with ids, one deck's counts, queue, tags and notes, a text list, or new notes.
 - `scripts/cards.py NAME... | - | --set SET --number N`: exact oracle text, identity, Commander legality and Game Changer status.
 - `scripts/search.py QUERY [--limit N] [--order edhrec] [--max-usd N] [--full] [--json]`: a Scryfall search, one line per card.
