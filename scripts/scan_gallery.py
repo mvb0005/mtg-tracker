@@ -10,7 +10,8 @@ cards.
 cards.json is {"ids": [Scryfall card id, ...], "names": [card name, ...]}: every
 face of each id, and for a bare name (a card whose printing isn't known) one
 paper printing per illustration, at most --per-name of them. It is private, so
-what Scryfall answers about it is cached in OUT, not in .scryfall_cache.
+the cards behind the ids are cached in OUT, not in .scryfall_cache. The searches
+for names are not cached: leave a few minutes between builds, or Scryfall says 429.
 
 It downloads one picture per face from cards.scryfall.io, at most 10 a second,
 and keeps only the fingerprint; OUT/pictures caches them, so adding a set later
@@ -37,7 +38,7 @@ from mtgtracker import scryfall
 USER_AGENT = "card-scanner-gallery/0.1"
 GRID, LOW = 64, 16
 CELL = (5, 7)  # pixels of a 320x448 card in each of the 64x64 cells
-PER_NAME = 60
+PER_NAME = 500  # a basic land has about 400 illustrations, and one left out is one the scanner cannot name
 
 
 @cache
