@@ -120,6 +120,16 @@ def _build_price_index(client: httpx.Client, path) -> dict:
         return _download_and_reduce(client, url, info, path, Path(tmp))
 
 
+def _add_printing(db: sqlite3.Connection, card: dict, name: str, faces: set[str], paper: bool) -> None:
+    prices = card.get("prices") or {}
+    cents = [parse_cents(prices[k]) if prices.get(k) else None for k in FINISH_PRICES.values()]
+    n = db.execute(
+        "INSERT INTO printings (id, set_code, number, nonfoil, foil, etched) VALUES (?, ?, ?, ?, ?, ?)",
+        (uuid.UUID(card["id"]).bytes, card.get("set"), card.get("collector_number"), *cents)).lastrowid
+    if paper:
+        db.executemany("INSERT INTO names VALUES (?, ?, ?)", [(name, 0, n), *((f, 1, n) for f in faces)])
+
+
 def _download_and_reduce(client: httpx.Client, url: str, info: dict, path, tmp_dir) -> dict:
     tmp = tmp_dir / "default-cards.jsonl.gz"
     size = info.get("compressed_size", 0) // 1_000_000
@@ -133,7 +143,13 @@ def _download_and_reduce(client: httpx.Client, url: str, info: dict, path, tmp_d
     faces: dict[str, float] = {}
     with (contextlib.closing(sqlite3.connect(tmp_dir / "printings.db")) as db,
           gzip.open(tmp, "rt", encoding="utf-8") as f):
-        db.executescript("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF;" + _PRINTINGS_SCHEMA)
+        # A printings.db that can't be written is given up on: the name table must still come out.
+        broken = None
+        try:
+            db.executescript("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF;"
+                             " PRAGMA temp_store = MEMORY;" + _PRINTINGS_SCHEMA)
+        except sqlite3.Error as exc:
+            broken = exc
         for line in f:
             line = line.strip().rstrip(",")
             if not line.startswith("{"):
@@ -142,32 +158,37 @@ def _download_and_reduce(client: httpx.Client, url: str, info: dict, path, tmp_d
             paper = _paper_printing(card)
             name = scryfall._normalize(card["name"])
             face_names = {scryfall._normalize(face["name"]) for face in card.get("card_faces") or []}
-            prices = card.get("prices") or {}
-            if card.get("id"):
-                cents = [parse_cents(prices[k]) if prices.get(k) else None for k in FINISH_PRICES.values()]
-                n = db.execute(
-                    "INSERT INTO printings (id, set_code, number, nonfoil, foil, etched)"
-                    " VALUES (?, ?, ?, ?, ?, ?)",
-                    (uuid.UUID(card["id"]).bytes, card.get("set"), card.get("collector_number"), *cents),
-                ).lastrowid
-                if paper:
-                    db.executemany("INSERT INTO names VALUES (?, ?, ?)",
-                                   [(name, 0, n), *((face, 1, n) for face in face_names)])
-            if not prices.get("usd") or not paper:
+            if card.get("id") and not broken:
+                try:
+                    _add_printing(db, card, name, face_names, paper)
+                except (sqlite3.Error, ValueError, ArithmeticError) as exc:
+                    broken = exc
+            usd = (card.get("prices") or {}).get("usd")
+            if not usd or not paper:
                 continue
-            usd = float(prices["usd"])
+            usd = float(usd)
             names[name] = min(usd, names.get(name, usd))
             for fname in face_names:
                 faces[fname] = min(usd, faces.get(fname, usd))
-        db.execute("CREATE INDEX printings_id ON printings (id)")
-        db.execute("CREATE INDEX names_norm ON names (norm, face)")
-        db.execute("INSERT INTO meta VALUES (?)", (info.get("updated_at"),))
-        db.commit()
+        try:
+            if not broken:
+                db.execute("CREATE INDEX printings_id ON printings (id)")
+                db.execute("CREATE INDEX names_norm ON names (norm, face)")
+                db.execute("INSERT INTO meta VALUES (?)", (info.get("updated_at"),))
+                db.commit()
+        except sqlite3.Error as exc:
+            broken = exc
     index = {"updated_at": info.get("updated_at"), "names": names, "faces": faces}
     part = tmp_dir / "prices.json"
     part.write_text(json.dumps(index))
-    os.replace(tmp_dir / "printings.db", path.with_name("printings.db"))
     os.replace(part, path)
+    try:
+        if not broken:
+            os.replace(tmp_dir / "printings.db", path.with_name("printings.db"))
+    except OSError as exc:  # Windows: another script has it open
+        broken = exc
+    if broken:
+        print(f"Couldn't save the prices per printing ({broken}).", file=sys.stderr)
     return index
 
 
@@ -179,6 +200,8 @@ def printings_db(client: httpx.Client) -> sqlite3.Connection:
     path = bulk_dir() / "printings.db"
     if not _fresh(path):
         _build_price_index(client, bulk_dir() / "prices.json")
+        if not _fresh(path):
+            raise OSError("the prices per printing couldn't be saved")
     db = sqlite3.connect(path)
     db.row_factory = sqlite3.Row
     return db

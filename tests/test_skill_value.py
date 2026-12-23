@@ -214,6 +214,17 @@ def test_the_daily_file_is_shared_with_prices_and_downloaded_once(world, bulk, c
     assert sorted(p.name for p in (cache_dir / "bulk").iterdir()) == ["prices.json", "printings.db"]
 
 
+def test_prices_by_name_survive_a_broken_printings_file(world, bulk, calls, monkeypatch, capsys, cache_dir):
+    """The site's own agent needs only the name table."""
+    monkeypatch.setattr(_common, "_PRINTINGS_SCHEMA", "CREATE TABLE meta (updated_at TEXT);")
+    with value.scryfall_client() as client:
+        assert _common.cheapest_usd(client, "Sol Ring") == 1.10
+    assert bulk == ["/bulk-data/default-cards", "/d.jsonl.gz"]  # no search
+    assert [p.name for p in (cache_dir / "bulk").iterdir()] == ["prices.json"]
+    with pytest.raises(SystemExit, match="couldn't get Scryfall's daily prices"):
+        value.main([str(world["keen"]), "--record"])
+
+
 def test_a_failed_download_records_nothing(world, calls, monkeypatch, cache_dir):
     monkeypatch.setattr(value, "scryfall_client", lambda: _REAL_HTTPX_CLIENT(
         transport=httpx.MockTransport(lambda request: httpx.Response(500))))
