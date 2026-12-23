@@ -8,6 +8,7 @@ const $ = (name) => root.querySelector(`[data-${name}]`);
 const video = root.querySelector('video');
 const view = root.querySelector('.scan-view');
 const guide = root.querySelector('.scan-guide');
+const outline = root.querySelector('.scan-outline');
 const status = $('status');
 
 // A match is sure when few bits differ and the next card is clearly further.
@@ -24,6 +25,7 @@ context.imageSmoothingQuality = 'high';
 let scanner = null;
 let running = false;
 let last = null;
+let details = false;
 const wanted = camera.remembered(localStorage);
 const times = [];
 const tally = { exact: 0, card: 0, top3: 0, wrong: 0 };
@@ -58,9 +60,10 @@ function look(source, rect) {
   const { data } = context.getImageData(0, 0, width, height);
   // The last sure match says where cards sit in this holder; search the whole frame only if that fails.
   let result = scanner.place && judge(core.identify(data, scanner.prints, scanner.place));
-  if (!result?.sure) result = judge(core.identify(data, scanner.prints));
+  const followed = Boolean(result?.sure);
+  if (!followed) result = judge(core.identify(data, scanner.prints));
   scanner.place = result.sure ? result.place : null;
-  return { ...result, ms: performance.now() - started };
+  return { ...result, followed, ms: performance.now() - started };
 }
 
 function judge({ hits, place }) {
@@ -85,7 +88,9 @@ function el(tag, text) {
   return node;
 }
 
-function show({ matches, sure, ms }) {
+function show(result) {
+  const { matches, sure, ms } = result;
+  if (details) showDetails(result);
   guide.classList.toggle('sure', sure);
   const [{ name, printings: [print] }] = matches;
   $('name').textContent = sure ? `${name} (${print.set.toUpperCase()} #${print.number})` : 'Not sure yet';
@@ -114,6 +119,38 @@ function show({ matches, sure, ms }) {
     item.append(image, text);
     return item;
   }));
+}
+
+// What the scanner worked from, to tell a card it placed badly from one it saw badly or doesn't know.
+function showDetails({ matches, place, sure, followed }) {
+  const { width, height } = core.CARD;
+  const crop = $('crop').getContext('2d', { willReadFrequently: true });
+  crop.setTransform(1, 0, 0, 1, width / 2, height / 2);
+  crop.scale(1 / place.size, 1 / place.size);
+  crop.rotate((-place.turn * Math.PI) / 180);
+  crop.drawImage(canvas, -canvas.width / 2 - place.x, -canvas.height / 2 - place.y);
+  const scale = guide.offsetWidth / width;
+  outline.style.cssText = guide.style.cssText;
+  outline.style.transform =
+    `translate(${place.x * scale}px, ${place.y * scale}px) rotate(${place.turn}deg) scale(${place.size})`;
+  const [first, second] = matches;
+  const seen = core.light(crop.getImageData(0, 0, width, height).data);
+  const { torch, zoom } = video.srcObject?.getVideoTracks()[0]?.getSettings() ?? {};
+  const percent = (share) => `${(share * 100).toFixed(0)}%`;
+  const signed = (value, digits = 0) => `${value < 0 ? '' : '+'}${value.toFixed(digits)}`;
+  $('numbers').textContent = [
+    `${sure ? 'SURE' : 'NOT SURE'}: needs at most ${SURE} bits, and the next card ${MARGIN} or more behind`,
+    `Best:  ${first.distance} bits differ, ${first.name}`,
+    second
+      ? `Next:  ${second.distance} bits differ, ${second.name} (${second.distance - first.distance} behind)`
+      : 'Next:  none',
+    `Place: turned ${signed(place.turn, 1)} degrees, size ${percent(place.size)} of the frame, `
+      + `${signed((place.x / width) * 100)}% across, ${signed((place.y / width) * 100)}% down`
+      + `${followed ? ' (as in the last frame)' : ''}`,
+    `Light: brightness ${percent(seen.brightness)}, burnt out ${percent(seen.burnt)}`,
+    `Camera: ${video.videoWidth}x${video.videoHeight}, `
+      + `reports zoom ${zoom ?? 'nothing'}, flash ${torch ?? 'nothing'}`,
+  ].join('\n');
 }
 
 async function loop() {
@@ -193,6 +230,12 @@ $('start').addEventListener('click', start);
 $('flash').addEventListener('click', () => {
   wanted.torch = !wanted.torch;
   changeCamera();
+});
+$('details').addEventListener('click', () => {
+  details = !details;
+  $('details').setAttribute('aria-pressed', details);
+  $('debug').hidden = !details;
+  outline.hidden = !details;
 });
 // Phones put the flash out when the page is hidden.
 document.addEventListener('visibilitychange', () => {

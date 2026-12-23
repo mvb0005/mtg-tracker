@@ -1,7 +1,9 @@
 // The scanner prototype's arithmetic (web/static/scan-core.js). Run by tests/test_scan.py, which copies it beside this file.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { byCard, CARD_RATIO, distance, fingerprint, guideRect, identify, PICTURE, pictureRect, WORDS } from './scan-core.mjs';
+import {
+  byCard, CARD_RATIO, distance, fingerprint, guideRect, identify, light, PICTURE, pictureRect, WORDS,
+} from './scan-core.mjs';
 
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} is not ${b}`);
 const STRAIGHT = { turn: 0, size: 1, x: 0, y: 0 };
@@ -66,6 +68,11 @@ test('a card is found where it lies, among others, and the place carries to the 
   assert.ok(hits[0].distance < 90 && hits[1].distance > 200, JSON.stringify(hits.slice(0, 2)));
   assert.ok(Math.abs(found.turn - 3) < 1.5 && Math.abs(found.x - 9) < 5, JSON.stringify(found));
   assert.equal(identify(draw(9, place), gallery, found).hits[0].row, 8);
+});
+
+test('light: how bright, and how much is burnt out', () => {
+  const quarter = Uint8ClampedArray.from({ length: 400 }, (_, i) => (i < 100 ? 255 : 0));
+  assert.deepEqual(light(quarter), { brightness: 0.25, burnt: 0.25 });
 });
 
 test('hits group into cards, each with its printings', () => {

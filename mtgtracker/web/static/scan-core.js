@@ -7,7 +7,7 @@
 export const CARD_RATIO = 63 / 88;
 // The picture `identify` takes: the guide with a tenth of its width around it on every side.
 export const PICTURE = { width: 384, height: 538 };
-const CARD = { width: 320, height: 448 }; // the guide's size within it
+export const CARD = { width: 320, height: 448 }; // the guide's size within it
 export const WORDS = 24; // 32-bit words in a fingerprint, 8 for each of red, green and blue
 const GRID = 64; // cells along each side of a card
 const LOW = 16; // frequencies kept along each side
@@ -178,6 +178,19 @@ export function identify(rgba, gallery, from = null) {
   }
   const hits = [...final].map(([row, d]) => ({ row, distance: d })).sort((a, b) => a.distance - b.distance);
   return { hits, place: found };
+}
+
+// The light in a picture (RGBA bytes): how bright it is, and how much of it is burnt out, both 0 to 1. There is no
+// figure for blur because it hardly matters: the fingerprint only uses a card's coarsest detail.
+export function light(rgba) {
+  let sum = 0;
+  let burnt = 0;
+  for (let k = 1; k < rgba.length; k += 4) {
+    sum += rgba[k];
+    if (rgba[k] >= 250) burnt++;
+  }
+  const n = rgba.length / 4;
+  return { brightness: sum / n / 255, burnt: burnt / n };
 }
 
 // The best `n` different cards among the hits, each with its printings found, nearest first.
