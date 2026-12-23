@@ -33,6 +33,7 @@ def test_the_page_uses_the_sample_and_is_not_in_the_nav(scanner):
     page = scanner.get("/dev/scan")
     assert page.status_code == 200
     for start in ('data-core="/static/scan-core.js?v=', 'data-camera="/static/scan-camera.js?v=',
+                  'data-outline="/static/scan-outline.js?v=',
                   'data-gallery="/static/scan-sample"',
                   'src="/static/scan.js?v='):  # root-relative, so they work behind an HTTPS tunnel
         assert start in page.text
@@ -70,7 +71,7 @@ def test_there_is_nothing_to_send_a_picture_to(scanner):
             assert way_out not in source, script.name
 
 
-@pytest.mark.parametrize("module", ["scan-core", "scan-camera"])
+@pytest.mark.parametrize("module", ["scan-core", "scan-camera", "scan-outline"])
 def test_the_scripts(module, tmp_path):
     node = shutil.which("node")
     if node is None:

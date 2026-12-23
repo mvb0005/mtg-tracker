@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  byCard, CARD_RATIO, distance, fingerprint, guideRect, identify, light, PICTURE, pictureRect, WORDS,
+  adjusted, byCard, CARD_RATIO, distance, find, fingerprint, guideRect, identify, light, mapped, perspective, PICTURE,
+  straighten, visibleRect, whole, WORDS,
 } from './scan-core.mjs';
 
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} is not ${b}`);
@@ -47,13 +48,80 @@ test('the guide is card-shaped, centred and inside the box, wide or tall', () =>
   }
 });
 
-test('the guide and its margin map to video pixels through object-fit: cover', () => {
+test('the part of the video that shows follows object-fit: cover', () => {
   // A 1000x1000 video in a 200x400 box is shown at 0.4, with 100 CSS pixels cut off each side.
-  const r = pictureRect({ x: 20, y: 88, width: 160, height: 224 }, 200, 400, 1000, 1000);
-  near(r.width, 400 * 1.2);
-  near(r.height, 560 * (538 / 448));
-  near(r.x + r.width / 2, 500);
-  near(r.y + r.height / 2, 500);
+  assert.deepEqual(visibleRect(200, 400, 1000, 1000), { x: 250, y: 0, width: 500, height: 1000 });
+  assert.deepEqual(visibleRect(400, 200, 1000, 1000), { x: 0, y: 250, width: 1000, height: 500 });
+});
+
+const TILTED = [[40, 30], [300, 60], [280, 470], [20, 400]];
+const nearQuad = (a, b, e) => a.forEach((p, i) => p.forEach((v, k) => near(v, b[i][k], e)));
+const UNIT = [[0, 0], [1, 0], [1, 1], [0, 1]];
+
+test('a perspective map takes the corners of the card to the corners of the quad, in order', () => {
+  const map = perspective(TILTED);
+  nearQuad(UNIT.map(([u, v]) => mapped(map, u, v)), TILTED, 1e-6);
+  const [cx, cy] = mapped(map, 0.5, 0.5); // the middle is where the diagonals cross
+  const side = ([ax, ay], [bx, by]) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  near(side(TILTED[0], TILTED[2]), 0, 1e-6);
+  near(side(TILTED[1], TILTED[3]), 0, 1e-6);
+});
+
+test('the whole card follows from its frame', () => {
+  const part = [0.1, 0.05, 0.9, 0.85];
+  const map = perspective(TILTED);
+  const frame = [[0.1, 0.05], [0.9, 0.05], [0.9, 0.85], [0.1, 0.85]].map(([u, v]) => mapped(map, u, v));
+  nearQuad(whole(frame, part), TILTED, 1e-6);
+});
+
+test('an adjustment moves the quad with the card', () => {
+  const quad = [[100, 100], [420, 100], [420, 548], [100, 548]]; // the card at the size of a straightened one
+  nearQuad(adjusted(quad, STRAIGHT), quad, 1e-6);
+  nearQuad(adjusted(quad, { ...STRAIGHT, x: 5, y: -3 }), quad.map(([x, y]) => [x + 5, y - 3]), 1e-6);
+  const [a, b] = adjusted(quad, { ...STRAIGHT, turn: 10 });
+  near((Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI, 10, 1e-6);
+});
+
+// `card` (a straight picture) seen in a wider picture, its corners at `quad`.
+function photograph(card, quad, width, height) {
+  const rgba = new Uint8ClampedArray(width * height * 4).fill(20);
+  const back = perspective(quad);
+  // The inverse map, by solving the two equations for u and v at each pixel.
+  const [a, b, c, d, e, f, g, h] = back;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const [p, q, r, s] = [a - g * x, b - h * x, d - g * y, e - h * y];
+      const det = p * s - q * r;
+      const u = ((x - c) * s - q * (y - f)) / det;
+      const v = (p * (y - f) - (x - c) * r) / det;
+      if (u < 0 || u >= 1 || v < 0 || v >= 1) continue;
+      const from = (Math.floor(45 + v * 448) * PICTURE.width + Math.floor(32 + u * 320)) * 4;
+      for (let k = 0; k < 4; k++) rgba[(y * width + x) * 4 + k] = card[from + k];
+    }
+  }
+  return rgba;
+}
+
+test('a crooked, tilted card is named from its outline, then from where it last was', () => {
+  const cards = Array.from({ length: 12 }, (_, i) => draw(i + 1));
+  const gallery = new Uint32Array(cards.length * WORDS);
+  cards.forEach((card, i) => gallery.set(fingerprint(card, STRAIGHT), i * WORDS));
+  const quad = [[150, 120], [395, 185], [310, 520], [60, 445]];
+  const seen = photograph(cards[6], quad, 480, 640);
+  assert.ok(distance(fingerprint(straighten(seen, 480, 640, quad), STRAIGHT), 0, gallery, 6 * WORDS) < 60);
+  const guide = [[43, 67], [437, 67], [437, 573], [43, 573]];
+  const enough = ({ hits }) => hits[0].distance <= 170;
+  const how = (outlines, last = null) => {
+    const one = find(seen, 480, 640, { gallery, last, guide, outlines, enough });
+    return [one.how, one.hits[0].row === 6 && one.hits[0].distance <= 170];
+  };
+  const wrong = [[20, 20], [200, 20], [200, 270], [20, 270]];
+  assert.deepEqual(how(() => [{ quad: wrong }, { quad }]), ['outline', true]);
+  assert.deepEqual(how(() => assert.fail('no need to look again'), quad), ['last', true]);
+  assert.equal(how(() => [])[1], false); // the guide is no use here
+  const straight = photograph(cards[6], guide, 480, 640);
+  const one = find(straight, 480, 640, { gallery, last: null, guide, outlines: () => [], enough });
+  assert.deepEqual([one.how, one.hits[0].row], ['guide', 6]);
 });
 
 test('a card is found where it lies, among others, and the place carries to the next', () => {

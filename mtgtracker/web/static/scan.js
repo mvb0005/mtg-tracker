@@ -4,23 +4,22 @@
 const root = document.getElementById('scan');
 const core = await import(root.dataset.core);
 const camera = await import(root.dataset.camera);
+const { outlines } = await import(root.dataset.outline);
 const $ = (name) => root.querySelector(`[data-${name}]`);
 const video = root.querySelector('video');
 const view = root.querySelector('.scan-view');
 const guide = root.querySelector('.scan-guide');
-const outline = root.querySelector('.scan-outline');
+const outline = root.querySelector('.scan-outline polygon');
 const status = $('status');
 
 // A match is sure when few bits differ and the next card is clearly further.
-const SURE = 180;
+const SURE = 170;
 const MARGIN = 15;
 const REST_MS = 150; // between frames, so the page stays responsive and the phone cool
 
 const canvas = document.createElement('canvas');
-canvas.width = core.PICTURE.width;
-canvas.height = core.PICTURE.height;
 const context = canvas.getContext('2d', { willReadFrequently: true });
-context.imageSmoothingQuality = 'high';
+const PIXELS = 640 * 480; // of the picture worked on, whatever the video's size
 
 let scanner = null;
 let running = false;
@@ -49,34 +48,46 @@ async function load() {
   const built = info.built ? `, built ${info.built}` : '';
   $('gallery-info').textContent = `Knows ${known} cards (${cards.length} pictures): `
     + `${info.name ?? `the sets ${info.sets.join(', ').toUpperCase()} only`}${built}.`;
-  return { cards, prints: new Uint32Array(prints), place: null };
+  return { cards, prints: new Uint32Array(prints), quad: null };
 }
 
-// source: anything drawImage takes; rect: the card with its margin, in the source's pixels.
-function look(source, rect) {
+// One frame: the part of the video that shows, searched for a card. `guided` is the guide in the view's pixels.
+function look(guided) {
   const started = performance.now();
-  const { width, height } = core.PICTURE;
-  context.drawImage(source, rect.x, rect.y, rect.width, rect.height, 0, 0, width, height);
+  const seen = core.visibleRect(view.clientWidth, view.clientHeight, video.videoWidth, video.videoHeight);
+  const width = 2 * Math.round(Math.sqrt((PIXELS * seen.width) / seen.height) / 2);
+  const height = 2 * Math.round(PIXELS / width / 2);
+  if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
+  context.imageSmoothingQuality = 'high'; // a new size resets it
+  context.drawImage(video, seen.x, seen.y, seen.width, seen.height, 0, 0, width, height);
   const { data } = context.getImageData(0, 0, width, height);
-  // The last sure match says where cards sit in this holder; search the whole frame only if that fails.
-  let result = scanner.place && judge(core.identify(data, scanner.prints, scanner.place));
-  const followed = Boolean(result?.sure);
-  if (!followed) result = judge(core.identify(data, scanner.prints));
-  scanner.place = result.sure ? result.place : null;
-  return { ...result, followed, ms: performance.now() - started };
+  const scale = width / view.clientWidth;
+  const [left, top, right, bottom] =
+    [guided.x, guided.y, guided.x + guided.width, guided.y + guided.height].map((v) => v * scale);
+  const found = core.find(data, width, height, {
+    gallery: scanner.prints,
+    last: scanner.quad,
+    guide: [[left, top], [right, top], [right, bottom], [left, bottom]],
+    outlines,
+    enough: (one) => judge(one).sure,
+  });
+  const result = { ...found, ...judge(found), data, width, height };
+  scanner.quad = result.sure ? result.quad : null;
+  return { ...result, ms: performance.now() - started };
 }
 
-function judge({ hits, place }) {
+// A match is only as good as its lead over the next card.
+function judge({ hits }) {
   const matches = core.byCard(hits, scanner.cards);
   const sure = matches[0].distance <= SURE
     && (matches.length < 2 || matches[1].distance - matches[0].distance >= MARGIN);
-  return { matches, place, sure };
+  return { matches, sure };
 }
 
 function placeGuide() {
   const r = core.guideRect(view.clientWidth, view.clientHeight);
   Object.assign(guide.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px` });
-  return core.pictureRect(r, view.clientWidth, view.clientHeight, video.videoWidth, video.videoHeight);
+  return r;
 }
 
 const imageUrl = ({ id, face }) =>
@@ -90,14 +101,17 @@ function el(tag, text) {
 
 function show(result) {
   const { matches, sure, ms } = result;
+  const shrink = view.clientWidth / result.width;
+  outline.setAttribute('points', result.quad.map(([x, y]) => `${x * shrink},${y * shrink}`).join(' '));
+  outline.classList.toggle('sure', sure);
   if (details) showDetails(result);
-  guide.classList.toggle('sure', sure);
   const [{ name, printings: [print] }] = matches;
   $('name').textContent = sure ? `${name} (${print.set.toUpperCase()} #${print.number})` : 'Not sure yet';
   times.push(ms);
   if (times.length > 20) times.shift();
   const typical = [...times].sort((a, b) => a - b)[times.length >> 1];
-  status.textContent = `${sure ? 'Best match first.' : 'Not sure: straighten the card or cut the glare.'} `
+  const advice = 'Not sure: keep the whole card in the picture, upright, or cut the glare.';
+  status.textContent = `${sure ? 'Best match first.' : advice} `
     + `${ms.toFixed(0)} ms this frame, ${typical.toFixed(0)} typical, `
     + `camera ${video.videoWidth}x${video.videoHeight}.`;
   const key = JSON.stringify(matches.map((m) => m.printings[0].id));
@@ -121,32 +135,26 @@ function show(result) {
   }));
 }
 
+const FOUND = { last: 'where the last frame had it', outline: 'by its outline', guide: 'in the white frame' };
+
 // What the scanner worked from, to tell a card it placed badly from one it saw badly or doesn't know.
-function showDetails({ matches, place, sure, followed }) {
-  const { width, height } = core.CARD;
-  const crop = $('crop').getContext('2d', { willReadFrequently: true });
-  crop.setTransform(1, 0, 0, 1, width / 2, height / 2);
-  crop.scale(1 / place.size, 1 / place.size);
-  crop.rotate((-place.turn * Math.PI) / 180);
-  crop.drawImage(canvas, -canvas.width / 2 - place.x, -canvas.height / 2 - place.y);
-  const scale = guide.offsetWidth / width;
-  outline.style.cssText = guide.style.cssText;
-  outline.style.transform =
-    `translate(${place.x * scale}px, ${place.y * scale}px) rotate(${place.turn}deg) scale(${place.size})`;
+function showDetails({ matches, sure, quad, how, data, width, height }) {
+  const crop = core.straighten(data, width, height, quad);
+  $('crop').getContext('2d').putImageData(new ImageData(crop, core.PICTURE.width, core.PICTURE.height), 0, 0);
   const [first, second] = matches;
-  const seen = core.light(crop.getImageData(0, 0, width, height).data);
+  const seen = core.light(crop);
   const { torch, zoom } = video.srcObject?.getVideoTracks()[0]?.getSettings() ?? {};
   const percent = (share) => `${(share * 100).toFixed(0)}%`;
-  const signed = (value, digits = 0) => `${value < 0 ? '' : '+'}${value.toFixed(digits)}`;
+  const [[ax, ay], [bx, by], , [dx, dy]] = quad;
+  const turn = (Math.atan2(by - ay, bx - ax) * 180) / Math.PI;
+  const tall = Math.hypot(dx - ax, dy - ay);
   $('numbers').textContent = [
     `${sure ? 'SURE' : 'NOT SURE'}: needs at most ${SURE} bits, and the next card ${MARGIN} or more behind`,
     `Best:  ${first.distance} bits differ, ${first.name}`,
     second
       ? `Next:  ${second.distance} bits differ, ${second.name} (${second.distance - first.distance} behind)`
       : 'Next:  none',
-    `Place: turned ${signed(place.turn, 1)} degrees, size ${percent(place.size)} of the frame, `
-      + `${signed((place.x / width) * 100)}% across, ${signed((place.y / width) * 100)}% down`
-      + `${followed ? ' (as in the last frame)' : ''}`,
+    `Found: ${FOUND[how]}, turned ${turn.toFixed(0)} degrees, ${percent(tall / height)} of the picture's height`,
     `Light: brightness ${percent(seen.brightness)}, burnt out ${percent(seen.burnt)}`,
     `Camera: ${video.videoWidth}x${video.videoHeight}, `
       + `reports zoom ${zoom ?? 'nothing'}, flash ${torch ?? 'nothing'}`,
@@ -155,7 +163,7 @@ function showDetails({ matches, place, sure, followed }) {
 
 async function loop() {
   while (running) {
-    if (video.videoWidth) show(look(video, placeGuide()));
+    if (video.videoWidth) show(look(placeGuide()));
     await new Promise((resolve) => setTimeout(resolve, REST_MS));
   }
 }
@@ -179,7 +187,7 @@ async function setUpCamera() {
     });
     return button;
   }));
-  if (scanner) scanner.place = null; // the card has moved in the picture
+  if (scanner) scanner.quad = null; // the card has moved in the picture
 }
 
 function changeCamera() {
@@ -235,7 +243,6 @@ $('details').addEventListener('click', () => {
   details = !details;
   $('details').setAttribute('aria-pressed', details);
   $('debug').hidden = !details;
-  outline.hidden = !details;
 });
 // Phones put the flash out when the page is hidden.
 document.addEventListener('visibilitychange', () => {

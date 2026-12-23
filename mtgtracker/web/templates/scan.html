@@ -6,11 +6,12 @@
 {# Root-relative on purpose: behind an HTTPS tunnel url_for would give http:// addresses, which the browser blocks. #}
 <div id="scan" data-core="/static/scan-core.js?v={{ static_version('scan-core.js') }}"
   data-camera="/static/scan-camera.js?v={{ static_version('scan-camera.js') }}"
+  data-outline="/static/scan-outline.js?v={{ static_version('scan-outline.js') }}"
   data-gallery="{% if own_gallery %}/dev/scan/gallery{% else %}/static/scan-sample{% endif %}">
   <div class="scan-view">
     <video playsinline muted></video>
     <div class="scan-guide" hidden></div>
-    <div class="scan-outline" hidden></div>
+    <svg class="scan-outline" aria-hidden="true"><polygon points=""/></svg>
     <p class="scan-name" data-name></p>
   </div>
   <p class="actions">
@@ -21,11 +22,11 @@
     <button type="button" data-details aria-pressed="false">Details</button>
   </p>
   <div class="scan-debug" data-debug hidden>
-    <canvas width="320" height="448" data-crop></canvas>
-    <pre data-numbers>The dashed line will show where the scanner thinks the card is, and the picture here is the part it compares.</pre>
+    <canvas width="384" height="538" data-crop></canvas>
+    <pre data-numbers>The picture here will be the card as the scanner straightened it out.</pre>
   </div>
   <p class="subtle" data-gallery-info></p>
-  <p class="subtle" role="status" data-status>Fill the frame with one card, the right way up.</p>
+  <p class="subtle" role="status" data-status>Show it one card, the right way up. It can be anywhere in the picture, and a little crooked.</p>
   <ol class="scan-results" data-results></ol>
   <div data-tally hidden>
     <p class="subtle">Pause on a card, then say how the first match did. The counts stay on this page.</p>
@@ -41,12 +42,13 @@
 <style>
   .scan-view { position: relative; overflow: hidden; background: #000; height: min(68vh, 640px); max-width: 520px; }
   .scan-view video { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .scan-guide { position: absolute; border: 2px solid #fff; border-radius: 4.5% / 3.2%; box-shadow: 0 0 0 2000px rgb(0 0 0 / 0.4); }
-  .scan-outline:not([hidden]) { position: absolute; border: 2px dashed #ffd24a; border-radius: 4.5% / 3.2%; }
+  .scan-guide { position: absolute; border: 1px solid rgb(255 255 255 / 0.45); border-radius: 4.5% / 3.2%; }
+  .scan-outline { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .scan-outline polygon { fill: none; stroke: #ffd24a; stroke-width: 3; stroke-linejoin: round; stroke-dasharray: 8 6; }
+  .scan-outline polygon.sure { stroke: #5bd06b; stroke-dasharray: none; }
   .scan-debug:not([hidden]) { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; max-width: 520px; }
   .scan-debug canvas { width: 110px; }
   .scan-debug pre { margin: 0; }
-  .scan-guide.sure { border-color: #5bd06b; }
   .scan-name { position: absolute; inset: auto 0 0; margin: 0; padding: 8px 12px; background: rgb(0 0 0 / 0.65); color: #fff; }
   .scan-name:empty { display: none; }
   .scan-results { padding: 0; list-style: none; display: grid; gap: 12px; max-width: 520px; }
