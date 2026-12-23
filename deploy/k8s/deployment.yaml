@@ -67,8 +67,11 @@ spec:
               value: /play/table/
             # The on-device card scanner prototype at /dev/scan (web/routes/scan.py): signed-in users only,
             # not linked from anywhere. Remove to turn the page off (404).
+            # A folder: the gallery there (gallery.bin, gallery.json, built by scripts/scan_gallery.py --cards
+            # and copied onto the data volume by hand; it lists the owner's cards, so it is never committed).
+            # "1" would use the small sample in static/.
             - name: MTG_SCAN_PROTOTYPE
-              value: "1"
+              value: /data/scan-gallery
             - name: PLAY_RESULTS_URL
               value: http://mtgtracker.mtgtracker.svc.cluster.local
             - name: FORGE_CONTROL_SECRET
