@@ -62,6 +62,9 @@ class CardIn(BaseModel):
     scryfall_id: Annotated[str, Field(max_length=36)] | None = Field(
         None, description="the printing; null when the scanner couldn't tell")
     finish: Literal["nonfoil", "foil", "etched"] = "nonfoil"
+    like: Annotated[str, Field(max_length=36)] | None = Field(
+        None, description="with no scryfall_id: any printing of the card, to tell it from others of"
+        " that name. It isn't recorded as the printing")
 
 
 class SessionIn(BaseModel):

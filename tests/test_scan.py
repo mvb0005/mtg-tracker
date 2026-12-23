@@ -60,7 +60,7 @@ def test_there_is_nothing_to_send_a_picture_to(client, table):
     assert {m for r in scan.router.routes for m in r.methods if "scan" in r.path} == {"GET"}
     assert {r.path for r in api.router.routes if "POST" in r.methods} == {"/scan/lookup", "/scan/sessions"}
     assert scantable.MOST * scantable.PRINT < 4_000
-    assert set(api.CardIn.model_fields) == {"name", "scryfall_id", "finish"}
+    assert set(api.CardIn.model_fields) == {"name", "scryfall_id", "finish", "like"}
     ways_out = ("XMLHttpRequest", "sendBeacon", "WebSocket", "toBlob", "toDataURL", "FormData", "RTCPeer")
     for script in STATIC.glob("scan*.js"):
         source = script.read_text(encoding="utf-8")

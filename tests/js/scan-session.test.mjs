@@ -121,11 +121,11 @@ test('another copy lies on top of the first, removing takes one, and undo takes 
 
 test('a printing that is not sure is left out, and can be picked', () => {
   const list = open();
-  const { key } = list.add({ card: 'a', name: 'A' });
-  assert.deepEqual(list.body({}).cards, [{ name: 'A', scryfall_id: null, finish: 'nonfoil' }]);
+  const { key } = list.add({ card: 'a', name: 'A', near: ['p9', 'p1'] });
+  assert.deepEqual(list.body({}).cards, [{ name: 'A', scryfall_id: null, finish: 'nonfoil', like: 'p9' }]);
   list.nextFinish(key);
   list.pick(key, P1);
-  assert.deepEqual(list.body({}).cards, [{ name: 'A', scryfall_id: 'p1', finish: 'foil' }]);
+  assert.deepEqual(list.body({}).cards, [{ name: 'A', scryfall_id: 'p1', finish: 'foil', like: 'p9' }]);
   list.nextFinish(key);
   assert.equal(list.pile()[0].finish, 'nonfoil');
   list.pick(key, FOIL); // it only comes in foil
@@ -142,9 +142,23 @@ test('a reload keeps the list and its id; saving starts a new one', () => {
   list.add({ card: 'a', name: 'A', printing: P1 });
   const again = open(storage);
   assert.deepEqual([again.id, again.pile()], [list.id, list.pile()]);
-  again.clear();
+  again.sending();
+  again.saved();
   assert.notEqual(again.id, list.id);
   assert.equal(open(storage).size, 0);
+});
+
+test('cards scanned after a save whose answer was lost are kept', () => {
+  const storage = memory();
+  const list = open(storage);
+  list.add({ card: 'a', name: 'A' });
+  list.sending();
+  const again = open(storage); // even over a reload
+  again.add({ card: 'b', name: 'B' });
+  again.add({ card: 'a', name: 'A' });
+  again.saved(); // the server says the first save had arrived
+  assert.deepEqual(names(again), ['A', 'B']);
+  assert.notEqual(again.id, list.id);
 });
 
 test('storage that is broken, full or blocked does not stop a scan', () => {

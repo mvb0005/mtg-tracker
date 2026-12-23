@@ -128,6 +128,13 @@ def test_the_printing_is_kept_only_when_the_scanner_was_sure(conn, names):
     assert (unsure["scryfall_id"], unsure["set_code"], unsure["collector_number"]) == (None, None, None)
 
 
+def test_an_unsure_printing_still_says_which_card_it_is(conn, names):
+    save(conn, [Scanned(names[0], like=CARDS[names[0]]["id"])])
+    assert lots(conn, names[0])[0]["scryfall_id"] is None
+    with pytest.raises(ServiceError, match="doesn't know this printing"):
+        save(conn, [Scanned(names[1], like=CARDS[names[0]]["id"])], "session-2")
+
+
 def test_loose_copies_are_used_before_new_cards(conn, names):
     a, b = names[:2]
     save(conn, [a], pile_name="Old")

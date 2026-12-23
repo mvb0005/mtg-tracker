@@ -145,16 +145,23 @@ export function session(storage, newId = () => crypto.randomUUID()) {
       state = { ...state, cards: before.pop() };
       keep();
     },
-    // An empty list under a new id, once this one is saved.
-    clear() {
+    // Call before a save: these are the cards it is about. Its answer may get lost, and more cards be scanned after.
+    sending() {
+      state = { ...state, sent: state.cards.map((c) => c.key) };
+      keep();
+    },
+    // The save got there: a new list, with only the cards scanned since.
+    saved() {
       before.length = 0;
-      state = { id: newId(), next: 1, cards: [] };
+      state = { id: newId(), next: state.next, cards: state.cards.filter((c) => !state.sent?.includes(c.key)) };
       keep();
     },
     // What to send to save it, in scan order.
     body: (where) => ({
       session: state.id,
-      cards: state.cards.map(({ name, printing, finish }) => ({ name, scryfall_id: printing?.id ?? null, finish })),
+      cards: state.cards.map(({ name, printing, finish, near }) => ({
+        name, scryfall_id: printing?.id ?? null, finish, like: near[0] ?? null,
+      })),
       ...where,
     }),
   };

@@ -161,13 +161,15 @@ function showDetails({ matches, sure, printing, quad, how, data, width, height, 
   ].join('\n');
 }
 
+let loops = 0;
 async function loop() {
-  while (running) {
+  const mine = ++loops; // a pause and a resume during one lookup must not leave two running
+  while (running && mine === loops) {
     let rest = REST_MS;
     if (video.videoWidth) {
       try {
         const result = await look();
-        if (!running) return;
+        if (!running || mine !== loops) return;
         react(result);
         show(result);
       } catch (error) {
@@ -206,7 +208,6 @@ function changeCamera() {
   camera.remember(localStorage, wanted);
   return setUpCamera();
 }
-
 
 let awake = null;
 async function stayAwake() {
@@ -355,6 +356,7 @@ async function save(event) {
   pause(true);
   $('check').disabled = true;
   const body = list.body({ ...place(), all_new: $('all-new').checked });
+  if (checked) list.sending();
   try {
     const answer = await api.save(body, { dryRun: !checked });
     if (!checked) {
@@ -371,12 +373,13 @@ async function save(event) {
 }
 
 function done(notice, href) {
-  list.clear();
+  list.saved();
   watch.reset();
   last = null;
   drawList();
-  $('list').replaceChildren(el('li'));
-  $('list').firstChild.replaceChildren(el('span', '', { className: 'scan-noart' }), el('span', notice), el('a', 'Open', { href }));
+  const item = el('li');
+  item.append(el('span', '', { className: 'scan-noart' }), el('span', notice), el('a', 'Open', { href }));
+  $('list').prepend(item);
 }
 
 $('start').addEventListener('click', start);

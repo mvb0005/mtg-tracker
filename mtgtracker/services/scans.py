@@ -32,11 +32,14 @@ class AlreadySaved(CodedError):
 
 @dataclass(frozen=True)
 class Scanned:
-    """One scanned card. No printing (None) means the scanner couldn't tell which."""
+    """One scanned card. No printing (None) means the scanner couldn't tell
+    which; `like` is then any printing of the card, to know the card by. A name
+    isn't enough: Scryfall's answer to "Treasure" is "Dinosaur // Treasure"."""
 
     name: str
     scryfall_id: str | None = None
     finish: str = "nonfoil"
+    like: str | None = None
 
 
 @dataclass(frozen=True)
@@ -52,12 +55,13 @@ def _resolve(cards: list[Scanned]) -> list[_Card]:
     """The scanned cards as Scryfall spells them. Refuses the whole session if
     one isn't a card, isn't a printing of the card named, or has no such finish."""
     with translate_errors():
-        found = scryfall.fetch_collection(
-            [{"id": c.scryfall_id} if c.scryfall_id else {"name": c.name} for c in cards])
+        found = scryfall.fetch_collection([
+            {"id": c.scryfall_id or c.like} if c.scryfall_id or c.like else {"name": c.name} for c in cards])
     out = []
     for card, match in zip(cards, found, strict=True):
         if match is None or not scryfall.name_keys(match["name"]) & scryfall.name_keys(card.name):
-            raise ServiceError(f"Scryfall doesn't know this printing of {card.name}" if card.scryfall_id
+            raise ServiceError(f"Scryfall doesn't know this printing of {card.name}"
+                               if card.scryfall_id or card.like
                                else f"Scryfall has no card called {card.name}")
         if not card.scryfall_id:
             out.append(_Card(match["name"], None, None, None, card.finish))
