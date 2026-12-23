@@ -32,7 +32,9 @@ def test_it_is_off_by_default(db_path, monkeypatch):
 def test_the_page_uses_the_sample_and_is_not_in_the_nav(scanner):
     page = scanner.get("/dev/scan")
     assert page.status_code == 200
-    assert "/static/scan-sample" in page.text
+    for start in ('data-core="/static/scan-core.js?v=', 'data-gallery="/static/scan-sample"',
+                  'src="/static/scan.js?v='):  # root-relative, so they work behind an HTTPS tunnel
+        assert start in page.text
     assert "/dev/scan" not in re.search(r"<nav>.*?</nav>", page.text, re.S)[0]
     assert page.headers["content-security-policy"] == scan.CSP
     assert scanner.get("/dev/scan/gallery.json").status_code == 404
