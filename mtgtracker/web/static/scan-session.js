@@ -3,6 +3,7 @@
 
 const AGREE = 2; // frames in a row that must name a card before it counts
 export const AWAY_MS = 350; // how long a card must be out of sight before the same name can count again
+const SETTLE_MS = 1500; // after the camera's zoom or flash changed, in which nothing is taken to have left
 const SHAPE = 1.2; // an outline's score from which it is taken for a card: 93% of cards have it
 const STUCK_MS = 1500; // how long a card must lie still, unrecognised, to be a failure
 
@@ -24,17 +25,15 @@ export function sameplace(a, b) {
 export function watcher() {
   let current = null; // the card that counted last, until it leaves
   let away = null; // since when it has been out of sight
+  let settled = 0; // when the camera is steady again
   let candidate = null; // {card, printing, frames}
   let stuck = null; // {quad, since, told}
 
   return {
     get current() { return current; },
-    // Forget what is there, so that it can count again.
-    reset() {
-      current = null;
-      candidate = null;
-      stuck = null;
-      away = null;
+    // The camera itself changed: the picture jumps, and goes light or dark, over the card that lies there.
+    changed(now) {
+      settled = now + SETTLE_MS;
     },
     // Take `card` as counted, when it was added by hand.
     took(card) {
@@ -68,6 +67,7 @@ export function watcher() {
         stuck = null;
         return null;
       }
+      if (now < settled) return null;
       away ??= now;
       if (now - away >= AWAY_MS) current = null;
       if (!shape || shape.score < SHAPE) {

@@ -52,6 +52,14 @@ test('an empty table, or a card it knows, is no failure', () => {
   assert.deepEqual(play('AAaaaaaaaaaaaaaaaaaaa'), ['add@1']);
 });
 
+test('the camera changing its zoom or flash is not the card leaving', () => {
+  const watch = watcher();
+  play('AA', watch);
+  watch.changed(400);
+  assert.deepEqual(play('.......AA', watch, 400), []); // 1.4 s
+  assert.deepEqual(play('...AA', watch, 2200), ['add@4']);
+});
+
 test('a moving card is not lying still', () => {
   const watch = watcher();
   const events = Array.from({ length: 30 }, (_, i) => watch.step({

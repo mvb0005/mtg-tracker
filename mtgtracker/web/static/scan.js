@@ -84,7 +84,7 @@ function react(result) {
   });
   if (event?.type === 'add') add(first, first.printings.find((p) => p.id === event.printing));
   if (event?.type === 'fail') tell('fail');
-  if (!watch.current) last = null;
+  if (!sure && !watch.current) last = null; // once sure, the next frame need only look in the same place
   if (event?.type === 'fail') guess(matches, true);
   else if (sure) guess([]);
 }
@@ -132,7 +132,7 @@ function show({ quad, sure, matches, width, how, ...rest }) {
   outline.setAttribute('points', marked.map(([x, y]) => `${x * shrink},${y * shrink}`).join(' '));
   outline.classList.toggle('sure', sure || how === 'last');
   const there = sure ? first.name : how === 'last' && last?.name;
-  $('name').textContent = there && watch.current ? `${list.size}. ${there}` : '';
+  $('name').textContent = there && watch.current ? `${list.size ? `${list.size}. ` : ''}${there}` : '';
   status.textContent = there ? '' : 'Keep the whole card in the picture, the right way up.';
   if (details) showDetails({ quad, sure, matches, width, how, ...rest });
 }
@@ -205,6 +205,7 @@ async function setUpCamera() {
     });
     return button;
   }));
+  watch.changed(performance.now());
   last = null; // the card has moved in the picture
   spot = null;
 }
@@ -269,7 +270,7 @@ function pause(on) {
 function row(entry, place) {
   const item = el('li');
   const picture = entry.printing?.id ?? entry.near[0];
-  item.append(picture ? el('img', '', { src: imageUrl(picture), alt: '', referrerPolicy: 'no-referrer' })
+  item.append(picture ? el('img', '', { loading: 'lazy', src: imageUrl(picture), alt: '', referrerPolicy: 'no-referrer' })
     : el('span', '', { className: 'scan-noart' }));
   const middle = el('div');
   const actions = el('div', '', { className: 'actions' });
@@ -378,9 +379,7 @@ async function save(event) {
 }
 
 function done(notice, href) {
-  list.saved();
-  watch.reset();
-  last = null;
+  list.saved(); // the top card still lies there: `watch` remembers it, so it won't start the next list
   drawList();
   const item = el('li');
   item.append(el('span', '', { className: 'scan-noart' }), el('span', notice), el('a', 'Open', { href }));
