@@ -15,6 +15,7 @@ const status = $('status');
 // A match is sure when few bits differ and the next card is clearly further.
 const SURE = 170;
 const MARGIN = 15;
+const GUESS = 210; // past this the nearest cards are chance, and not worth showing
 const REST_MS = 150; // between frames, so the page stays responsive and the phone cool
 
 const canvas = document.createElement('canvas');
@@ -112,17 +113,20 @@ function show(result) {
   times.push(ms);
   if (times.length > 20) times.shift();
   const typical = [...times].sort((a, b) => a - b)[times.length >> 1];
-  const advice = 'Not sure: keep the whole card in the picture, upright, or cut the glare.';
+  const advice = matches[0].distance <= GUESS
+    ? 'Not sure: keep the whole card in the picture, upright, or cut the glare.'
+    : 'No card it knows. Keep the whole card in the picture, upright.';
   status.textContent = `${sure ? 'Best match first.' : advice} `
     + `${ms.toFixed(0)} ms this frame, ${typical.toFixed(0)} typical, `
     + `camera ${video.videoWidth}x${video.videoHeight}.`;
-  const key = JSON.stringify(matches.map((m) => m.printings[0].id));
+  const shown = sure || matches[0].distance <= GUESS ? matches : [];
+  const key = JSON.stringify(shown.map((m) => m.printings[0].id));
   if (key === last?.key) {
     last.matches = matches;
     return; // same cards: leave the pictures alone
   }
   last = { key, matches };
-  $('results').replaceChildren(...matches.map((match) => {
+  $('results').replaceChildren(...shown.map((match) => {
     const item = el('li');
     const image = el('img');
     image.src = imageUrl(match.printings[0]);
