@@ -43,7 +43,7 @@
   .scan-results li { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 12px; }
   .scan-results img { width: 88px; aspect-ratio: 63 / 88; }
   .scan-zoom:not([hidden]) { display: inline-flex; flex-wrap: wrap; gap: 4px; }
-  #scan [aria-pressed=true] { outline: 2px solid currentColor; }
+  #scan [aria-pressed=true] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
   #scan pre { white-space: pre-wrap; }
 </style>
 <script type="module" src="/static/scan.js?v={{ static_version('scan.js') }}"></script>
