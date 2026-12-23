@@ -37,7 +37,7 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import date as date_type
 
-from mtgtracker import allocation, scryfall
+from mtgtracker import allocation, scryfall, values
 from mtgtracker.importers import cart_text
 from mtgtracker.money import format_cents, largest_remainder_split
 from mtgtracker.printings import PrintingError, check_pins, collector_numbers
@@ -413,6 +413,7 @@ def _set_printing(
     conn: sqlite3.Connection, lot_ids: list[int], card: dict, finish: str, *, replace: bool = False
 ) -> None:
     for lot_id in lot_ids:
+        values.forget_price_of_another_printing(conn, lot_id, card["id"], finish)
         conn.execute(
             "UPDATE lots SET scryfall_id = ?, set_code = ?, collector_number = ?, finish = ?"
             " WHERE id = ? AND (scryfall_id IS NULL OR ?)",

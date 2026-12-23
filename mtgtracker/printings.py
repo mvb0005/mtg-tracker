@@ -32,7 +32,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from mtgtracker import cardinfo, scryfall
+from mtgtracker import cardinfo, scryfall, values
 from mtgtracker.cardinfo import BASIC_LAND_NAMES
 
 FINISHES = ("nonfoil", "foil", "etched")  # lots.finish CHECK constraint
@@ -249,6 +249,7 @@ def assign(
 def _write(conn: sqlite3.Connection, lot_ids: list[int], card: dict, finish: str) -> None:
     """Give these lots this printing (a Scryfall dict) and remember the card."""
     for lot_id in lot_ids:
+        values.forget_price_of_another_printing(conn, lot_id, card["id"], finish)
         conn.execute(
             "UPDATE lots SET scryfall_id = ?, set_code = ?, collector_number = ?, finish = ? WHERE id = ?",
             (card["id"], card["set"], card["collector_number"], finish, lot_id),
@@ -271,6 +272,7 @@ def _write(conn: sqlite3.Connection, lot_ids: list[int], card: dict, finish: str
 
 def _clear(conn: sqlite3.Connection, lot_ids: list[int]) -> None:
     for lot_id in lot_ids:
+        values.forget_price_of_another_printing(conn, lot_id, None)
         conn.execute(
             "UPDATE lots SET scryfall_id = NULL, set_code = NULL, collector_number = NULL WHERE id = ?",
             (lot_id,),
