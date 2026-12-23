@@ -65,6 +65,10 @@ spec:
               value: kube
             - name: FORGE_TABLE_URL
               value: /play/table/
+            # The on-device card scanner prototype at /dev/scan (web/routes/scan.py): signed-in users only,
+            # not linked from anywhere. Remove to turn the page off (404).
+            - name: MTG_SCAN_PROTOTYPE
+              value: "1"
             - name: PLAY_RESULTS_URL
               value: http://mtgtracker.mtgtracker.svc.cluster.local
             - name: FORGE_CONTROL_SECRET
