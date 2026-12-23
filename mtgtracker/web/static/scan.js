@@ -78,6 +78,8 @@ function el(tag, text) {
 
 function show({ matches, sure, ms }) {
   guide.classList.toggle('sure', sure);
+  const [{ name, printings: [print] }] = matches;
+  $('name').textContent = sure ? `${name} (${print.set.toUpperCase()} #${print.number})` : 'Not sure yet';
   times.push(ms);
   if (times.length > 20) times.shift();
   const typical = [...times].sort((a, b) => a - b)[times.length >> 1];
