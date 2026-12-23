@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from mtgtracker import purchases
+from mtgtracker import purchases, values
 from mtgtracker.confirm import risky
 from mtgtracker.printings import default_json
 from mtgtracker.services import purchases as service
@@ -104,6 +104,7 @@ def get_purchase(purchase_id: int, request: Request, conn: sqlite3.Connection = 
             """
             SELECT lots.id, lots.card_name, lots.scryfall_id, lots.set_code, lots.collector_number,
                    lots.finish, lots.allocated_cost_cents, lots.notes,
+                   lots.price_cents, lots.price_as_of, lots.price_source,
                    EXISTS (SELECT 1 FROM deck_cards WHERE deck_cards.lot_id = lots.id) AS on_a_deck_list
             FROM lots WHERE product_id = ? ORDER BY lots.id
             """,
@@ -116,7 +117,7 @@ def get_purchase(purchase_id: int, request: Request, conn: sqlite3.Connection = 
             "lots": [
                 {"lot_id": lot["id"], "card": lot["card_name"], "scryfall_id": lot["scryfall_id"],
                  "set_code": lot["set_code"], "collector_number": lot["collector_number"],
-                 "finish": lot["finish"], "cost_cents": lot["allocated_cost_cents"],
+                 "finish": lot["finish"], **values.lot_value(lot).json(),
                  "needs_printing": lot["scryfall_id"] is None,
                  "default_printing": default_json(lot["scryfall_id"], lot["card_name"], lot["finish"]),
                  "notes": lot["notes"],

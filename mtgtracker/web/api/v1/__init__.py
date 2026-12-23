@@ -12,6 +12,7 @@ from mtgtracker.web.api.v1 import (
     assembly,
     cards,
     decks,
+    lots,
     meta,
     people,
     printings,
@@ -24,7 +25,9 @@ from mtgtracker.web.api.v1.common import install_errors
 
 PREFIX = "/api/v1"
 router = APIRouter()
-for _module in (meta, decks, cards, people, profile, purchases, printings, assembly, suggestions, skill):
+for _module in (
+    meta, decks, cards, lots, people, profile, purchases, printings, assembly, suggestions, skill,
+):
     router.include_router(_module.router)
 
 

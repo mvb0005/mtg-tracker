@@ -9,7 +9,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from mtgtracker import deckmods, decktags, users
+from mtgtracker import deckmods, decktags, users, values
 from mtgtracker.printings import default_json
 from mtgtracker.services import decks as deck_service
 from mtgtracker.services import exports as export_service
@@ -66,21 +66,16 @@ def _pending_json(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
 
 def deck_json(conn: sqlite3.Connection, deck_id: int, viewer: users.User) -> dict:
     """The deck for the API, built from queries.get_deck so it agrees with
-    the deck page. Money: a lot's cost_cents appears only when the viewer
-    owns the lot. Notes never appear (their own endpoint, owner only), and
+    the deck page. Money (a lot's cost, recorded price
+    and gain) appears only when the viewer owns the lot, and the deck's
+    `value` only on their own deck. Notes never appear (their own endpoint, owner only), and
     the Modify queue is the owner's."""
     detail = queries.get_deck(conn, deck_id, viewer_id=viewer.id)
     if detail is None:
         raise HTTPException(status_code=404, detail="No such deck")
     deck = detail["deck"]
     owner = users.get(conn, deck["owner_id"])
-    mine = {
-        row[0]: row[1] for row in conn.execute(
-            "SELECT lots.id, lots.allocated_cost_cents FROM deck_cards"
-            " JOIN lots ON lots.id = deck_cards.lot_id"
-            " WHERE deck_cards.deck_id = ? AND lots.owner_id = ?", (deck_id, viewer.id),
-        )
-    }
+    mine = values.of_owner(conn, viewer.id)
     tags = decktags.for_deck(conn, deck_id)
     cards, friends = [], {}
     for g in detail["groups"]:
@@ -100,7 +95,7 @@ def deck_json(conn: sqlite3.Connection, deck_id: int, viewer: users.User) -> dic
                 "friends": g["friends"], "tags": tags.get(decktags.card_key(g["card_name"]), []),
             }
             if lot_id in mine:
-                card["cost_cents"] = mine[lot_id]
+                card.update(mine[lot_id].json())
             cards.append(card)
     cards.sort(key=lambda c: (c["name"].casefold(), c["lot_id"]))
     wants = [
@@ -113,7 +108,7 @@ def deck_json(conn: sqlite3.Connection, deck_id: int, viewer: users.User) -> dic
         )
     ]
     is_owner = deck["owner_id"] == viewer.id
-    return {
+    body = {
         "id": deck["id"], "name": deck["name"], "format": deck["format"], "owner_id": deck["owner_id"],
         "owner": owner.display_name if owner else None, "commander": deck["commander"],
         "version": deck["version"], "created_at": deck["created_at"], "identity": list(detail["identity"]),
@@ -122,6 +117,9 @@ def deck_json(conn: sqlite3.Connection, deck_id: int, viewer: users.User) -> dic
         "cards": cards, "wants": wants,
         "pending_changes": _pending_json(conn, deck_id) if is_owner else None,
     }
+    if is_owner:
+        body["value"] = detail["value"].json()
+    return body
 
 
 @router.get("/decks")
@@ -163,8 +161,12 @@ def get_deck(deck_id: int, request: Request, conn: sqlite3.Connection = Depends(
     collector_number}; null when a printing is chosen or none is cached).
     `needs_printing` is kept for older clients and only means "a non-basic
     with no printing chosen"; nothing needs doing about it (`POST /printings`
-    changes a printing). `tags` on every card and want are the deck's own
-    labels for that card (`POST /decks/{id}/tags`), [] when it has none."""
+    changes a printing). On your own cards, `cost_cents`, the price you recorded
+    (`price_cents`, `price_as_of`, `price_source`; `price_old` past 30 days)
+    and `gain_cents`, null unless the card has both; on your own deck, `value`
+    totals them (`POST /lots/costs`, `POST /lots/prices` set them). `tags` on
+    every card and want are the deck's own labels for that card
+    (`POST /decks/{id}/tags`), [] when it has none."""
     return deck_json(conn, deck_id, me(request))
 
 

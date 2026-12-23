@@ -10,8 +10,9 @@ from __future__ import annotations
 import sqlite3
 from collections import Counter
 
-from mtgtracker import assembly, cardinfo, decktags, scryfall
+from mtgtracker import assembly, cardinfo, decktags, scryfall, values
 from mtgtracker.printings import BASIC_LAND_NAMES
+from mtgtracker.services import values as value_service
 from mtgtracker.web.breakdown import deck_breakdown
 from mtgtracker.web.filters import CardFilters
 
@@ -77,12 +78,13 @@ def get_transaction(conn: sqlite3.Connection, transaction_id: int) -> dict | Non
     ).fetchall()
     lots = conn.execute(
         "SELECT id, product_id, card_name, set_code, collector_number, finish, allocated_cost_cents, notes,"
-        " scryfall_id FROM lots WHERE transaction_id = ? ORDER BY id",
+        " price_cents, price_as_of, price_source, scryfall_id FROM lots WHERE transaction_id = ? ORDER BY id",
         (transaction_id,),
     ).fetchall()
     # Each lot with the printing it is shown as (`shown`): its own, else the card's default.
     lots = [
-        {**dict(lot), "shown": cardinfo.lookup(lot["scryfall_id"], lot["card_name"], lot["finish"])}
+        {**dict(lot), "shown": cardinfo.lookup(lot["scryfall_id"], lot["card_name"], lot["finish"]),
+         "value": values.lot_value(lot)}
         for lot in lots
     ]
     return {"txn": txn, "products": products, "receipts": receipts, "lots": lots}
@@ -186,8 +188,10 @@ def get_deck(
         """,
         (*BASIC_LAND_NAMES, deck_id),
     ).fetchall()
+    money = values.of_owner(conn, viewer_id)
     owned = [
         {**g, "wanted": False, "mine": g["lot_owner_id"] == viewer_id,
+         "value": _value(g, money),
          "cost_cents": g["cost_cents"] if g["lot_owner_id"] == viewer_id else None}
         for g in _with_card_info(groups, conn)
     ]
@@ -262,6 +266,9 @@ def get_deck(
         "elsewhere_count": sum(g["qty"] for g in owned if not g["equipped"]),
         "wanted_count": sum(g["qty"] for g in wanted),
         "list_cost_cents": list_cost,
+        # The owner's cost, recorded prices and gain over the cards they own on this list.
+        "value": values.total(money[i] for g in owned for i in g["lot_ids"] if i in money)
+        if viewer_id == deck["owner_id"] else None,
         "assembly": assembly_plan,
         "assembly_counts": {c: len(assembly_plan.of(c)) for c in assembly.CATEGORIES},
         "acquire": acquire,
@@ -509,8 +516,10 @@ def search_cards(conn: sqlite3.Connection, owner_id: int, query: str = "") -> li
         """,
         (owner_id, "%" + _escape_like(query.strip()) + "%"),
     ).fetchall()
+    money = values.of_owner(conn, owner_id)
+    cards = [{**row, "value": _value(row, money)} for row in _with_card_info(rows, conn)]
     return sorted(
-        _with_card_info(rows, conn), key=lambda c: cardinfo.mana_value_order(c["card_name"], c["art"])
+        cards, key=lambda c: cardinfo.mana_value_order(c["card_name"], c["art"])
     )
 
 
@@ -540,8 +549,10 @@ def lots_as_rows(
         (viewer_id, *lot_ids),
     ).fetchall()
     result = []
+    money = values.of_owner(conn, viewer_id)
     for row in _with_card_info(rows, conn):
-        row.update(where=where, disposition_type=None, current_deck_id=None, current_deck_name=None)
+        row.update(where=where, value=_value(row, money), disposition_type=None,
+                   current_deck_id=None, current_deck_name=None)
         result.append(row)
     return sorted(result + wanted, key=lambda r: cardinfo.mana_value_order(r["card_name"], r["art"]))
 
@@ -580,6 +591,7 @@ def collapse_by_name(rows: list[dict]) -> list[dict]:
             # None when no copy has a cost you may see (someone else's cards).
             "cost_cents": None if all(c["cost_cents"] is None for c in copies)
             else sum(c["cost_cents"] or 0 for c in copies),
+            "value": _merge_values(copies),
             "lot_id": min(c["lot_id"] for c in (unresolved or copies)),
             # A single shared printing keeps set/number; mixed or unpicked -> None.
             "set_code": base["set_code"] if len(printings) == 1 and not unresolved else None,
@@ -595,6 +607,54 @@ def collapse_by_name(rows: list[dict]) -> list[dict]:
             ),
         })
     return merged
+
+
+def value_lots(
+    conn: sqlite3.Connection, owner_id: int, scope: tuple[str, int] | None, q: str = "",
+) -> list[dict]:
+    """The owner's cards still in hand (in one deck, import or purchase, or
+    all of them), one row per copy with its numbers and the printing shown."""
+    where, params = "", [owner_id, "%" + _escape_like(q.strip()) + "%"]
+    if scope is not None:
+        where = f" AND {value_service.SCOPES[scope[0]]}"
+        params.append(scope[1])
+    rows = conn.execute(
+        "SELECT id, card_name, scryfall_id, finish, allocated_cost_cents, price_cents, price_as_of,"
+        f" price_source FROM lots WHERE owner_id = ? AND card_name LIKE ? ESCAPE '\\'{where}"
+        f" AND {values.IN_HAND}"
+        " ORDER BY card_name COLLATE NOCASE, id",
+        params,
+    )
+    return [{"id": r["id"], "card_name": r["card_name"], "finish": r["finish"], "value": values.lot_value(r),
+             "shown": cardinfo.lookup(r["scryfall_id"], r["card_name"], r["finish"])} for r in rows]
+
+
+def value_scopes(conn: sqlite3.Connection, owner_id: int) -> list[tuple[str, list[tuple[str, str]]]]:
+    """The groups of cards the costs page can show: (heading, [(key, name)])."""
+    groups = []
+    for label, kind, sql in (
+        ("Decks", "deck", "SELECT id, name FROM decks WHERE owner_id = ? ORDER BY name COLLATE NOCASE"),
+        ("Imports", "import", "SELECT id, COALESCE(original_filename, 'a file') || ' · '"
+         " || substr(imported_at, 1, 10) FROM collection_imports WHERE owner_id = ? ORDER BY id DESC"),
+        ("Purchases", "purchase", "SELECT id, vendor || ' · ' || substr(created_at, 1, 10) FROM transactions"
+         " WHERE owner_id = ? ORDER BY created_at DESC, id DESC"),
+    ):
+        options = [(f"{kind}-{r[0]}", r[1]) for r in conn.execute(sql, (owner_id,))]
+        if options:
+            groups.append((label, options))
+    return groups
+
+
+def _value(row: dict, money: dict[int, values.LotValue]) -> values.Total | None:
+    """The numbers of a display row's copies, None when none is the viewer's
+    (`money` is values.of_owner for the viewer)."""
+    mine = [money[i] for i in row["lot_ids"] if i in money]
+    return values.total(mine) if mine else None
+
+
+def _merge_values(copies: list[dict]) -> values.Total | None:
+    parts = [c["value"] for c in copies if c.get("value") is not None]
+    return values.merge(parts) if parts else None
 
 
 def sections_by_type(rows: list[dict]) -> list[tuple[str, list[dict], int]]:
