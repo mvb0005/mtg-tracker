@@ -19,6 +19,7 @@ from mtgtracker.web.api.v1 import (
     printings,
     profile,
     purchases,
+    scan,
     skill,
     suggestions,
 )
@@ -28,7 +29,7 @@ PREFIX = "/api/v1"
 router = APIRouter()
 for _module in (
     meta, decks, cards, lots, people, profile, purchases, printings, assembly, suggestions, games,
-    skill,
+    skill, scan,
 ):
     router.include_router(_module.router)
 
