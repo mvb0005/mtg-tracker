@@ -387,6 +387,7 @@ function done(notice, href) {
 }
 
 $('start').addEventListener('click', start);
+$('start').disabled = false; // a tap before this would be lost
 $('flash').addEventListener('click', () => {
   wanted.torch = !wanted.torch;
   changeCamera();

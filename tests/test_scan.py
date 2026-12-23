@@ -47,6 +47,7 @@ def test_the_page(client, table):
     for name in ("core", "camera", "outline", "session", "signal", "api"):
         assert f'data-{name}="/static/scan-{name}.js?v=' in page.text
     assert 'src="/static/scan.js?v=' in page.text
+    assert "data-start disabled>" in page.text  # scan.js enables it: a tap before that would do nothing
     assert page.headers["content-security-policy"] == scan.CSP == "connect-src 'self'; form-action 'none'"
     assert re.findall(r'<option value="deck-(\d+)" selected>', page.text) == ["2"]
     assert 'href="/scan"' in client.get("/cards").text
