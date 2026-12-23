@@ -2,12 +2,17 @@
 itself in its repo (run with .venv/bin/python), or the copy vendored beside
 these scripts in the downloaded skill (scripts/mtgtracker/)."""
 import collections
+import contextlib
 import gzip
 import json
 import os
 import re
+import sqlite3
 import sys
+import tempfile
 import time
+import uuid
+from pathlib import Path
 
 import httpx
 
@@ -70,7 +75,8 @@ def parse_list(text: str) -> tuple[collections.Counter, dict, str | None]:
 
 # Prices come from Scryfall's daily "Default Cards" bulk file (every printing,
 # https://scryfall.com/docs/api/bulk-data), boiled down to the cheapest paper
-# USD per name and refreshed at most once a day (prices only change daily).
+# USD per name (prices.json) and every printing's price per finish
+# (printings.db), both refreshed at most once a day (prices only change daily).
 # Only a name the file doesn't know falls back to the search API, paced by
 # scryfall._send (2 searches a second, a 30s stop after any 429).
 PRICES_MAX_AGE = 24 * 3600
@@ -88,13 +94,34 @@ def bulk_dir():
     return scryfall.CACHE_DIR / "bulk"
 
 
+_PRINTINGS_SCHEMA = """
+CREATE TABLE printings (n INTEGER PRIMARY KEY, id BLOB NOT NULL, set_code TEXT, number TEXT,
+                        nonfoil INTEGER, foil INTEGER, etched INTEGER);  -- cents
+CREATE TABLE names (norm TEXT NOT NULL, face INTEGER NOT NULL, n INTEGER NOT NULL);  -- paper only
+CREATE TABLE meta (updated_at TEXT);
+"""
+FINISH_PRICES = {"nonfoil": "usd", "foil": "usd_foil", "etched": "usd_etched"}
+
+
+def _fresh(path) -> bool:
+    return path.exists() and time.time() - path.stat().st_mtime < PRICES_MAX_AGE
+
+
 def _build_price_index(client: httpx.Client, path) -> dict:
+    """Download the daily file once and boil it down to prices.json (`path`)
+    and printings.db beside it, a line at a time: the printings go straight
+    to disk, so memory stays the size of the name table."""
     meta = scryfall._send(client, "GET", "https://api.scryfall.com/bulk-data/default-cards")
     meta.raise_for_status()
     info = meta.json()
     url = info["jsonl_download_uri"]  # on data.scryfall.io: no rate limit
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.parent / "default-cards.jsonl.gz.part"
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:  # its own, so two runs can't collide
+        return _download_and_reduce(client, url, info, path, Path(tmp))
+
+
+def _download_and_reduce(client: httpx.Client, url: str, info: dict, path, tmp_dir) -> dict:
+    tmp = tmp_dir / "default-cards.jsonl.gz"
     size = info.get("compressed_size", 0) // 1_000_000
     print(f"Downloading Scryfall's daily card data ({size} MB) for prices...", file=sys.stderr)
     with client.stream("GET", url, timeout=300) as resp:
@@ -104,27 +131,73 @@ def _build_price_index(client: httpx.Client, path) -> dict:
                 f.write(chunk)
     names: dict[str, float] = {}
     faces: dict[str, float] = {}
-    with gzip.open(tmp, "rt", encoding="utf-8") as f:
+    with (contextlib.closing(sqlite3.connect(tmp_dir / "printings.db")) as db,
+          gzip.open(tmp, "rt", encoding="utf-8") as f):
+        db.executescript("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF;" + _PRINTINGS_SCHEMA)
         for line in f:
             line = line.strip().rstrip(",")
             if not line.startswith("{"):
                 continue
             card = json.loads(line)
-            usd = (card.get("prices") or {}).get("usd")
-            if not usd or not _paper_printing(card):
-                continue
-            usd = float(usd)
+            paper = _paper_printing(card)
             name = scryfall._normalize(card["name"])
+            face_names = {scryfall._normalize(face["name"]) for face in card.get("card_faces") or []}
+            prices = card.get("prices") or {}
+            if card.get("id"):
+                cents = [parse_cents(prices[k]) if prices.get(k) else None for k in FINISH_PRICES.values()]
+                n = db.execute(
+                    "INSERT INTO printings (id, set_code, number, nonfoil, foil, etched)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (uuid.UUID(card["id"]).bytes, card.get("set"), card.get("collector_number"), *cents),
+                ).lastrowid
+                if paper:
+                    db.executemany("INSERT INTO names VALUES (?, ?, ?)",
+                                   [(name, 0, n), *((face, 1, n) for face in face_names)])
+            if not prices.get("usd") or not paper:
+                continue
+            usd = float(prices["usd"])
             names[name] = min(usd, names.get(name, usd))
-            for face in card.get("card_faces") or []:
-                fname = scryfall._normalize(face["name"])
+            for fname in face_names:
                 faces[fname] = min(usd, faces.get(fname, usd))
-    tmp.unlink()
+        db.execute("CREATE INDEX printings_id ON printings (id)")
+        db.execute("CREATE INDEX names_norm ON names (norm, face)")
+        db.execute("INSERT INTO meta VALUES (?)", (info.get("updated_at"),))
+        db.commit()
     index = {"updated_at": info.get("updated_at"), "names": names, "faces": faces}
-    part = path.with_suffix(".part")
+    part = tmp_dir / "prices.json"
     part.write_text(json.dumps(index))
+    os.replace(tmp_dir / "printings.db", path.with_name("printings.db"))
     os.replace(part, path)
     return index
+
+
+def printings_db(client: httpx.Client) -> sqlite3.Connection:
+    """The daily file's prices per printing and finish, for printing_cents and
+    cheapest_printing. The caller closes it. Raises httpx.HTTPError, OSError
+    or ValueError when the file can't be had: there is no card-by-card
+    fallback, which for a collection would be hundreds of searches."""
+    path = bulk_dir() / "printings.db"
+    if not _fresh(path):
+        _build_price_index(client, bulk_dir() / "prices.json")
+    db = sqlite3.connect(path)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def printing_cents(db: sqlite3.Connection, scryfall_id: str, finish: str) -> int | None:
+    """That printing's price in that finish; None when Scryfall has none."""
+    row = db.execute("SELECT * FROM printings WHERE id = ?", (uuid.UUID(scryfall_id).bytes,)).fetchone()
+    return row[finish] if row else None
+
+
+def cheapest_printing(db: sqlite3.Connection, name: str, finish: str) -> sqlite3.Row | None:
+    """The cheapest paper printing in one finish, by full name, or by face
+    name only when no card has that full name (see cheapest_usd)."""
+    norm = scryfall._normalize(name)
+    return db.execute(
+        f"SELECT printings.*, {finish} AS cents FROM names JOIN printings USING (n)"
+        f" WHERE norm = ? AND face = (SELECT MIN(face) FROM names WHERE norm = ?) AND {finish} IS NOT NULL"
+        f" ORDER BY {finish}, n LIMIT 1", (norm, norm)).fetchone()
 
 
 def price_index(client: httpx.Client) -> dict:
@@ -135,11 +208,8 @@ def price_index(client: httpx.Client) -> dict:
     if _prices is None:
         path = bulk_dir() / "prices.json"
         try:
-            if path.exists() and time.time() - path.stat().st_mtime < PRICES_MAX_AGE:
-                _prices = json.loads(path.read_text())
-            else:
-                _prices = _build_price_index(client, path)
-        except (httpx.HTTPError, OSError, ValueError) as exc:
+            _prices = json.loads(path.read_text()) if _fresh(path) else _build_price_index(client, path)
+        except (httpx.HTTPError, OSError, ValueError, sqlite3.Error) as exc:
             print(f"Couldn't get Scryfall's bulk prices ({exc}); searching card by card.", file=sys.stderr)
             _prices = {"names": {}, "faces": {}}
     return _prices

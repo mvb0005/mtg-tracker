@@ -33,7 +33,7 @@ Never put these on a command line, print them, or paste them into chat.
 - It never reads, commits or changes the `.env` or the Scryfall cache. Without git it replaces only unedited files and lists the rest.
 - A copy too old to have `update.py`: download `/api/v1/skill.zip` with the token's two headers, unpack it somewhere else, and run that copy's `scripts/update.py --apply --dir PATH_TO_THE_OLD_COPY`.
 
-**Output.** Every script prints text for reading. `decks.py`, `analyze.py`, `check_list.py`, `search.py`, `prices.py`, `who_owns.py` and `tags.py` also take `--json` for one JSON document instead, when you want to pick fields out. Scripts that read a list or names take `-` for stdin, so they pipe: `decks.py 11 --export decklist | check_list.py -`.
+**Output.** Every script prints text for reading. `decks.py`, `analyze.py`, `check_list.py`, `search.py`, `prices.py`, `value.py`, `who_owns.py` and `tags.py` also take `--json` for one JSON document instead, when you want to pick fields out. Scripts that read a list or names take `-` for stdin, so they pipe: `decks.py 11 --export decklist | check_list.py -`.
 
 **Who you act for.** A token from someone's profile page acts for that person only. Their decks and collection are theirs to change. Friends' decks and copies are read-only views, as they are on the site, and anything aimed at someone else is refused (403).
 
@@ -141,7 +141,26 @@ Run `scripts/check_list.py` on any candidate list. It checks the count, singleto
 - **Costs and prices of owned cards.** Each owned copy (lot) can have a cost basis (`cost_cents`, what it cost) and a recorded price (`price_cents`, what it sold for, with `price_as_of`, the day it was seen, and `price_source`). `GET /api/v1/decks/<id>` and `GET /api/v1/collection` give them per lot, with `gain_cents` and a `value` total, on the user's own cards only. The deck page and `/values` show them.
   - **The site never looks a price up.** You or the user find it, and you record it with its real date and source. Only do this when the user asks for it.
   - `POST /api/v1/lots/prices` with `{as_of, source, updates: [{lot_id, price_cents}]}` records many (a row may carry its own `as_of` and `source`). Always send `as_of`, the day in the user's time zone: the default is the server's day, which is UTC. `source` defaults to "Card Kingdom".
-  - **Name the source truthfully.** `prices.py` gives Scryfall's USD, which is TCGplayer's market price for the cheapest printing: send `source: "TCGplayer"`, never "Card Kingdom". A Card Kingdom price comes from the user, or from a cart or order they paste. Don't scrape the store's site: its terms forbid it.
+  - **Recording prices efficiently: `scripts/value.py`.** One command prices every owned copy by its own printing and finish. Never loop lot by lot, and never call Scryfall per card.
+
+    ```
+    python3 scripts/value.py DECK_ID                 # look first: writes nothing
+    python3 scripts/value.py DECK_ID --record        # one dry run, then one bulk write
+    python3 scripts/value.py --collection --record   # everything the user owns
+    ```
+    - Prices come from Scryfall's daily file, downloaded at most once a day and shared with `prices.py`. They are TCGplayer market prices, and the script records them as `TCGplayer`, as of today on this machine (`--as-of` for another day).
+    - A copy with no printing chosen gets the cheapest paper printing in its finish, marked `cheapest`: tell the user it may be low. `NO PRICE` means Scryfall has none for that printing and finish. Leave it, and don't borrow another finish's.
+    - A price from another source stays unless `--replace-other-sources` (a pasted Card Kingdom list doesn't replace TCGplayer prices either): ask first. Unchanged prices are skipped and keep their old date; `--redate` confirms them as of today.
+    - `prices.py` is for cards to buy: the cheapest nonfoil printing by name. Don't record its numbers on owned copies.
+  - **Card Kingdom prices come only from the user:** a cart, an order or a list they paste. Don't scrape the store's site or use its price-list API: its terms forbid extraction tools. Turn what they pasted into lines of `name[, set/number][, finish], price` (the price of one copy, no quantities) and record them together:
+
+    ```
+    python3 scripts/value.py DECK_ID --from FILE --source "Card Kingdom" --as-of 2026-12-22 --record
+    ```
+    - `--from -` reads stdin, and `--collection` matches against everything they own. For example: `Sai, Master Thopterist, m19/69, foil, 4.99`.
+    - `--as-of` is the day the user saw the prices. Ask if they didn't say.
+    - Lines that fit no copy, or could mean several printings or finishes, are listed, and then nothing is recorded. Fix them, or pass `--skip-unmatched` to record the rest.
+  - **Name the source truthfully**, always: where the number really came from.
   - A price is for that lot's printing and finish (a lot with no printing chosen: the card in its finish). Choosing another printing or finish clears it. Don't put a nonfoil price on a foil.
   - `POST /api/v1/lots/costs` with `{updates: [{lot_id, cost_cents}]}` sets cost bases. `PATCH /api/v1/lots/<lot_id>` with `{cost_cents?, price_cents?, price_as_of?, price_source?}` changes one lot. `null` clears a number; `0` is a real one (a gift).
   - `POST /api/v1/lots/costs/from-prices` with exactly one of `{deck_id}`, `{import_id}`, `{purchase_id}` makes the recorded prices the cost basis. It fills only cards without one, unless `overwrite: true`: that replaces what the user really paid, so ask first.
@@ -202,6 +221,7 @@ Keep the notes short and current. Edit stale lines rather than appending forever
 - `scripts/check_list.py LIST | - [--commander NAME] [--json]`: count, singleton rule, color identity, legality, slot counts, curve and pips. LIST is a file of decklist text (`Commander` and `Deck` sections, `N Name` lines), or `-` for stdin.
 - `scripts/tags.py DECK_ID [FILE.json | - | --from-check] [--plan] [--json]`: list a deck's card tags, or set them from a file or from `check_list.py`'s slots (dry run printed first).
 - `scripts/prices.py [--cap 5] [--json] NAME... | -`: cheapest paper USD per card (from Scryfall's daily bulk file, cached for a day in `.scryfall_cache/bulk/`), the total, and anything over the cap.
+- `scripts/value.py (DECK_ID | --collection) [--record] [--from FILE|- --source NAME --as-of DATE] [--skip-unmatched] [--replace-other-sources] [--redate] [--json]`: prices for the user's own copies by printing and finish, from the daily file or a pasted list, next to cost basis and the recorded price. Writes only with `--record`, in one bulk call.
 - `scripts/who_owns.py [--json] NAME... | -`: every owner's copies of each card, and where they are.
 - `scripts/suggest.py DECK_ID FILE.json [--dry-run] [--no-prices] | DECK_ID --list`: post a themed batch of suggestions (prices looked up), or list them with their state and votes.
 - `scripts/apply_list.py DECK_ID (--target LIST | --pairs JSON) [--plan] [--note TEXT]`: diff, dry run (printed), then apply as one version with `expect_version`, and verify.
