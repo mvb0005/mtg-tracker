@@ -146,6 +146,11 @@ test('a crooked, tilted card is named from its outline, then followed without as
     still: ({ hits }) => hits[0].distance < 100,
   });
   assert.deepEqual([again.how, judge(again).matches[0].name], ['last', 'Card 6']);
+  const gone = await find(photograph(CARDS[3], quad, 480, 640), 480, 640, {
+    last: one, glance: true, guide: GUIDE, outlines: nobody, lookup: nobody, enough,
+    still: ({ hits }) => hits[0].row === one.hits[0].row && hits[0].distance < 100,
+  });
+  assert.deepEqual([gone.how, judge(gone).sure, gone.shape], ['gone', false, null]);
 });
 
 test('the next card on a pile is found where the one before was, without an outline', async () => {

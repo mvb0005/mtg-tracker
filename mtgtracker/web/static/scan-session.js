@@ -2,7 +2,7 @@
 // the browser's storage so that a reload loses nothing. Tested by tests/js/scan-session.test.mjs.
 
 const AGREE = 2; // frames in a row that must name a card before it counts
-const AWAY = 2; // frames in a row without the card before the same name can count again
+export const AWAY_MS = 350; // how long a card must be out of sight before the same name can count again
 const SHAPE = 1.2; // an outline's score from which it is taken for a card: 93% of cards have it
 const STUCK_MS = 1500; // how long a card must lie still, unrecognised, to be a failure
 
@@ -18,12 +18,12 @@ export function sameplace(a, b) {
 //   printing  the id of its printing, if that is sure too
 //   there     the card that counted last can still be made out where it was, though perhaps not surely (glare)
 //   shape     the likeliest outline ({quad, score}) if the frame isn't sure, or null
-//   now       ms
+//   now       when the frame was taken, in ms
 // and gives {type: 'add', printing}, {type: 'fail'} or null. A hand laying a second copy on the first covers it, and so
 // it counts again.
 export function watcher() {
   let current = null; // the card that counted last, until it leaves
-  let away = 0;
+  let away = null; // since when it has been out of sight
   let candidate = null; // {card, printing, frames}
   let stuck = null; // {quad, since, told}
 
@@ -34,19 +34,19 @@ export function watcher() {
       current = null;
       candidate = null;
       stuck = null;
-      away = 0;
+      away = null;
     },
     // Take `card` as counted, when it was added by hand.
     took(card) {
       current = card;
       candidate = null;
-      away = 0;
+      away = null;
     },
     step({ card, printing = null, there = false, shape = null, now }) {
       if (card) {
         stuck = null;
         if (card === current) {
-          away = 0;
+          away = null;
           candidate = null;
           return null;
         }
@@ -59,16 +59,17 @@ export function watcher() {
         const event = { type: 'add', printing: candidate.printing };
         current = card;
         candidate = null;
-        away = 0;
+        away = null;
         return event;
       }
       candidate = null;
       if (there) {
-        away = 0;
+        away = null;
         stuck = null;
         return null;
       }
-      if (++away >= AWAY) current = null;
+      away ??= now;
+      if (now - away >= AWAY_MS) current = null;
       if (!shape || shape.score < SHAPE) {
         stuck = null;
         return null;

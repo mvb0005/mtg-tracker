@@ -3,7 +3,7 @@
 // from Scryfall by card id, like the rest of the site's.
 const root = document.getElementById('scan');
 const load = (name) => import(root.dataset[name]);
-const [core, camera, { outlines }, { session, watcher }, { signals }, api] = await Promise.all(
+const [core, camera, { outlines }, { AWAY_MS, session, watcher }, { signals }, api] = await Promise.all(
   ['core', 'camera', 'outline', 'session', 'signal', 'api'].map(load));
 const $ = (name) => root.querySelector(`[data-${name}]`);
 const video = root.querySelector('video');
@@ -27,6 +27,7 @@ const wanted = camera.remembered(localStorage);
 let running = false;
 let details = false;
 let last = null; // the last sure answer, until that card leaves: {quad, known, card, name}
+let gone = null; // since when that card is out of sight
 let spot = null; // where that was, which is where the next card on a pile will be
 
 const el = (tag, text, props = {}) => Object.assign(document.createElement(tag), { textContent: text ?? '' }, props);
@@ -56,6 +57,9 @@ async function look() {
     [guided.x, guided.y, guided.x + guided.width, guided.y + guided.height].map((v) => v * scale);
   const found = await core.find(data, width, height, {
     last,
+    // A search takes a slow phone a second or two, in which a hand can lay a second copy unseen. So only glance until
+    // the card has been gone for as long as counts.
+    glance: gone === null || started - gone < AWAY_MS,
     spot,
     guide: [[left, top], [right, top], [right, bottom], [left, bottom]],
     outlines,
@@ -64,18 +68,19 @@ async function look() {
     still: ({ hits, known }) => known.cards[hits[0].row].card === last.card && hits[0].distance <= core.GUESS,
     enough: (one) => core.judge(one).sure,
   });
-  return { ...found, ...core.judge(found), data, width, height, ms: performance.now() - started };
+  return { ...found, ...core.judge(found), data, width, height, started, ms: performance.now() - started };
 }
 
 function react(result) {
-  const { matches, sure, printing, how, shape, quad, known } = result;
+  const { matches, sure, printing, how, shape, quad, known, started } = result;
   const [first] = matches;
+  gone = how === 'gone' ? gone ?? started : null;
   if (sure) {
     last = { quad, known, card: first.card, name: first.name };
     spot = quad;
   }
   const event = watch.step({
-    card: sure ? first.card : null, printing: printing?.id ?? null, there: how === 'last', shape, now: performance.now(),
+    card: sure ? first.card : null, printing: printing?.id ?? null, there: how === 'last', shape, now: started,
   });
   if (event?.type === 'add') add(first, first.printings.find((p) => p.id === event.printing));
   if (event?.type === 'fail') tell('fail');
@@ -125,7 +130,7 @@ function show({ quad, sure, matches, width, how, ...rest }) {
   const [first] = matches;
   const marked = quad && first.distance <= core.GUESS ? quad : [];
   outline.setAttribute('points', marked.map(([x, y]) => `${x * shrink},${y * shrink}`).join(' '));
-  outline.classList.toggle('sure', sure);
+  outline.classList.toggle('sure', sure || how === 'last');
   const there = sure ? first.name : how === 'last' && last?.name;
   $('name').textContent = there && watch.current ? `${list.size}. ${there}` : '';
   status.textContent = there ? '' : 'Keep the whole card in the picture, the right way up.';
@@ -150,7 +155,7 @@ function showDetails({ matches, sure, printing, quad, how, data, width, height, 
   const percent = (share) => `${(share * 100).toFixed(0)}%`;
   const [nearest, next] = first.printings;
   $('numbers').textContent = [
-    `${sure ? 'SURE' : 'NOT SURE'}, printing ${printing ? 'sure' : 'not sure'}`,
+    `${sure ? 'SURE' : how === 'last' ? 'STILL THERE' : 'NOT SURE'}, printing ${printing ? 'sure' : 'not sure'}`,
     `Best:  ${first.distance} of 768 bits differ, ${first.name}`,
     second ? `Next:  ${second.distance - first.distance} bits behind, ${second.name}` : 'Next:  none',
     `Print: ${label(nearest)}, ${next ? `${label(next)} is ${next.distance - nearest.distance} bits behind` : 'no other'}`,
@@ -171,7 +176,7 @@ async function loop() {
         const result = await look();
         if (!running || mine !== loops) return;
         react(result);
-        show(result);
+        if (result.how !== 'gone') show(result);
       } catch (error) {
         status.textContent = `${error.message} Trying again…`;
         rest = RETRY_MS;

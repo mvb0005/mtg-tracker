@@ -195,9 +195,10 @@ export function identify(rgba, prints) {
       }
     }
   }
-  const hits = nearest.map((d, row) => ({ row, distance: d })).sort((a, b) => a.distance - b.distance);
-  return { hits, place };
+  return { hits: ranked(nearest), place };
 }
+
+const ranked = (distances) => distances.map((d, row) => ({ row, distance: d })).sort((a, b) => a.distance - b.distance);
 
 // `quad` once `identify` has found the card at `place` in the straightened picture of it.
 export function adjusted(quad, place) {
@@ -248,16 +249,21 @@ export function unpack({ rows, whole }) {
 
 // The card in the picture (RGBA bytes): {hits, quad, known, how}, where `hits` are rows of `known` (as `unpack` gives
 // it), empty if nothing in the picture is like a card in the table. It looks first where the last card was (`last`, an
-// earlier answer), which needs no lookup: `still` says whether that answer will do. Else it looks up the outlines
-// found, the `spot` where the card before was (the next one on a pile has the same place, and often no outline of its
-// own) and the `guide`, and looks closely at the two likeliest, stopping at the first that `enough` accepts. `shape` is
-// then the likeliest outline ({quad, score}), if there was one.
-export async function find(rgba, width, height, { last, spot, guide, outlines, lookup, still, enough }) {
+// earlier answer), which needs no lookup: quickly first, since most frames show a card lying still, then closely. `still`
+// says whether an answer will do. With `glance` the quick look is all there is: the answer is then 'gone' (`how`).
+// Else it looks up the outlines found, the `spot` where the card before was (the next one on a pile has the same place,
+// and often no outline of its own) and the `guide`, and looks closely at the two likeliest, stopping at the first that
+// `enough` accepts. `shape` is then the likeliest outline ({quad, score}), if there was one.
+export async function find(rgba, width, height, { last, glance = false, spot, guide, outlines, lookup, still, enough }) {
   const closely = (quad, known, how) => {
     const { hits, place } = identify(straighten(rgba, width, height, quad), known.prints);
     return { hits, quad: adjusted(quad, place), known, how };
   };
   if (last) {
+    const print = quickPrint(rgba, width, height, last.quad);
+    const quick = { hits: ranked(last.known.cards.map((_, row) => distance(print, 0, last.known.prints, row * WORDS))) };
+    if (still({ ...quick, known: last.known })) return { ...quick, quad: last.quad, known: last.known, how: 'last' };
+    if (glance) return { hits: [], quad: null, known: last.known, how: 'gone', shape: null };
     const one = closely(last.quad, last.known, 'last');
     if (still(one)) return one;
   }

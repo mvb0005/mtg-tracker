@@ -35,8 +35,9 @@ test('a different card counts at once, and the first again after it', () => {
 });
 
 test('a second copy counts when the hand laying it has covered the first', () => {
-  assert.deepEqual(play('AAA..AAA'), ['add@1', 'add@6']);
-  assert.deepEqual(play('AAA##AAA'), ['add@1', 'add@6']);
+  assert.deepEqual(play('AAA...AAA'), ['add@1', 'add@7']);
+  assert.deepEqual(play('AAA###AAA'), ['add@1', 'add@7']);
+  assert.deepEqual(play('AAA..AAA'), ['add@1']); // 200 ms: a hand sweeping past
 });
 
 test('a card it cannot name fails once, after lying still', () => {
