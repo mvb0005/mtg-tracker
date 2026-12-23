@@ -48,7 +48,7 @@ async function load() {
   const built = info.built ? `, built ${info.built}` : '';
   $('gallery-info').textContent = `Knows ${known} cards (${cards.length} pictures): `
     + `${info.name ?? `the sets ${info.sets.join(', ').toUpperCase()} only`}${built}.`;
-  return { cards, prints: new Uint32Array(prints), quad: null };
+  return { cards, prints: new Uint32Array(prints), quad: null, thorough: false };
 }
 
 // One frame: the part of the video that shows, searched for a card. `guided` is the guide in the view's pixels.
@@ -70,9 +70,11 @@ function look(guided) {
     guide: [[left, top], [right, top], [right, bottom], [left, bottom]],
     outlines,
     enough: (one) => judge(one).sure,
+    thorough: scanner.thorough,
   });
   const result = { ...found, ...judge(found), data, width, height };
   scanner.quad = result.sure ? result.quad : null;
+  scanner.thorough = !result.sure && !scanner.thorough; // every other frame until it's sure
   return { ...result, ms: performance.now() - started };
 }
 

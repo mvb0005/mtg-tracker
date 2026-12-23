@@ -245,7 +245,6 @@ export function adjusted(quad, place) {
 // can't be told from a dark table: today's, whose border is deeper at the bottom, or the older even one.
 const PARTS = [[0, 0, 1, 1], [-0.024, -0.017, 1.024, 1.017], [0.04, 0.03, 0.96, 0.925], [0.045, 0.033, 0.955, 0.967]];
 const PROMISING = 60; // green bits (of 255) that differ: near enough to look properly at once
-const TRIES = 3; // looked at properly when none was promising
 
 // The nearest a row of the gallery comes to the card in `quad`, by a quick look: green only, two points a cell.
 function glance(rgba, width, height, quad, gallery) {
@@ -295,14 +294,16 @@ export function identifyOutlines(rgba, width, height, quads, gallery, enough) {
     if (best.near > PROMISING) rest.push(best);
     else if (look(best)) return result;
   }
-  for (const guess of rest.sort((a, b) => a.near - b.near).slice(0, TRIES)) if (look(guess)) return result;
+  // None was promising: the best of them, though it's seldom a card. Looking at three costs a third of a second.
+  if (rest.length) look(rest.reduce((a, b) => (b.near < a.near ? b : a)));
   return result;
 }
 
 // The card in the picture (RGBA bytes): its hits, its quad and `how` it was found. It looks where the last card was
 // (`last`, a quad or null), then for outlines (`outlines`, scan-outline.js's), then in the `guide` (a quad), and stops
-// at the first that `enough` accepts, else gives the nearest.
-export function find(rgba, width, height, { gallery, last, guide, outlines, enough }) {
+// at the first that `enough` accepts, else gives the nearest. The guide is slow and seldom needed, so once something
+// was found it is only tried if `thorough`.
+export function find(rgba, width, height, { gallery, last, guide, outlines, enough, thorough = true }) {
   const tries = [
     ['last', () => {
       if (!last) return null;
@@ -320,6 +321,7 @@ export function find(rgba, width, height, { gallery, last, guide, outlines, enou
   ];
   let best = null;
   for (const [how, look] of tries) {
+    if (how === 'guide' && best && !thorough) break;
     const one = look();
     if (!one) continue;
     if (enough(one)) return { ...one, how };

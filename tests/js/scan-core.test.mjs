@@ -122,6 +122,10 @@ test('a crooked, tilted card is named from its outline, then from where it last 
   const straight = photograph(cards[6], guide, 480, 640);
   const one = find(straight, 480, 640, { gallery, last: null, guide, outlines: () => [], enough });
   assert.deepEqual([one.how, one.hits[0].row], ['guide', 6]);
+  const hurried = find(straight, 480, 640, {
+    gallery, last: null, guide, outlines: () => [{ quad: wrong }], enough, thorough: false,
+  });
+  assert.equal(hurried.how, 'outline'); // the guide waits for the next frame
 });
 
 test('a card is found where it lies, among others, and the place carries to the next', () => {
