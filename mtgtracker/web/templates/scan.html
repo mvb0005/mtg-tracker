@@ -5,6 +5,7 @@
 <p class="subtle">Prototype. The camera picture is read on this device and never sent anywhere. Nothing is added to your collection.</p>
 {# Root-relative on purpose: behind an HTTPS tunnel url_for would give http:// addresses, which the browser blocks. #}
 <div id="scan" data-core="/static/scan-core.js?v={{ static_version('scan-core.js') }}"
+  data-camera="/static/scan-camera.js?v={{ static_version('scan-camera.js') }}"
   data-gallery="{% if own_gallery %}/dev/scan/gallery{% else %}/static/scan-sample{% endif %}">
   <div class="scan-view">
     <video playsinline muted></video>
@@ -14,7 +15,10 @@
   <p class="actions">
     <button type="button" class="primary" data-start>Start the camera</button>
     <button type="button" data-pause hidden>Pause</button>
+    <button type="button" data-flash hidden>Flash: on</button>
+    <span class="scan-zoom" role="group" aria-label="Zoom" data-zoom hidden></span>
   </p>
+  <p class="subtle" data-gallery-info></p>
   <p class="subtle" role="status" data-status>Fill the frame with one card, the right way up.</p>
   <ol class="scan-results" data-results></ol>
   <div data-tally hidden>
@@ -38,6 +42,8 @@
   .scan-results { padding: 0; list-style: none; display: grid; gap: 12px; max-width: 520px; }
   .scan-results li { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 12px; }
   .scan-results img { width: 88px; aspect-ratio: 63 / 88; }
+  .scan-zoom:not([hidden]) { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+  #scan [aria-pressed=true] { outline: 2px solid currentColor; }
   #scan pre { white-space: pre-wrap; }
 </style>
 <script type="module" src="/static/scan.js?v={{ static_version('scan.js') }}"></script>

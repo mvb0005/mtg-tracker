@@ -3,6 +3,7 @@
 // matches' pictures come from Scryfall by card id, like the rest of the site's.
 const root = document.getElementById('scan');
 const core = await import(root.dataset.core);
+const camera = await import(root.dataset.camera);
 const $ = (name) => root.querySelector(`[data-${name}]`);
 const video = root.querySelector('video');
 const view = root.querySelector('.scan-view');
@@ -23,6 +24,7 @@ context.imageSmoothingQuality = 'high';
 let scanner = null;
 let running = false;
 let last = null;
+const wanted = camera.remembered(localStorage);
 const times = [];
 const tally = { exact: 0, card: 0, top3: 0, wrong: 0 };
 const misses = [];
@@ -37,7 +39,14 @@ async function load() {
     get(`${root.dataset.gallery}.json`).then((r) => r.json()),
     get(`${root.dataset.gallery}.bin`).then((r) => r.arrayBuffer()),
   ]);
+  if (prints.byteLength !== info.cards.length * core.WORDS * 4) {
+    throw new Error('The two gallery files are from different builds. Reload the page.');
+  }
   const cards = info.cards.map(([id, face, name, set, number, oracle]) => ({ id, face, name, set, number, oracle }));
+  const known = new Set(cards.map((card) => card.oracle)).size;
+  const built = info.built ? `, built ${info.built}` : '';
+  $('gallery-info').textContent = `Knows ${known} cards (${cards.length} pictures): `
+    + `${info.name ?? `the sets ${info.sets.join(', ').toUpperCase()} only`}${built}.`;
   return { cards, prints: new Uint32Array(prints), place: null };
 }
 
@@ -85,7 +94,7 @@ function show({ matches, sure, ms }) {
   const typical = [...times].sort((a, b) => a - b)[times.length >> 1];
   status.textContent = `${sure ? 'Best match first.' : 'Not sure: straighten the card or cut the glare.'} `
     + `${ms.toFixed(0)} ms this frame, ${typical.toFixed(0)} typical, `
-    + `${scanner.cards.length} pictures known, camera ${video.videoWidth}x${video.videoHeight}.`;
+    + `camera ${video.videoWidth}x${video.videoHeight}.`;
   const key = JSON.stringify(matches.map((m) => m.printings[0].id));
   if (key === last?.key) {
     last.matches = matches;
@@ -114,6 +123,33 @@ async function loop() {
   }
 }
 
+// Asks the camera for the flash and zoom wanted, and shows the controls it has.
+async function setUpCamera() {
+  const [track] = video.srcObject?.getVideoTracks() ?? [];
+  if (!track) return;
+  const steps = camera.zoomSteps(track.getCapabilities?.());
+  const set = await camera.apply(track, wanted);
+  $('flash').hidden = set?.torch === undefined;
+  $('flash').textContent = `Flash: ${wanted.torch ? 'on' : 'off'}`;
+  $('zoom').hidden = set?.zoom === undefined;
+  $('zoom').replaceChildren(...steps.map((step) => {
+    const button = el('button', `${step}x`);
+    button.type = 'button';
+    button.setAttribute('aria-pressed', step === set?.zoom);
+    button.addEventListener('click', () => {
+      wanted.zoom = step;
+      changeCamera();
+    });
+    return button;
+  }));
+  if (scanner) scanner.place = null; // the card has moved in the picture
+}
+
+function changeCamera() {
+  camera.remember(localStorage, wanted);
+  return setUpCamera();
+}
+
 async function start() {
   $('start').disabled = true;
   try {
@@ -121,15 +157,21 @@ async function start() {
     status.textContent = 'Asking for the camera…';
     video.srcObject = await navigator.mediaDevices.getUserMedia({
       audio: false,
-      // resizeMode none: a size the camera really has, never a crop of one.
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, resizeMode: 'none' },
+      // resizeMode none: a size the camera really has, never a crop of one. zoom: Chrome hides the camera's zoom
+      // from a page that didn't ask for it here.
+      video: {
+        facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 },
+        resizeMode: 'none', zoom: true,
+      },
     });
     await video.play();
+    await setUpCamera();
+    setTimeout(setUpCamera, 1000); // some cameras report their flash and zoom only once they have run a moment
     guide.hidden = false;
     placeGuide();
     if (!scanner) {
       status.textContent = 'Loading the scanner…';
-      scanner = await load();
+      scanner = await loading.catch(() => load()); // a second try, if the first failed
     }
     running = true;
     $('start').hidden = true;
@@ -148,6 +190,14 @@ function fail(error) {
 }
 
 $('start').addEventListener('click', start);
+$('flash').addEventListener('click', () => {
+  wanted.torch = !wanted.torch;
+  changeCamera();
+});
+// Phones put the flash out when the page is hidden.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) setUpCamera();
+});
 $('pause').addEventListener('click', () => {
   running = !running;
   $('pause').textContent = running ? 'Pause' : 'Resume';
@@ -169,3 +219,6 @@ for (const button of root.querySelectorAll('[data-mark]')) {
   });
 }
 addEventListener('pagehide', () => video.srcObject?.getTracks().forEach((track) => track.stop()));
+
+const loading = load();
+loading.catch((error) => { $('gallery-info').textContent = error.message; });
