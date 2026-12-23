@@ -2,7 +2,8 @@
 
 Personal Magic: The Gathering collection and spending tracker. Local-first,
 single-user SQLite database — the source of truth for money and ownership,
-not a deckbuilder (that's Moxfield/Archidekt) or a scanner (that's ManaBox).
+not a full deckbuilder (that's Moxfield/Archidekt). Its card scanner (`/scan`)
+names cards with a phone's camera, without sending the picture anywhere.
 
 ## Setup
 
