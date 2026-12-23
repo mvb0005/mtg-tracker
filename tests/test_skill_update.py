@@ -324,7 +324,10 @@ def test_a_copy_inside_someone_elses_repository_is_not_committed_to(world, copy,
 def test_windows_line_endings_are_not_edits(world, copy, monkeypatch, capsys):
     _use(world)
     site = (copy / "scripts" / "decks.py").read_bytes()
-    assert b"\r\n" not in skillpack.build()  # the site's skill has Unix line endings, from any checkout
+    # The site's skill has Unix line endings, from any checkout. (Read the files: compressed bytes can
+    # hold a CRLF by chance.)
+    zipped = zipfile.ZipFile(io.BytesIO(skillpack.build()))
+    assert [name for name in zipped.namelist() if b"\r\n" in zipped.read(name)] == []
     for name in ("decks.py", "cards.py"):
         path = copy / "scripts" / name
         path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
