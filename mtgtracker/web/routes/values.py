@@ -85,6 +85,7 @@ def values_save(
     ids = sorted({form_int(key.split("|", 1)[1]) or 0 for key in form if key.startswith(("cost|", "price|"))})
     for lot_id in ids:
         require_own_lot(conn, lot_id, user)
+    stored = values.of_owner(conn, user.id)
     try:
         costs, prices = [], []
         for lot_id in ids:
@@ -95,8 +96,12 @@ def values_save(
                 changed = new != service.parse_amount(form.get(f"{name}_was|{lot_id}", ""), what)
                 if name == "cost" and changed:
                     costs.append((lot_id, new))
-                elif name == "price" and (changed or (new is not None and form.get("redate"))):
+                elif name == "price" and changed:
                     prices.append({"lot_id": lot_id, "price_cents": new})
+                elif name == "price" and form.get("redate") and stored[lot_id].price_cents is not None:
+                    # Only the day is new: the amount and source stay what is recorded now.
+                    prices.append({"lot_id": lot_id, "price_cents": stored[lot_id].price_cents,
+                                   "source": stored[lot_id].price_source})
         notice = service.set_values(conn, costs=costs, prices=prices, as_of=form.get("as_of"),
                                     source=form.get("source")) if costs or prices else "Nothing changed."
     except ServiceError as exc:  # keep what was typed

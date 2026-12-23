@@ -453,9 +453,13 @@ def test_values_page_saves_only_what_changed(world):
     assert money(world, b) == (300, 600, TODAY, "Card Kingdom")
     assert money(world, c) == (None, 450, "2026-12-01", "Mox")
     form = {**_form(client.get(f"/values?in={within}")), "redate": "1", "as_of": "2026-12-02"}
+    run(world, "UPDATE lots SET price_cents = 777 WHERE id = ?", b)  # changed elsewhere meanwhile
+    run(world, "UPDATE lots SET price_cents = NULL, price_as_of = NULL, price_source = NULL WHERE id = ?", a)
     client.post("/values", data=form)
-    assert [money(world, i)[2] for i in (a, b, c)] == ["2026-12-02"] * 3
-    assert money(world, a)[0] == 222
+    # A new day only: each keeps its own amount and source, and a price cleared meanwhile stays cleared.
+    assert money(world, a) == (222, None, None, None)
+    assert money(world, b)[1:] == (777, "2026-12-02", "Card Kingdom")
+    assert money(world, c)[1:] == (450, "2026-12-02", "Mox")
     form = _form(client.get(f"/values?in={within}"))
     assert "Nothing changed." in text_of(client.post("/values", data=form))
 

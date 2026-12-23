@@ -61,10 +61,19 @@
   <div class="value-save">
     <label class="field">Prices seen on <input type="date" name="as_of" value="{{ posted.get('as_of', today) }}" required></label>
     <label class="field">at <input type="text" name="source" value="{{ posted.get('source', default_source) }}" maxlength="60" required></label>
-    <label class="option"><input type="checkbox" name="redate" value="1"{% if posted.get("redate") %} checked{% endif %}> The prices I didn't change still hold on that day</label>
+    <label class="option"><input type="checkbox" name="redate" value="1"{% if posted.get("redate") %} checked{% endif %}> Prices I didn't change still hold on that day</label>
     <button type="submit" class="primary">Save</button>
   </div>
 </form>
+{% if not posted %}{# The server's day (UTC) can be ahead of yours in the evening: start from the browser's. #}
+<script>
+  {
+    const now = new Date();
+    document.querySelector(".value-save [name=as_of]").value =
+      [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+  }
+</script>
+{% endif %}
 {% if pages > 1 %}
 <p class="subtle">Page {{ page }} of {{ pages }} ({{ shown_count }} cards). Save before you turn the page.
   {% if page > 1 %}<a href="{{ href(show, page - 1) }}">Previous</a>{% endif %}

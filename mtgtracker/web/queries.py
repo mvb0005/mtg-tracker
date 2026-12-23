@@ -241,12 +241,6 @@ def get_deck(
             sections.setdefault(group["category"], []).append(group)
     order = [*tags_on_list, UNTAGGED_SECTION] if by_tag else list(cardinfo.SECTION_ORDER)
 
-    list_cost = conn.execute(
-        "SELECT COALESCE(SUM(lots.allocated_cost_cents), 0) FROM deck_cards"
-        " JOIN lots ON lots.id = deck_cards.lot_id WHERE deck_cards.deck_id = ? AND lots.owner_id = ?",
-        (deck_id, viewer_id),
-    ).fetchone()[0] if viewer_id == deck["owner_id"] else None
-
     return {
         "deck": deck,
         "groups": groups,
@@ -265,7 +259,6 @@ def get_deck(
         "equipped_count": sum(g["qty"] for g in groups if g["equipped"]),
         "elsewhere_count": sum(g["qty"] for g in owned if not g["equipped"]),
         "wanted_count": sum(g["qty"] for g in wanted),
-        "list_cost_cents": list_cost,
         # The owner's cost, recorded prices and gain over the cards they own on this list.
         "value": values.total(money[i] for g in owned for i in g["lot_ids"] if i in money)
         if viewer_id == deck["owner_id"] else None,
