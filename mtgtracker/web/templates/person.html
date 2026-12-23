@@ -20,7 +20,7 @@
 {% if imports %}
 <h3>Imported</h3>
 <ul class="import-history">
-  {% for i in imports %}<li>{{ i.card_count }} cards from {{ i.original_filename or "a file" }} ({{ i.format }}) · {{ i.imported_at[:10] }}</li>{% endfor %}
+  {% for i in imports %}<li>{{ i.card_count }} cards from {{ i.original_filename or "a file" }} ({{ i.format }}) · {{ i.imported_at[:10] }}{% if person.id == user.id %} · <a href="/values?in=import-{{ i.id }}">Costs and prices</a>{% endif %}</li>{% endfor %}
 </ul>
 {% endif %}
 {% endif %}

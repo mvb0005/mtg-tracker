@@ -2,6 +2,7 @@
 {% set active = "decks" %}
 {% block title %}{{ deck.name }}{% endblock %}
 {% import "_card_tiles.html" as cards with context %}
+{% import "_values.html" as v with context %}
 {% block body_class %}with-panel wide{% endblock %}
 {% block body_attrs %}{{ theme_attrs(identity) }}{% endblock %}
 {% block panel %}{% include "_card_panel.html" %}{% endblock %}
@@ -26,8 +27,10 @@
   {% if elsewhere_count %}<div><dt>Away</dt><dd>{{ elsewhere_count }}</dd></div>{% endif %}
   {% if to_buy %}<div><dt>To buy</dt><dd>{{ to_buy }}</dd></div>{% endif %}
   {% if borrowable_count %}<div><dt>Borrowable</dt><dd>{{ borrowable_count }}</dd></div>{% endif %}
-  {% if list_cost_cents is not none %}<div title="Sums the owned cards on this list, including ones lent to other decks, so a card on two lists counts toward both. Cards still to acquire aren't counted."><dt>Cost basis</dt><dd>{{ list_cost_cents | money }}</dd></div>{% endif %}
+  {% if value is not none %}<div title="Sums the owned cards on this list, including ones lent to other decks, so a card on two lists counts toward both. Cards still to acquire aren't counted."><dt>Cost basis</dt><dd>{{ value.cost_cents | money }}</dd></div>
+  {{ v.ledger_cells(value) }}{% endif %}
 </dl>
+{% if value is not none and value.copies %}{{ v.summary(value, "/values?in=deck-" ~ deck.id) }}{% endif %}
 
 <nav class="deck-actions" aria-label="Deck actions">
   {% if can_edit %}

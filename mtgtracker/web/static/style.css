@@ -1407,3 +1407,50 @@ pre.export-text { box-sizing: border-box; margin: 0 0 12px; white-space: pre-wra
 .suggest-cut-reason span { font-weight: 600; color: var(--text); }
 .ask-picks a.step-card, .ask-steps a.step-card { color: inherit; text-decoration: underline dotted; text-underline-offset: 2px; }
 .ask-picks a.step-card:hover, .ask-steps a.step-card:hover { color: var(--accent); }
+
+/* Costs and recorded prices: the line under a ledger, the money line of a
+   list row, and the /values form. Gains are ink, not traffic lights. */
+.value-line { margin: 8px 0 14px; font-size: 0.9rem; }
+.tag.old { background: var(--warn-bg); color: var(--warn-text); border-color: transparent; }
+.gain { color: var(--ok); }
+.loss { color: var(--away); }
+.nowrap { white-space: nowrap; }
+.deck-row-money { grid-column: 2 / -1; margin-top: -6px; font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.deck-row-money .gain { color: var(--ok); }
+.deck-row-money .loss { color: var(--away); }
+.value-filter { flex-wrap: wrap; }
+.value-filter select { flex: 0 1 260px; min-width: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; }
+.value-table td { vertical-align: top; }
+.value-table .name { white-space: normal; }
+.value-table small { display: block; color: var(--muted); font-size: 0.78rem; font-weight: 400; }
+.value-table input[type="text"] {
+  width: 6.5em;
+  padding: 5px 8px;
+  text-align: right;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.value-table input:invalid { border-color: var(--away); }
+.value-save {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+.value-save .field { width: auto; }
+@media (max-width: 600px) {
+  .value-table th, .value-table td { padding: 8px 4px; }
+  .value-table th { white-space: normal; letter-spacing: 0; }
+  .value-table td small { white-space: normal; }
+  .value-table input[type="text"] { width: 4.8em; padding: 5px 4px; }
+  .value-save { position: static; }
+}

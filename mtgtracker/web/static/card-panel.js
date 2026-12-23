@@ -143,6 +143,23 @@
     return button;
   };
 
+  // Your own copies: cost basis, the price you recorded (with its day, and
+  // "old" once it is), and the gain when both are known.
+  const moneyRows = (card) => {
+    const v = card.value;
+    if (!v) return [row("Cost basis", card.cost)];
+    const cost = el("span", null, v.cost || "None recorded");
+    if (card.value_url) {
+      const change = el("a", null, "Change");
+      change.href = card.value_url;
+      cost.append(" · ", change);
+    }
+    const price = el("span", null, v.price ? `${v.price} · ${v.source}, as of ${v.as_of}` : "None recorded");
+    if (v.price && v.old) price.append(" ", el("span", "tag old", "old"));
+    return [row("Cost basis", cost), row("Price", price),
+            v.gain ? row("Gain / loss", el("span", v.loss ? "loss" : "gain", v.gain)) : null];
+  };
+
   const render = (card, { flipped = false } = {}) => {
     const body = el("div", "card-panel-body");
     const faceNames = (card.faces || []).map((face) => face.name || card.name);
@@ -221,7 +238,7 @@
         : null,
       // The deck's own labels for this card (deck pages only).
       card.tags && card.tags.length ? row(card.tags.length > 1 ? "Tags" : "Tag", card.tags.join(", ")) : null,
-      row("Cost basis", card.cost),
+      ...moneyRows(card),
       row("Rarity", card.rarity && card.rarity[0].toUpperCase() + card.rarity.slice(1)),
       row("Artist", card.artist),
     ]) if (item) meta.append(item);

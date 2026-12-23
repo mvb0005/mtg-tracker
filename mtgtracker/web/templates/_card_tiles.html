@@ -40,6 +40,8 @@
   "where": where,
   "decks": c.decks if c.decks is defined else [],
   "cost": c.cost_cents | money,
+  "value": value_texts(c.value) if c.value is defined and c.value else none,
+  "value_url": ("/values?" ~ {"q": c.card_name} | urlencode) if can_edit and c.value is defined and c.value else none,
   "friends": c.friends if c.friends is defined else [],
   "tags": c.tags if c.tags is defined else [],
   "record": c.record if c.record is defined and c.record else none,
@@ -104,7 +106,8 @@
 
 {% macro list_columns(sections, mode) %}
 {#- List view: two columns of type sections; qty, name and mana cost per row.
-    Printing, location and cost live in the hover panel. Greyed-out rows
+    Your own cards get a second line: cost, recorded price and gain.
+    Printing and location live in the hover panel. Greyed-out rows
     follow the tiles: not in this deck ("deck"), or disposed of ("cards"). -#}
 <div class="deck-columns">
   {% for label, rows, count in sections %}
@@ -124,6 +127,9 @@
           {%- elif c.wanted %} <span class="tag acquire">to acquire</span>{% endif %}
           {%- if away %}<span class="visually-hidden"> (not here)</span>{% endif %}</span>
         <span class="deck-row-cost">{{ c.art.faces[0].mana_cost | mana_symbols if c.art.faces }}</span>
+        {%- if c.value is defined and c.value %}{% set t = value_texts(c.value) %}
+        <span class="deck-row-money">cost {{ t.cost or "none" }} · {% if t.price %}price {{ t.price }} <span class="nowrap">({{ t.as_of }})</span>{% if t.old %} <span class="tag old">old</span>{% endif %}{% else %}no price{% endif %}{% if t.gain %} · <span class="{{ 'loss' if t.loss else 'gain' if c.value.gain_cents }}">{{ t.gain }}</span>{% endif %}</span>
+        {%- endif %}
       </li>
       {% endfor %}
     </ul>

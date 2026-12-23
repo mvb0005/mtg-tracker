@@ -2,11 +2,13 @@
 {% set active = "cards" %}
 {% block title %}Cards{% endblock %}
 {% import "_card_tiles.html" as cards with context %}
+{% import "_values.html" as v with context %}
 {% block body_class %}with-panel wide{% endblock %}
 {% block panel %}{% include "_card_panel.html" %}{% endblock %}
 {% block content %}
 <h1>{% if can_edit %}Cards{% else %}{{ owner.display_name }}'s cards{% endif %}</h1>
 {% if not can_edit %}<p class="eyebrow"><a href="/people/{{ owner.id }}">{{ owner.display_name }}</a> · read-only</p>{% endif %}
+{% if value %}{{ v.summary(value, "/values") }}{% endif %}
 <div class="catalog">
   {{ cards.facet_sidebar(action, filters, view, facets, q=q, deck_options=deck_options) }}
   <div class="results">

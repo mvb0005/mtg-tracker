@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% set active = "cards" %}
+{% block title %}Costs and prices{% endblock %}
+{% import "_values.html" as v with context %}
+{% macro plain(cents) %}{% if cents is not none %}{{ "%d.%02d" | format(cents // 100, cents % 100) }}{% endif %}{% endmacro %}
+{% macro amount(name, lot, cents, label) %}
+{%- set key = name ~ "|" ~ lot.id -%}
+<input type="text" inputmode="decimal" name="{{ key }}" value="{{ posted[key] if key in posted else plain(cents) }}" pattern="\s*\$?[0-9,]*(\.[0-9]{1,2})?\s*" title="An amount like 12.99, or blank for none" placeholder="none" aria-label="{{ label }} of {{ lot.card_name }}">
+<input type="hidden" name="{{ name }}_was|{{ lot.id }}" value="{{ plain(cents) }}">
+{%- endmacro %}
+{% macro keep() %}<input type="hidden" name="in" value="{{ within }}"><input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="show" value="{{ show }}"><input type="hidden" name="page" value="{{ page }}">{% endmacro %}
+{% macro href(show_key, n=1) %}/values?{{ {"in": within, "q": q, "show": show_key, "page": n} | urlencode }}{% endmacro %}
+{% block content %}
+<p class="eyebrow">{% if deck_id %}<a href="/decks/{{ deck_id }}">Back to the deck</a>{% else %}<a href="/cards">Cards</a>{% endif %}</p>
+<h1>Costs and prices</h1>
+<p class="subtle">What each card cost you, and what you last saw it sell for. The site never looks prices up: type in the ones you find, with the day you saw them. Only you can see these.</p>
+{% include "_flash.html" %}
+<form class="search value-filter" method="get" action="/values">
+  <select name="in" aria-label="Which cards">
+    <option value="">All my cards</option>
+    {% for label, options in scopes %}<optgroup label="{{ label }}">
+      {% for key, name in options %}<option value="{{ key }}"{% if key == within %} selected{% endif %}>{{ name }}</option>{% endfor %}
+    </optgroup>{% endfor %}
+  </select>
+  <input type="search" name="q" value="{{ q }}" placeholder="Find a card" aria-label="Find a card by name">
+  {% if show != "all" %}<input type="hidden" name="show" value="{{ show }}">{% endif %}
+  <button type="submit">Show</button>
+</form>
+<dl class="ledger">
+  <div><dt>Cards</dt><dd>{{ total.copies }}</dd></div>
+  <div><dt>Cost basis</dt><dd>{{ total.cost_cents | money }}</dd></div>
+  {{ v.ledger_cells(total) }}
+</dl>
+{{ v.summary(total) }}
+<nav class="view-toggle" aria-label="Show">
+  {% for key, label in show_options.items() %}<a href="{{ href(key) }}"{% if show == key %} aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+
+{% if not lots %}
+<p class="empty">No cards to show here.</p>
+{% else %}
+<form class="value-form" method="post" action="/values">
+  {{ keep() }}
+  <div class="table-wrap">
+  <table class="value-table">
+    <thead><tr><th>Card</th><th class="num">Cost basis $</th><th class="num">Price $</th><th class="num">Gain / loss</th></tr></thead>
+    <tbody>
+    {% for lot in lots %}
+      <tr>
+        <td class="name">{{ lot.card_name }}<small>{{ lot.shown.printing or "no printing" }}{% if not lot.shown.exact %} (default){% endif %} · {{ lot.finish }}</small></td>
+        <td class="num">{{ amount("cost", lot, lot.value.cost_cents, "Cost basis") }}</td>
+        <td class="num">{{ amount("price", lot, lot.value.price_cents, "Price") }}
+          {% if lot.value.price_as_of %}<small>{{ lot.value.price_source }}, {{ lot.value.price_as_of }}{% if lot.value.old %} <span class="tag old">old</span>{% endif %}</small>{% endif %}</td>
+        <td class="num {{ 'loss' if (lot.value.gain_cents or 0) < 0 else 'gain' if lot.value.gain_cents }}">{{ lot.value.gain_cents | gain }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <div class="value-save">
+    <label class="field">Prices seen on <input type="date" name="as_of" value="{{ posted.get('as_of', today) }}" required></label>
+    <label class="field">at <input type="text" name="source" value="{{ posted.get('source', default_source) }}" maxlength="60" required></label>
+    <label class="option"><input type="checkbox" name="redate" value="1"{% if posted.get("redate") %} checked{% endif %}> The prices I didn't change still hold on that day</label>
+    <button type="submit" class="primary">Save</button>
+  </div>
+</form>
+{% if pages > 1 %}
+<p class="subtle">Page {{ page }} of {{ pages }} ({{ shown_count }} cards). Save before you turn the page.
+  {% if page > 1 %}<a href="{{ href(show, page - 1) }}">Previous</a>{% endif %}
+  {% if page < pages %}<a href="{{ href(show, page + 1) }}">Next</a>{% endif %}</p>
+{% endif %}
+{% endif %}
+
+{% if within and total.with_price %}
+<h2>Use the prices as the cost basis</h2>
+<form method="post" action="/values/from-prices">
+  <input type="hidden" name="in" value="{{ within }}">
+  <p class="subtle">Sets the cost basis of every card in this group to its recorded price. Cards without a recorded price are left alone.</p>
+  <p><label class="option"><input type="checkbox" name="overwrite" value="1"> Also replace the cost bases already there</label></p>
+  <p><button type="submit">Set cost basis from prices</button></p>
+</form>
+{% endif %}
+{% endblock %}

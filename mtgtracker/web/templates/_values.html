@@ -1,0 +1,17 @@
+{# The numbers of a group of the viewer's own cards (a values.Total): how many
+   have a cost basis and a recorded price, how old the prices are, and where to edit. #}
+{% macro summary(v, edit_url=none) %}
+<p class="value-line subtle">
+  Cost basis on {{ v.with_cost }} of {{ v.copies }} owned card{{ "s" if v.copies != 1 }}{% if v.copies > v.with_cost %}, {{ v.copies - v.with_cost }} without{% endif %}.
+  {% if v.with_price %}Recorded price on {{ v.with_price }}{% if v.copies > v.with_price %}, {{ v.copies - v.with_price }} without{% endif %}: {{ v.source }}, as of {{ v.as_of }}.
+  {% if v.old %}<span class="tag old">{{ v.old }} over {{ price_old_days }} days old</span>{% endif %}
+  {% if v.with_both and (v.with_both < v.with_cost or v.with_both < v.with_price) %}Gain covers the {{ v.with_both }} with both.{% endif %}
+  {% else %}No price recorded yet.{% endif %}
+  {% if edit_url %}<a href="{{ edit_url }}">Edit costs and prices</a>{% endif %}
+</p>
+{% endmacro %}
+
+{% macro ledger_cells(v) %}
+  <div title="The prices you recorded, added up over your cards on this list that have one."><dt>Price</dt><dd>{{ v.price_cents | money }}</dd></div>
+  {% if v.gain_cents is not none %}<div title="Recorded price minus cost basis, over the cards that have both."><dt>Gain / loss</dt><dd class="{{ 'loss' if v.gain_cents < 0 else 'gain' if v.gain_cents }}">{{ v.gain_cents | gain }}</dd></div>{% endif %}
+{% endmacro %}

@@ -48,10 +48,10 @@
 {% endif %}{% if txn.source == "manual" %}
 
 <h2>Cards</h2>
-<p class="subtle">Recorded by hand. These are in your collection, not in any deck until you put them there.</p>
+<p class="subtle">Recorded by hand. These are in your collection, not in any deck until you put them there. <a href="/values?in=purchase-{{ txn.id }}">Edit costs and prices</a></p>
 <div class="table-wrap">
 <table>
-  <thead><tr><th>Card</th><th>Printing</th><th>Finish</th><th class="num">Cost</th><th>Notes</th></tr></thead>
+  <thead><tr><th>Card</th><th>Printing</th><th>Finish</th><th class="num">Cost</th><th class="num">Price</th><th class="num">Gain / loss</th><th>Notes</th></tr></thead>
   <tbody>
   {% for lot in lots %}
     <tr>
@@ -59,11 +59,15 @@
       <td>{% if lot.scryfall_id %}{{ lot.set_code | upper }} #{{ lot.collector_number }}{% else %}{{ lot.shown.printing or "Default" }} <span class="subtle">(default)</span>{% endif %} <a href="/printings/{{ lot.id }}">Change</a></td>
       <td>{{ lot.finish }}</td>
       <td class="num">{{ lot.allocated_cost_cents | money(txn.currency) }}</td>
+      <td class="num">{{ lot.value.price_cents | money }}{% if lot.value.price_as_of %} <span class="subtle">{{ lot.value.price_as_of }}</span>{% if lot.value.old %} <span class="tag old">old</span>{% endif %}{% endif %}</td>
+      <td class="num">{{ lot.value.gain_cents | gain }}</td>
       <td>{{ lot.notes or "" }}</td>
     </tr>
   {% endfor %}
   </tbody>
 </table>
 </div>
+{% set paid = products | sum(attribute="cost_basis_cents") %}
+{% if lots | rejectattr("allocated_cost_cents", "none") | sum(attribute="allocated_cost_cents") != paid %}<p class="footnote">These costs were edited since, so they no longer add up to the {{ paid | money(txn.currency) }} paid.</p>{% endif %}
 {% endif %}
 {% endblock %}

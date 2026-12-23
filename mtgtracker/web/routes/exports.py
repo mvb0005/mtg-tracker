@@ -29,7 +29,7 @@ def deck_export_page(deck_id: int, request: Request, conn: sqlite3.Connection = 
     detail = export_detail(request, conn, deck_id)
     return render(
         request, "deck_export.html", deck=detail["deck"], identity=detail["identity"],
-        exports=queries.deck_exports(detail),
+        exports=queries.deck_exports(detail), value=detail["value"],
     )
 
 

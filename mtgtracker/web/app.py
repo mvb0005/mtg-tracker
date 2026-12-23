@@ -27,6 +27,7 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 
 from mtgtracker import cardinfo, cloudflare, confirm, db, deckagent
+from mtgtracker import values as card_values
 from mtgtracker.cardinfo import BASIC_LAND_NAMES, SECTION_ORDER
 from mtgtracker.discord import routes as discord_routes
 from mtgtracker.money import format_cents
@@ -47,6 +48,7 @@ from mtgtracker.web.routes import (
     purchases,
     scan,
     suggestions,
+    values,
 )
 
 WEB_DIR = Path(__file__).parent
@@ -57,6 +59,31 @@ templates = Jinja2Templates(directory=[
 
 
 templates.env.filters["money"] = format_cents
+
+
+def gain(cents: int | None) -> str:
+    """A gain with its sign: "+$1.25", "-$0.40", "$0.00"; a dash for none."""
+    return f"{'+' if cents and cents > 0 else ''}{format_cents(cents)}"
+
+
+def value_texts(v: card_values.Total) -> dict:
+    """A display row's numbers in words, for the list rows and the details
+    panel. A sum that doesn't cover every copy says so ("$4.00 on 1 of 2")."""
+    def some(text: str, n: int) -> str:
+        return text if n == v.copies else f"{text} on {n} of {v.copies}"
+
+    return {
+        "cost": some(format_cents(v.cost_cents), v.with_cost) if v.with_cost else None,
+        "price": some(format_cents(v.price_cents), v.with_price) if v.with_price else None,
+        "as_of": v.as_of, "source": v.source, "old": v.old > 0,
+        "gain": some(gain(v.gain_cents), v.with_both) if v.with_both else None,
+        "loss": (v.gain_cents or 0) < 0,
+    }
+
+
+templates.env.filters["gain"] = gain
+templates.env.globals["value_texts"] = value_texts
+templates.env.globals["price_old_days"] = card_values.OLD_AFTER_DAYS
 
 _MANA_SYMBOL_RE = re.compile(r"\{([^}]+)\}")
 
@@ -269,7 +296,9 @@ def create_app(
             return response
 
     app.state.agent_spawn = deckagent.spawn  # tests swap in their own
-    for module in (pages, decks, people, modify, assemble, exports, printings, purchases, suggestions, ask):
+    for module in (
+        pages, decks, people, modify, assemble, exports, printings, purchases, suggestions, ask, values,
+    ):
         app.include_router(module.router)
     if scan.enabled():  # the on-device card scanner prototype, off by default
         app.include_router(scan.router)

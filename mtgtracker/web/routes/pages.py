@@ -7,7 +7,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 
-from mtgtracker import users
+from mtgtracker import users, values
 from mtgtracker.play import card_stats
 from mtgtracker.web import filters, milestones, queries
 from mtgtracker.web.deps import get_conn, me, render
@@ -66,7 +66,7 @@ def collection_page(
     # deck's copies), then merge copies of the same card into one row.
     copies = queries.search_cards(conn, owner.id, q)
     if not mine:
-        copies = [{**row, "cost_cents": None} for row in copies]
+        copies = [{**row, "cost_cents": None, "value": None} for row in copies]
     matching = [row for row in copies if card_filters.matches(row)]
     card_rows = sorted(queries.collapse_by_name(matching), key=card_filters.sort_key)
     if mine:
@@ -78,6 +78,7 @@ def collection_page(
         facets=card_filters.facet_counts(copies),
         total=queries.count_cards(conn, owner.id), shown=sum(r["qty"] for r in card_rows),
         owner=owner, can_edit=mine, action=action,
+        value=values.total(values.of_owner(conn, owner.id, in_hand=True).values()) if mine else None,
     )
 
 

@@ -2,6 +2,7 @@
 {% set active = "decks" %}
 {% block title %}Export {{ deck.name }}{% endblock %}
 {% block body_attrs %}{{ theme_attrs(identity) }}{% endblock %}
+{% import "_values.html" as v with context %}
 {% macro export_block(id, title, count, text, note, href) %}
 <section class="export-block" aria-labelledby="{{ id }}-title">
   <h2 id="{{ id }}-title">{{ title }} <span class="subtle">({{ count }})</span></h2>
@@ -19,6 +20,10 @@
   <p class="eyebrow"><a href="/decks/{{ deck.id }}">{{ deck.name }}</a> <span aria-hidden="true">/</span> Export</p>
   <h1>Export</h1>
 </header>
+{% if value is not none and value.copies %}
+<p class="subtle">Your cards here: cost basis {{ value.cost_cents | money }}, recorded price {{ value.price_cents | money }}, gain / loss {{ value.gain_cents | gain }}. Only you see this, and none of it is in the exports.</p>
+{{ v.summary(value, "/values?in=deck-" ~ deck.id) }}
+{% endif %}
 
 {{ export_block("decklist", "Decklist", exports.decklist_count, exports.decklist,
                 "Commander and Deck sections, for Moxfield, Archidekt, Arena or another deck's import here. Cards you own include their printing.",
