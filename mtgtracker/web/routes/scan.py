@@ -1,52 +1,63 @@
-"""Prototype: a card scanner that runs in the browser (camera, fingerprint and
-search are all on the phone). Off unless MTG_SCAN_PROTOTYPE is set, not linked
-from anywhere, and it writes nothing.
-
-MTG_SCAN_PROTOTYPE=1 uses the small gallery in static/; a folder uses the
-gallery scripts/scan_gallery.py wrote there.
-
-There is deliberately no route that accepts a picture. The page only GETs its
-gallery, and its CSP keeps scripts from connecting to any other host."""
+"""The card scanner's page, and the piles it makes. The camera, the picture and
+the fingerprint are all on the phone; what it sends is in web/api/v1/scan.py.
+Without a table (mtgtracker/scantable.py) the page says so and nothing links
+to it."""
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
+import sqlite3
 
-from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import HTMLResponse
 
-from mtgtracker.web.deps import me, render
+from mtgtracker import cardinfo, scantable
+from mtgtracker.services import NotFoundError, scans
+from mtgtracker.web.deps import form_int, get_conn, me, redirect, render
 
 router = APIRouter()
 
-GALLERY = {"gallery.bin": "application/octet-stream", "gallery.json": "application/json"}
+# No other host to connect to, and no form to send: a script here can't get a picture out.
 CSP = "connect-src 'self'; form-action 'none'"
 
 
-def enabled() -> bool:
-    return bool(os.environ.get("MTG_SCAN_PROTOTYPE"))
+def available(request: Request) -> bool:
+    return scantable.path_for(request.app.state.db_path).is_file()
 
 
-def gallery_dir() -> Path | None:
-    """The folder with a gallery of its own, or None for the sample."""
-    folder = Path(os.environ.get("MTG_SCAN_PROTOTYPE", ""))
-    return folder if (folder / "gallery.json").is_file() else None
-
-
-@router.get("/dev/scan", response_class=HTMLResponse)
-def scan_page(request: Request):
-    me(request)
-    response = render(request, "scan.html", own_gallery=gallery_dir() is not None)
+@router.get("/scan", response_class=HTMLResponse)
+def scan_page(
+    request: Request, deck: str = "", pile: str = "", notice: str = "",
+    conn: sqlite3.Connection = Depends(get_conn),
+):
+    user = me(request)
+    decks = conn.execute("SELECT id, name FROM decks WHERE owner_id = ? ORDER BY name COLLATE NOCASE",
+                         (user.id,)).fetchall()
+    response = render(
+        request, "scan.html", decks=decks, piles=scans.piles(conn, user.id), notice=notice,
+        to_deck=form_int(deck), to_pile=form_int(pile))
     response.headers["Content-Security-Policy"] = CSP
     return response
 
 
-@router.get("/dev/scan/{name}")
-def scan_gallery(name: str, request: Request):
-    me(request)
-    folder = gallery_dir()
-    if folder is None or name not in GALLERY or not (folder / name).is_file():
-        raise HTTPException(status_code=404, detail="No such file")
-    headers = {"Cache-Control": "private, no-cache"}
-    return FileResponse(folder / name, media_type=GALLERY[name], headers=headers)
+@router.get("/dev/scan")
+def old_address():
+    return redirect("/scan")
+
+
+@router.get("/piles/{pile_id}", response_class=HTMLResponse)
+def pile_page(pile_id: int, request: Request, notice: str = "", conn: sqlite3.Connection = Depends(get_conn)):
+    try:
+        pile = scans.get_pile(conn, pile_id, me(request).id)
+    except NotFoundError as exc:
+        return render(request, "pile.html", status_code=404, pile=None, cards=[], error=str(exc))
+    cards = [{**dict(lot), "art": cardinfo.lookup(lot["scryfall_id"], lot["card_name"], lot["finish"])}
+             for lot in scans.pile_cards(conn, pile_id)]
+    return render(request, "pile.html", pile=pile, cards=cards, notice=notice)
+
+
+@router.post("/piles/{pile_id}/break-up")
+def break_up_pile(pile_id: int, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
+    try:
+        return redirect("/scan", notice=scans.break_up(conn, pile_id, me(request).id))
+    except NotFoundError as exc:
+        return render(request, "pile.html", status_code=404, pile=None, cards=[], error=str(exc))

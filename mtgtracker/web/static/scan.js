@@ -1,10 +1,10 @@
-// Prototype: identify a card from the camera, on this device. A frame goes from the <video> to a canvas to a
-// search of the gallery, and is overwritten by the next one. Every request here is a GET of a fixed file; the
-// matches' pictures come from Scryfall by card id, like the rest of the site's.
+// Scan cards into an ordered list, then save it to a pile or a deck. A frame goes from the <video> to a canvas and is
+// overwritten by the next one; only fingerprints of the outlines in it are sent (scan-api.js). The cards' pictures come
+// from Scryfall by card id, like the rest of the site's.
 const root = document.getElementById('scan');
-const core = await import(root.dataset.core);
-const camera = await import(root.dataset.camera);
-const { outlines } = await import(root.dataset.outline);
+const load = (name) => import(root.dataset[name]);
+const [core, camera, { outlines }, { session, watcher }, { signals }, api] = await Promise.all(
+  ['core', 'camera', 'outline', 'session', 'signal', 'api'].map(load));
 const $ = (name) => root.querySelector(`[data-${name}]`);
 const video = root.querySelector('video');
 const view = root.querySelector('.scan-view');
@@ -12,48 +12,37 @@ const guide = root.querySelector('.scan-guide');
 const outline = root.querySelector('.scan-outline polygon');
 const status = $('status');
 
-// A match is sure when few bits differ and the next card is clearly further.
-const SURE = 170;
-const MARGIN = 15;
-const GUESS = 210; // past this the nearest cards are chance, and not worth showing
 const REST_MS = 150; // between frames, so the page stays responsive and the phone cool
+const RETRY_MS = 2000; // after a lookup that failed
+const TOLD_MS = 350; // how long the edge of the picture shows what a buzz says
 
 const canvas = document.createElement('canvas');
 const context = canvas.getContext('2d', { willReadFrequently: true });
 const PIXELS = 640 * 480; // of the picture worked on, whatever the video's size
 
-let scanner = null;
-let running = false;
-let last = null;
-let details = false;
+const list = session(localStorage);
+const watch = watcher();
+const signal = signals(window);
 const wanted = camera.remembered(localStorage);
-const times = [];
-const tally = { exact: 0, card: 0, top3: 0, wrong: 0 };
-const misses = [];
+let running = false;
+let details = false;
+let last = null; // the last sure answer, until that card leaves: {quad, known, card, name}
+let spot = null; // where that was, which is where the next card on a pile will be
 
-async function load() {
-  const get = async (url) => {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`${url}: ${response.status}`);
-    return response;
-  };
-  const [info, prints] = await Promise.all([
-    get(`${root.dataset.gallery}.json`).then((r) => r.json()),
-    get(`${root.dataset.gallery}.bin`).then((r) => r.arrayBuffer()),
-  ]);
-  if (prints.byteLength !== info.cards.length * core.WORDS * 4) {
-    throw new Error('The two gallery files are from different builds. Reload the page.');
-  }
-  const cards = info.cards.map(([id, face, name, set, number, oracle]) => ({ id, face, name, set, number, oracle }));
-  const known = new Set(cards.map((card) => card.oracle)).size;
-  const built = info.built ? `, built ${info.built}` : '';
-  $('gallery-info').textContent = `Knows ${known} cards (${cards.length} pictures): `
-    + `${info.name ?? `the sets ${info.sets.join(', ').toUpperCase()} only`}${built}.`;
-  return { cards, prints: new Uint32Array(prints), quad: null, thorough: false };
+const el = (tag, text, props = {}) => Object.assign(document.createElement(tag), { textContent: text ?? '' }, props);
+const imageUrl = (id) => `https://cards.scryfall.io/normal/front/${id[0]}/${id[1]}/${id}.jpg`;
+const label = (print) => `${print.set.toUpperCase()} #${print.number}`;
+const plural = (n) => `${n} card${n === 1 ? '' : 's'}`;
+
+function placeGuide() {
+  const r = core.guideRect(view.clientWidth, view.clientHeight);
+  Object.assign(guide.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px` });
+  return r;
 }
 
-// One frame: the part of the video that shows, searched for a card. `guided` is the guide in the view's pixels.
-function look(guided) {
+// One frame: the part of the video that shows, searched for a card.
+async function look() {
+  const guided = placeGuide();
   const started = performance.now();
   const seen = core.visibleRect(view.clientWidth, view.clientHeight, video.videoWidth, video.videoHeight);
   const width = 2 * Math.round(Math.sqrt((PIXELS * seen.width) / seen.height) / 2);
@@ -65,112 +54,128 @@ function look(guided) {
   const scale = width / view.clientWidth;
   const [left, top, right, bottom] =
     [guided.x, guided.y, guided.x + guided.width, guided.y + guided.height].map((v) => v * scale);
-  const found = core.find(data, width, height, {
-    gallery: scanner.prints,
-    last: scanner.quad,
+  const found = await core.find(data, width, height, {
+    last,
+    spot,
     guide: [[left, top], [right, top], [right, bottom], [left, bottom]],
     outlines,
-    enough: (one) => judge(one).sure,
-    thorough: scanner.thorough,
+    lookup: api.lookup,
+    // The card that counted is still there while the picture is nearer to it than chance, glare or not.
+    still: ({ hits, known }) => known.cards[hits[0].row].card === last.card && hits[0].distance <= core.GUESS,
+    enough: (one) => core.judge(one).sure,
   });
-  const result = { ...found, ...judge(found), data, width, height };
-  scanner.quad = result.sure ? result.quad : null;
-  scanner.thorough = !result.sure && !scanner.thorough; // every other frame until it's sure
-  return { ...result, ms: performance.now() - started };
+  return { ...found, ...core.judge(found), data, width, height, ms: performance.now() - started };
 }
 
-// A match is only as good as its lead over the next card.
-function judge({ hits }) {
-  const matches = core.byCard(hits, scanner.cards);
-  const sure = matches[0].distance <= SURE
-    && (matches.length < 2 || matches[1].distance - matches[0].distance >= MARGIN);
-  return { matches, sure };
-}
-
-function placeGuide() {
-  const r = core.guideRect(view.clientWidth, view.clientHeight);
-  Object.assign(guide.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px` });
-  return r;
-}
-
-const imageUrl = ({ id, face }) =>
-  `https://cards.scryfall.io/normal/${face ? 'back' : 'front'}/${id[0]}/${id[1]}/${id}.jpg`;
-
-function el(tag, text) {
-  const node = document.createElement(tag);
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-function show(result) {
-  const { matches, sure, ms } = result;
-  const shrink = view.clientWidth / result.width;
-  outline.setAttribute('points', result.quad.map(([x, y]) => `${x * shrink},${y * shrink}`).join(' '));
-  outline.classList.toggle('sure', sure);
-  if (details) showDetails(result);
-  const [{ name, printings: [print] }] = matches;
-  $('name').textContent = sure ? `${name} (${print.set.toUpperCase()} #${print.number})` : 'Not sure yet';
-  times.push(ms);
-  if (times.length > 20) times.shift();
-  const typical = [...times].sort((a, b) => a - b)[times.length >> 1];
-  const advice = matches[0].distance <= GUESS
-    ? 'Not sure: keep the whole card in the picture, upright, or cut the glare.'
-    : 'No card it knows. Keep the whole card in the picture, upright.';
-  status.textContent = `${sure ? 'Best match first.' : advice} `
-    + `${ms.toFixed(0)} ms this frame, ${typical.toFixed(0)} typical, `
-    + `camera ${video.videoWidth}x${video.videoHeight}.`;
-  const shown = sure || matches[0].distance <= GUESS ? matches : [];
-  const key = JSON.stringify(shown.map((m) => m.printings[0].id));
-  if (key === last?.key) {
-    last.matches = matches;
-    return; // same cards: leave the pictures alone
+function react(result) {
+  const { matches, sure, printing, how, shape, quad, known } = result;
+  const [first] = matches;
+  if (sure) {
+    last = { quad, known, card: first.card, name: first.name };
+    spot = quad;
   }
-  last = { key, matches };
-  $('results').replaceChildren(...shown.map((match) => {
-    const item = el('li');
-    const image = el('img');
-    image.src = imageUrl(match.printings[0]);
-    image.alt = '';
-    image.referrerPolicy = 'no-referrer';
-    const text = el('div');
-    text.append(el('strong', match.name), el('div', `${match.distance} of 768 bits differ`));
-    const printings = match.printings.slice(0, 6).map((p) => `${p.set.toUpperCase()} #${p.number}`).join(', ');
-    text.append(el('div', `Closest printings: ${printings}`));
-    item.append(image, text);
-    return item;
-  }));
+  const event = watch.step({
+    card: sure ? first.card : null, printing: printing?.id ?? null, there: how === 'last', shape, now: performance.now(),
+  });
+  if (event?.type === 'add') add(first, first.printings.find((p) => p.id === event.printing));
+  if (event?.type === 'fail') tell('fail');
+  if (!watch.current) last = null;
+  if (event?.type === 'fail') guess(matches, true);
+  else if (sure) guess([]);
 }
 
-const FOUND = { last: 'where the last frame had it', outline: 'by its outline', guide: 'in the white frame' };
+// Add a match to the list. `printing` is a row of the answer, or undefined if it isn't sure.
+function add(match, printing) {
+  const { card, name } = match;
+  const near = match.printings.slice(0, 12).map((p) => p.id);
+  const kept = printing && { id: printing.id, set: printing.set, number: printing.number, finishes: printing.finishes };
+  list.add({ card, name, printing: kept ?? null, near });
+  tell('add');
+  drawList();
+}
+
+let telling = 0;
+function tell(kind) {
+  signal.give(kind);
+  view.dataset.told = kind;
+  clearTimeout(telling);
+  telling = setTimeout(() => { delete view.dataset.told; }, TOLD_MS);
+}
+
+// The cards an unrecognised one may be, to add with a tap.
+function guess(matches, failed = false) {
+  const near = matches.filter((m) => m.distance <= core.OFFER);
+  $('guesses').hidden = !failed;
+  if (!failed) return;
+  $('guesses').replaceChildren(
+    el('span', near.length ? 'Couldn\'t name that card. Is it' : 'Couldn\'t name that card. Turn it upright, or set it aside.'),
+    ...near.map((match) => {
+      const button = el('button', match.name, { type: 'button' });
+      button.addEventListener('click', () => {
+        add(match);
+        watch.took(match.card);
+        guess([]);
+      });
+      return button;
+    }));
+}
+
+function show({ quad, sure, matches, width, how, ...rest }) {
+  const shrink = view.clientWidth / width;
+  const [first] = matches;
+  const marked = quad && first.distance <= core.GUESS ? quad : [];
+  outline.setAttribute('points', marked.map(([x, y]) => `${x * shrink},${y * shrink}`).join(' '));
+  outline.classList.toggle('sure', sure);
+  const there = sure ? first.name : how === 'last' && last?.name;
+  $('name').textContent = there && watch.current ? `${list.size}. ${there}` : '';
+  status.textContent = there ? '' : 'Keep the whole card in the picture, the right way up.';
+  if (details) showDetails({ quad, sure, matches, width, how, ...rest });
+}
+
+const FOUND = {
+  last: 'where the last frame had it', spot: 'where the card before was', outline: 'by its outline', guide: 'in the white frame',
+};
 
 // What the scanner worked from, to tell a card it placed badly from one it saw badly or doesn't know.
-function showDetails({ matches, sure, quad, how, data, width, height }) {
+function showDetails({ matches, sure, printing, quad, how, data, width, height, ms }) {
+  const [first, second] = matches;
+  if (!first) {
+    $('numbers').textContent = `Nothing like a card. ${ms.toFixed(0)} ms this frame.`;
+    return;
+  }
   const crop = core.straighten(data, width, height, quad);
   $('crop').getContext('2d').putImageData(new ImageData(crop, core.PICTURE.width, core.PICTURE.height), 0, 0);
-  const [first, second] = matches;
   const seen = core.light(crop);
   const { torch, zoom } = video.srcObject?.getVideoTracks()[0]?.getSettings() ?? {};
   const percent = (share) => `${(share * 100).toFixed(0)}%`;
-  const [[ax, ay], [bx, by], , [dx, dy]] = quad;
-  const turn = (Math.atan2(by - ay, bx - ax) * 180) / Math.PI;
-  const tall = Math.hypot(dx - ax, dy - ay);
+  const [nearest, next] = first.printings;
   $('numbers').textContent = [
-    `${sure ? 'SURE' : 'NOT SURE'}: needs at most ${SURE} bits, and the next card ${MARGIN} or more behind`,
-    `Best:  ${first.distance} bits differ, ${first.name}`,
-    second
-      ? `Next:  ${second.distance} bits differ, ${second.name} (${second.distance - first.distance} behind)`
-      : 'Next:  none',
-    `Found: ${FOUND[how]}, turned ${turn.toFixed(0)} degrees, ${percent(tall / height)} of the picture's height`,
+    `${sure ? 'SURE' : 'NOT SURE'}, printing ${printing ? 'sure' : 'not sure'}`,
+    `Best:  ${first.distance} of 768 bits differ, ${first.name}`,
+    second ? `Next:  ${second.distance - first.distance} bits behind, ${second.name}` : 'Next:  none',
+    `Print: ${label(nearest)}, ${next ? `${label(next)} is ${next.distance - nearest.distance} bits behind` : 'no other'}`,
+    `Found: ${FOUND[how]}`,
     `Light: brightness ${percent(seen.brightness)}, burnt out ${percent(seen.burnt)}`,
-    `Camera: ${video.videoWidth}x${video.videoHeight}, `
-      + `reports zoom ${zoom ?? 'nothing'}, flash ${torch ?? 'nothing'}`,
+    `Camera: ${video.videoWidth}x${video.videoHeight}, zoom ${zoom ?? 'unknown'}, flash ${torch ?? 'unknown'}`,
+    `${ms.toFixed(0)} ms this frame`,
   ].join('\n');
 }
 
 async function loop() {
   while (running) {
-    if (video.videoWidth) show(look(placeGuide()));
-    await new Promise((resolve) => setTimeout(resolve, REST_MS));
+    let rest = REST_MS;
+    if (video.videoWidth) {
+      try {
+        const result = await look();
+        if (!running) return;
+        react(result);
+        show(result);
+      } catch (error) {
+        status.textContent = `${error.message} Trying again…`;
+        rest = RETRY_MS;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, rest));
   }
 }
 
@@ -193,7 +198,8 @@ async function setUpCamera() {
     });
     return button;
   }));
-  if (scanner) scanner.quad = null; // the card has moved in the picture
+  last = null; // the card has moved in the picture
+  spot = null;
 }
 
 function changeCamera() {
@@ -201,8 +207,17 @@ function changeCamera() {
   return setUpCamera();
 }
 
+
+let awake = null;
+async function stayAwake() {
+  try {
+    awake = await navigator.wakeLock?.request('screen');
+  } catch { /* battery saver: the phone may sleep */ }
+}
+
 async function start() {
   $('start').disabled = true;
+  signal.ready();
   try {
     if (!navigator.mediaDevices) throw new Error('The camera needs HTTPS (or localhost).');
     status.textContent = 'Asking for the camera…';
@@ -218,26 +233,150 @@ async function start() {
     await video.play();
     await setUpCamera();
     setTimeout(setUpCamera, 1000); // some cameras report their flash and zoom only once they have run a moment
+    stayAwake();
     guide.hidden = false;
-    placeGuide();
-    if (!scanner) {
-      status.textContent = 'Loading the scanner…';
-      scanner = await loading.catch(() => load()); // a second try, if the first failed
-    }
-    running = true;
+    status.textContent = '';
+    $('intro').hidden = true; // room for the list
     $('start').hidden = true;
     $('pause').hidden = false;
-    $('tally').hidden = false;
-    loop().catch(fail);
+    running = true;
+    loop();
   } catch (error) {
-    fail(error);
+    $('start').disabled = false;
+    status.textContent = `${error.name}: ${error.message}`;
   }
 }
 
-function fail(error) {
-  running = false;
-  $('start').disabled = false;
-  status.textContent = `${error.name}: ${error.message}`;
+function pause(on) {
+  if (running !== on) return;
+  running = !on;
+  $('pause').textContent = on ? 'Resume' : 'Pause';
+  if (on) awake?.release();
+  else {
+    stayAwake();
+    loop();
+  }
+}
+
+// --- the list ---------------------------------------------------------------
+
+function row(entry, place) {
+  const item = el('li');
+  const picture = entry.printing?.id ?? entry.near[0];
+  item.append(picture ? el('img', '', { src: imageUrl(picture), alt: '', referrerPolicy: 'no-referrer' })
+    : el('span', '', { className: 'scan-noart' }));
+  const middle = el('div');
+  const actions = el('div', '', { className: 'actions' });
+  const button = (text, act, props) => {
+    const one = el('button', text, { type: 'button', ...props });
+    one.addEventListener('click', () => {
+      act(entry.key);
+      drawList();
+    });
+    actions.append(one);
+    return one;
+  };
+  button(entry.printing ? label(entry.printing) : 'Pick printing', () => pick(entry), {
+    className: entry.printing ? 'scan-print' : 'scan-print open',
+  });
+  button(entry.finish === 'nonfoil' ? 'Foil?' : entry.finish, list.nextFinish)
+    .setAttribute('aria-pressed', entry.finish !== 'nonfoil');
+  button('+1', list.again, { title: 'Another copy, on top of this one' });
+  button('Remove', list.remove);
+  middle.append(el('strong', entry.name), actions);
+  item.append(middle, el('span', place, { className: 'scan-place' }));
+  return item;
+}
+
+function drawList() {
+  const cards = list.pile();
+  $('list').replaceChildren(...cards.map((entry, i) => row(entry, i + 1)));
+  $('count').textContent = cards.length ? `${plural(cards.length)} scanned` : 'No cards yet';
+  $('list-actions').hidden = !cards.length && !list.canUndo;
+  $('undo').disabled = !list.canUndo;
+  $('save').hidden = !cards.length;
+  confirming(false);
+}
+
+const dialog = $('pick');
+let picking = null;
+async function pick({ key, card, name, near }) {
+  picking = key;
+  $('pick-name').textContent = name;
+  $('pick-list').replaceChildren(el('li', 'Loading its printings…'));
+  dialog.showModal();
+  try {
+    const all = await api.printings(card);
+    if (picking !== key) return;
+    const place = (p) => (near.includes(p.id) ? near.indexOf(p.id) : near.length); // the likeliest first
+    all.sort((a, b) => place(a) - place(b));
+    $('pick-list').replaceChildren(...all.map((print) => {
+      const button = el('button', '', { type: 'button' });
+      button.append(el('img', '', { src: imageUrl(print.id), alt: '', loading: 'lazy', referrerPolicy: 'no-referrer' }),
+        el('span', `${label(print)}, ${print.released.slice(0, 4)}`));
+      button.addEventListener('click', () => picked(print));
+      const item = el('li');
+      item.append(button);
+      return item;
+    }));
+  } catch (error) {
+    $('pick-list').replaceChildren(el('li', error.message));
+  }
+}
+
+function picked(print) {
+  list.pick(picking, print && { id: print.id, set: print.set, number: print.number, finishes: print.finishes });
+  dialog.close();
+  drawList();
+}
+
+// --- saving -----------------------------------------------------------------
+
+const where = $('where');
+
+function place() {
+  const [kind, id] = where.value.split('-');
+  if (kind === 'deck') return { deck_id: Number(id) };
+  if (kind === 'pile') return { pile_id: Number(id) };
+  return { pile_name: $('pile-name').value };
+}
+
+let checked = false;
+function confirming(on, text = '') {
+  checked = on;
+  $('check').textContent = on ? 'Yes, save' : `Save ${plural(list.size)}`;
+  $('cancel').hidden = !on;
+  $('result').textContent = text;
+}
+
+// The first press says what would happen (a dry run), the second does it.
+async function save(event) {
+  event.preventDefault();
+  pause(true);
+  $('check').disabled = true;
+  const body = list.body({ ...place(), all_new: $('all-new').checked });
+  try {
+    const answer = await api.save(body, { dryRun: !checked });
+    if (!checked) {
+      confirming(true, answer.notice);
+      return;
+    }
+    done(answer.notice, answer.deck_id ? `/decks/${answer.deck_id}` : `/piles/${answer.pile_id}`);
+  } catch (error) {
+    if (error.code === 'already_saved') done(error.message, '/cards');
+    else confirming(false, `Not saved: ${error.message}`);
+  } finally {
+    $('check').disabled = false;
+  }
+}
+
+function done(notice, href) {
+  list.clear();
+  watch.reset();
+  last = null;
+  drawList();
+  $('list').replaceChildren(el('li'));
+  $('list').firstChild.replaceChildren(el('span', '', { className: 'scan-noart' }), el('span', notice), el('a', 'Open', { href }));
 }
 
 $('start').addEventListener('click', start);
@@ -250,31 +389,23 @@ $('details').addEventListener('click', () => {
   $('details').setAttribute('aria-pressed', details);
   $('debug').hidden = !details;
 });
-// Phones put the flash out when the page is hidden.
+$('pause').addEventListener('click', () => pause(running));
+$('undo').addEventListener('click', () => {
+  list.undo();
+  drawList();
+});
+$('pick-none').addEventListener('click', () => picked(null));
+$('pick-close').addEventListener('click', () => dialog.close());
+$('save').addEventListener('submit', save);
+$('save').addEventListener('input', () => confirming(false));
+$('cancel').addEventListener('click', () => confirming(false));
+where.addEventListener('change', () => { $('name-field').hidden = where.value !== 'new'; });
+$('name-field').hidden = where.value !== 'new';
+// Phones put the flash out, and let the screen sleep again, when the page is hidden.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) setUpCamera();
+  if (document.hidden || !video.srcObject) return;
+  setUpCamera();
+  if (running) stayAwake();
 });
-$('pause').addEventListener('click', () => {
-  running = !running;
-  $('pause').textContent = running ? 'Pause' : 'Resume';
-  if (running) loop().catch(fail);
-});
-for (const button of root.querySelectorAll('[data-mark]')) {
-  button.addEventListener('click', () => {
-    if (!last) return;
-    const mark = button.dataset.mark;
-    tally[mark]++;
-    const first = last.matches[0];
-    if (mark !== 'exact') {
-      misses.push(`${mark}: saw ${first.name} ${first.printings[0].set} #${first.printings[0].number} (${first.distance})`);
-    }
-    $('log').textContent = [
-      `right printing ${tally.exact}, right card ${tally.card}, second or third ${tally.top3}, wrong ${tally.wrong}`,
-      ...misses,
-    ].join('\n');
-  });
-}
 addEventListener('pagehide', () => video.srcObject?.getTracks().forEach((track) => track.stop()));
-
-const loading = load();
-loading.catch((error) => { $('gallery-info').textContent = error.message; });
+drawList();

@@ -1454,3 +1454,50 @@ pre.export-text { box-sizing: border-box; margin: 0 0 12px; white-space: pre-wra
   .value-table input[type="text"] { width: 4.8em; padding: 5px 4px; }
   .value-save { position: static; }
 }
+
+/* The card scanner (/scan) and its piles (/piles/{id}). */
+.scan-view { position: relative; overflow: hidden; background: #000; height: min(50vh, 640px); max-width: 520px; }
+.scan-view video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.scan-view::after { content: ""; position: absolute; inset: 0; pointer-events: none; border: 0 solid transparent; }
+.scan-view[data-told="add"]::after { border: 10px solid #5bd06b; }
+.scan-view[data-told="fail"]::after { border: 10px solid #ff6a4d; }
+.scan-guide { position: absolute; border: 1px solid rgb(255 255 255 / 0.45); border-radius: 4.5% / 3.2%; }
+.scan-outline { position: absolute; inset: 0; width: 100%; height: 100%; }
+.scan-outline polygon { fill: none; stroke: #ffd24a; stroke-width: 3; stroke-linejoin: round; stroke-dasharray: 8 6; }
+.scan-outline polygon.sure { stroke: #5bd06b; stroke-dasharray: none; }
+.scan-name { position: absolute; inset: auto 0 0; margin: 0; padding: 8px 12px; background: rgb(0 0 0 / 0.65); color: #fff; }
+.scan-name:empty { display: none; }
+.scan-zoom:not([hidden]) { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+#scan button:not(.primary) {
+  min-height: 36px; padding: 4px 12px; border: 1px solid var(--border); border-radius: var(--radius);
+  background: transparent; color: var(--text); font: inherit; font-size: 0.88rem; cursor: pointer;
+}
+#scan button:disabled { opacity: 0.5; cursor: default; }
+#scan .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#scan [hidden] { display: none; }
+#scan .scan-print { font-variant-numeric: tabular-nums; }
+#scan .scan-print.open { border-style: dashed; }
+#scan button[aria-pressed="true"] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+.scan-debug:not([hidden]) { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; max-width: 520px; }
+.scan-debug canvas { width: 110px; }
+.scan-debug pre { margin: 0; white-space: pre-wrap; }
+.scan-guesses:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-width: 520px; }
+.scan-list { list-style: none; margin: 0; padding: 0; max-width: 620px; border-top: 2px solid var(--rule); }
+.scan-list li {
+  display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 12px; align-items: center;
+  padding: 8px 0; border-bottom: 1px solid var(--border);
+}
+.scan-list img, .scan-noart { width: 48px; aspect-ratio: 63 / 88; border-radius: 3px; background: var(--border); }
+.scan-list .actions, #scan .scan-list .actions { margin: 4px 0 0; gap: 6px; }
+.scan-place { color: var(--muted); font-variant-numeric: tabular-nums; }
+.scan-save:not([hidden]) { display: grid; gap: 12px; max-width: 520px; margin-top: 20px; }
+.scan-save .field { display: grid; gap: 4px; }
+.scan-save .field[hidden] { display: none; }
+.scan-save select, .scan-save input[type="text"] { width: 100%; min-width: 0; box-sizing: border-box; }
+.scan-save p { margin: 0; }
+.scan-pick { width: min(620px, 94vw); max-height: 86vh; box-sizing: border-box; background: var(--bg); color: var(--text); border: 1px solid var(--border); }
+.scan-pick ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
+#scan .scan-pick li button { width: 100%; padding: 4px; display: grid; gap: 4px; font-size: 0.8rem; }
+.scan-pick img { width: 100%; aspect-ratio: 63 / 88; }
+#scan .scan-list button { padding: 4px 8px; }
+.scan-pick h2 { margin-top: 0; }

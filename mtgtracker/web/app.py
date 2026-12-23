@@ -136,6 +136,7 @@ templates.env.globals["theme_attrs"] = theme_attrs
 templates.env.globals["borrow_summary"] = queries.borrow_summary
 templates.env.globals["identity_pips"] = identity_pips
 templates.env.globals["ask_enabled"] = deckagent.enabled
+templates.env.globals["can_scan"] = scan.available
 
 
 def usd_micro(micro) -> str:
@@ -302,10 +303,8 @@ def create_app(
     app.state.agent_spawn = deckagent.spawn  # tests swap in their own
     modules = [
         pages, decks, people, modify, assemble, exports, printings, purchases, suggestions, ask, values,
+        scan, play_routes,
     ]
-    if scan.enabled():  # the on-device card scanner prototype, off by default
-        modules.append(scan)
-    modules.append(play_routes)
     for module in modules:
         app.include_router(module.router)
     app.include_router(telemetry.router)

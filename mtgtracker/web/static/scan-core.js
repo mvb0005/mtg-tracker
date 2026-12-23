@@ -1,9 +1,10 @@
 // Identify a card from a picture of it, with no model and no DOM: `find` is the way in. A card's fingerprint is 768
 // bits: for each colour, the signs of its 255 lowest frequencies (a perceptual hash). A straight card differs from its
 // own scan in about 110 of them and from any other card in 170 or more, but a shift of 3% ruins that. So the card's
-// outline is found first (scan-outline.js) and the card straightened out, and then `identify` tries many small
-// adjustments and keeps the best.
-// scripts/scan_gallery.py makes the same fingerprints. Tested by tests/js/scan-core.test.mjs.
+// outline is found first (scan-outline.js), the fingerprints of the likely outlines are looked up in the server's table
+// of every printing (`lookup`, which sends those bits and nothing else), and `identify` then tries many small
+// adjustments against the few rows that came back and keeps the best.
+// scripts/scan_table.py makes the same fingerprints. Tested by tests/js/scan-core.test.mjs.
 
 export const CARD_RATIO = 63 / 88;
 // The picture `identify` takes: the card with a tenth of its width around it on every side.
@@ -12,7 +13,6 @@ export const CARD = { width: 320, height: 448 }; // the card's size within it
 export const WORDS = 24; // 32-bit words in a fingerprint, 8 for each of red, green and blue
 const GRID = 64; // cells along each side of a card
 const LOW = 16; // frequencies kept along each side
-const KEEP = 400; // rows the quick pass leaves for the careful one
 
 // The guide's rectangle in the box the video is shown in (CSS pixels): card-shaped and centred.
 export function guideRect(boxW, boxH, fill = 0.82) {
@@ -94,11 +94,13 @@ export function fingerprint(rgba, place, colours = [0, 1, 2], out = new Uint32Ar
 }
 fingerprint.at = new Int32Array(GRID * GRID * SAMPLES);
 
+// The bits of cells that are each the sum of the same number of pixels, whose places in `rgba` are in `at`.
 function bitsAt(rgba, at, colours, out) {
+  const samples = at.length / cells.length;
   for (const colour of colours) {
     for (let c = 0, k = 0; c < cells.length; c++) {
       let sum = 0;
-      for (let s = 0; s < SAMPLES; s++) sum += rgba[at[k++] + colour];
+      for (let s = 0; s < samples; s++) sum += rgba[at[k++] + colour];
       cells[c] = sum;
     }
     colourBits(out, colour * 8);
@@ -163,36 +165,29 @@ export function distance(a, aAt, b, bAt, from = 0, to = WORDS) {
   return sum;
 }
 
-function around(centre, turn, size, shift) {
-  const places = [];
-  for (const a of [0, -1, 1]) {
-    for (const b of [0, -1, 1]) {
-      for (const c of [0, -1, 1]) {
-        for (const d of [0, -1, 1]) {
-          places.push({
-            turn: centre.turn + a * turn, size: centre.size + b * size, x: centre.x + c * shift, y: centre.y + d * shift,
-          });
-        }
-      }
+const STRAIGHT = { turn: 0, size: 1, x: 0, y: 0 };
+
+// STRAIGHT, and small turns, sizes and shifts around it.
+const NUDGES = [];
+for (const a of [0, -1, 1]) {
+  for (const b of [0, -1, 1]) {
+    for (const c of [0, -1, 1]) {
+      for (const d of [0, -1, 1]) NUDGES.push({ turn: a * 1.2, size: 1 + b * 0.018, x: c * 4, y: d * 4 });
     }
   }
-  return places;
 }
 
-// The nearest rows of the gallery (WORDS words each) to the card in the picture, nearest first, and where the
-// card was. A quick pass compares only green at 81 coarse placements; a careful one takes the best placement
-// and the KEEP nearest rows. `from` skips the coarse placements, for a card known to be about there.
-export function identify(rgba, gallery, from = null) {
-  const rows = gallery.length / WORDS;
-  const places = from ? [from] : around({ turn: 0, size: 1, x: 0, y: 0 }, 3, 0.045, 9);
-  const nearest = new Uint16Array(rows).fill(999);
+// How near each of the fingerprints (WORDS words each) comes to the card in the picture as it is nudged about, nearest
+// first, and where the card was.
+export function identify(rgba, prints) {
+  const nearest = new Array(prints.length / WORDS).fill(999);
   const print = new Uint32Array(WORDS);
-  let place = places[0];
+  let place = STRAIGHT;
   let best = 999;
-  for (const candidate of places) {
-    fingerprint(rgba, candidate, [1], print);
-    for (let row = 0, at = 0; row < rows; row++, at += WORDS) {
-      const d = distance(print, 0, gallery, at, 8, 16);
+  for (const candidate of NUDGES) {
+    fingerprint(rgba, candidate, [0, 1, 2], print);
+    for (let row = 0; row < nearest.length; row++) {
+      const d = distance(print, 0, prints, row * WORDS);
       if (d < nearest[row]) nearest[row] = d;
       if (d < best) {
         best = d;
@@ -200,33 +195,9 @@ export function identify(rgba, gallery, from = null) {
       }
     }
   }
-  let kept = Array.from(nearest.keys());
-  if (rows > KEEP) {
-    const counts = new Uint32Array(1000);
-    for (const d of nearest) counts[d]++;
-    let cut = 0;
-    for (let total = counts[0]; total < KEEP; total += counts[cut]) cut++;
-    kept = kept.filter((row) => nearest[row] <= cut);
-  }
-  const final = new Map(kept.map((row) => [row, 999]));
-  let found = place;
-  best = 999;
-  for (const candidate of around(place, 1.2, 0.018, 4)) {
-    fingerprint(rgba, candidate, [0, 1, 2], print);
-    for (const row of kept) {
-      const d = distance(print, 0, gallery, row * WORDS);
-      if (d < final.get(row)) final.set(row, d);
-      if (d < best) {
-        best = d;
-        found = candidate;
-      }
-    }
-  }
-  const hits = [...final].map(([row, d]) => ({ row, distance: d })).sort((a, b) => a.distance - b.distance);
-  return { hits, place: found };
+  const hits = nearest.map((d, row) => ({ row, distance: d })).sort((a, b) => a.distance - b.distance);
+  return { hits, place };
 }
-
-const STRAIGHT = { turn: 0, size: 1, x: 0, y: 0 };
 
 // `quad` once `identify` has found the card at `place` in the straightened picture of it.
 export function adjusted(quad, place) {
@@ -244,90 +215,69 @@ export function adjusted(quad, place) {
 // What an outline may be of: the card, its sleeve (1.5 mm larger), or the coloured frame inside a black border that
 // can't be told from a dark table: today's, whose border is deeper at the bottom, or the older even one.
 const PARTS = [[0, 0, 1, 1], [-0.024, -0.017, 1.024, 1.017], [0.04, 0.03, 0.96, 0.925], [0.045, 0.033, 0.955, 0.967]];
-const PROMISING = 60; // green bits (of 255) that differ: near enough to look properly at once
+export const OUTLINES = 8; // looked up in a frame, each as every one of PARTS
 
-// The nearest a row of the gallery comes to the card in `quad`, by a quick look: green only, two points a cell.
-function glance(rgba, width, height, quad, gallery) {
+const at = new Int32Array(GRID * GRID * 2);
+
+// The fingerprint of the card in `quad` by a quick look, two points a cell.
+export function quickPrint(rgba, width, height, quad, out = new Uint32Array(WORDS)) {
   const [a, b, c, d, e, f, g, h] = perspective(quad);
-  for (let row = 0, cell = 0; row < GRID; row++) {
-    for (let col = 0; col < GRID; col++, cell++) {
-      let sum = 0;
+  for (let row = 0, k = 0; row < GRID; row++) {
+    for (let col = 0; col < GRID; col++) {
       for (const off of [0.25, 0.75]) {
         const u = (col + off) / GRID;
         const v = (row + off) / GRID;
         const w = g * u + h * v + 1;
         const x = Math.min(Math.max(Math.floor((a * u + b * v + c) / w), 0), width - 1);
         const y = Math.min(Math.max(Math.floor((d * u + e * v + f) / w), 0), height - 1);
-        sum += rgba[(y * width + x) * 4 + 1];
+        at[k++] = (y * width + x) * 4;
       }
-      cells[cell] = sum;
     }
   }
-  colourBits(glance.print, 8);
-  let near = 999;
-  for (let at = 0; at < gallery.length; at += WORDS) {
-    near = Math.min(near, distance(glance.print, 0, gallery, at, 8, 16));
-  }
-  return near;
+  return bitsAt(rgba, at, [0, 1, 2], out);
 }
-glance.print = new Uint32Array(WORDS);
 
-// Which of the outlines (quads, likeliest first) is a card the gallery knows: the hits as `identify` gives them and
-// the quad of the whole card. Stops at the first that `enough` accepts, else gives the
-// nearest. null if there are no outlines.
-export function identifyOutlines(rgba, width, height, quads, gallery, enough) {
-  let result = null;
-  const look = ({ quad }) => {
-    const picture = straighten(rgba, width, height, quad);
-    const { hits, place } = identify(picture, gallery, STRAIGHT);
-    const one = { hits, quad: adjusted(quad, place) };
-    if (!result || one.hits[0].distance < result.hits[0].distance) result = one;
-    return enough(one);
+// The server's answer to a lookup as `find` uses it: its rows' cards, their fingerprints in one array, and the cards
+// all of whose printings it can compare.
+export function unpack({ rows, whole }) {
+  const prints = new Uint32Array(rows.length * WORDS);
+  const bytes = new Uint8Array(prints.buffer);
+  rows.forEach((row, i) => bytes.set(Uint8Array.from(atob(row.print), (c) => c.charCodeAt(0)), i * WORDS * 4));
+  return { cards: rows, prints, whole: new Set(whole) };
+}
+
+// The card in the picture (RGBA bytes): {hits, quad, known, how}, where `hits` are rows of `known` (as `unpack` gives
+// it), empty if nothing in the picture is like a card in the table. It looks first where the last card was (`last`, an
+// earlier answer), which needs no lookup: `still` says whether that answer will do. Else it looks up the outlines
+// found, the `spot` where the card before was (the next one on a pile has the same place, and often no outline of its
+// own) and the `guide`, and looks closely at the two likeliest, stopping at the first that `enough` accepts. `shape` is
+// then the likeliest outline ({quad, score}), if there was one.
+export async function find(rgba, width, height, { last, spot, guide, outlines, lookup, still, enough }) {
+  const closely = (quad, known, how) => {
+    const { hits, place } = identify(straighten(rgba, width, height, quad), known.prints);
+    return { hits, quad: adjusted(quad, place), known, how };
   };
-  const rest = [];
-  for (const found of quads) {
-    const guesses = PARTS.map((part) => {
-      const quad = whole(found, part);
-      return { quad, near: glance(rgba, width, height, quad, gallery) };
-    });
-    const best = guesses.reduce((a, b) => (b.near < a.near ? b : a));
-    if (best.near > PROMISING) rest.push(best);
-    else if (look(best)) return result;
+  if (last) {
+    const one = closely(last.quad, last.known, 'last');
+    if (still(one)) return one;
   }
-  // None was promising: the best of them, though it's seldom a card. Looking at three costs a third of a second.
-  if (rest.length) look(rest.reduce((a, b) => (b.near < a.near ? b : a)));
-  return result;
-}
-
-// The card in the picture (RGBA bytes): its hits, its quad and `how` it was found. It looks where the last card was
-// (`last`, a quad or null), then for outlines (`outlines`, scan-outline.js's), then in the `guide` (a quad), and stops
-// at the first that `enough` accepts, else gives the nearest. The guide is slow and seldom needed, so once something
-// was found it is only tried if `thorough`.
-export function find(rgba, width, height, { gallery, last, guide, outlines, enough, thorough = true }) {
-  const tries = [
-    ['last', () => {
-      if (!last) return null;
-      const { hits, place } = identify(straighten(rgba, width, height, last), gallery, STRAIGHT);
-      return { hits, quad: adjusted(last, place) };
-    }],
-    ['outline', () => {
-      const quads = outlines(rgba, width, height).map(({ quad }) => quad);
-      return identifyOutlines(rgba, width, height, quads, gallery, enough);
-    }],
-    ['guide', () => {
-      const { hits, place } = identify(straighten(rgba, width, height, guide), gallery);
-      return { hits, quad: adjusted(guide, place) };
-    }],
-  ];
-  let best = null;
-  for (const [how, look] of tries) {
-    if (how === 'guide' && best && !thorough) break;
-    const one = look();
-    if (!one) continue;
-    if (enough(one)) return { ...one, how };
-    if (!best || one.hits[0].distance < best.hits[0].distance) best = { ...one, how };
+  const looks = [];
+  if (spot) looks.push({ quad: spot, how: 'spot' });
+  const shapes = outlines(rgba, width, height, OUTLINES);
+  for (const { quad } of shapes) {
+    for (const part of PARTS) looks.push({ quad: whole(quad, part), how: 'outline' });
   }
-  return best;
+  looks.push({ quad: guide, how: 'guide' });
+  const prints = new Uint32Array(looks.length * WORDS);
+  looks.forEach(({ quad }, i) => prints.set(quickPrint(rgba, width, height, quad), i * WORDS));
+  const known = unpack(await lookup(prints));
+  let best = { hits: [], quad: null, known, how: null };
+  for (const i of [...new Set(known.cards.map((card) => card.asked))].slice(0, 2)) {
+    const one = closely(looks[i].quad, known, looks[i].how);
+    if (!best.hits.length || one.hits[0].distance < best.hits[0].distance) best = one;
+    if (enough(one)) break;
+  }
+  return { ...best, shape: shapes[0] ?? null };
 }
 
 // The light in a picture (RGBA bytes): how bright it is, and how much of it is burnt out, both 0 to 1. There is no
@@ -344,16 +294,38 @@ export function light(rgba) {
 }
 
 // The best `n` different cards among the hits, each with its printings found, nearest first.
-export function byCard(hits, cards, n = 3) {
+export function byCard({ hits, known }, n = 3) {
   const found = new Map();
   for (const { row, distance: d } of hits) {
-    const card = cards[row];
-    if (!found.has(card.oracle)) {
+    const { card, name, id } = known.cards[row];
+    if (!found.has(card)) {
       if (found.size === n) continue;
-      found.set(card.oracle, { name: card.name, distance: d, printings: [] });
+      found.set(card, { card, name, distance: d, printings: [] });
     }
-    const { printings } = found.get(card.oracle);
-    if (!printings.some((p) => p.id === card.id)) printings.push({ ...card, distance: d });
+    const { printings } = found.get(card);
+    if (!printings.some((p) => p.id === id)) printings.push({ ...known.cards[row], row, distance: d });
   }
   return [...found.values()];
+}
+
+// Measured on simulated photos against a table of 15,632 faces: of 2,375 of known cards 89% were sure and none wrong;
+// of 1,600 of unknown cards, or of none, none was sure. The lead over the next card does most
+// of the work, and holds up as the table grows. A wrong printing of the right card once led by 20 bits.
+const SURE = 175; // bits that may differ
+const LEAD = 30; // bits the next card must be behind
+const PRINTING_LEAD = 30; // bits the card's next printing must be behind
+export const GUESS = 210; // past this a card isn't where it was: something covers it
+export const OFFER = 190; // past this the nearest cards are chance, and not worth offering
+
+// What to make of an answer from `find`: the nearest cards, whether the first is `sure`, and its `printing` if that is
+// sure too. A reprint with the same art differs from the original in less than a photo's own noise, so then, or when
+// the table can't compare all of the card's printings, it is null: better none than a wrong one.
+export function judge(one) {
+  const matches = byCard(one);
+  const [first, second] = matches;
+  const sure = Boolean(first) && first.distance <= SURE && (!second || second.distance - first.distance >= LEAD);
+  if (!sure) return { matches, sure, printing: null };
+  const [nearest, next] = first.printings;
+  const clear = one.known.whole.has(first.card) && (!next || next.distance - nearest.distance >= PRINTING_LEAD);
+  return { matches, sure, printing: clear ? nearest : null };
 }

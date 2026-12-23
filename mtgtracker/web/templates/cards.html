@@ -7,6 +7,7 @@
 {% block panel %}{% include "_card_panel.html" %}{% endblock %}
 {% block content %}
 <h1>{% if can_edit %}Cards{% else %}{{ owner.display_name }}'s cards{% endif %}</h1>
+{% if can_edit and can_scan(request) %}<p class="eyebrow"><a href="/scan">Scan cards</a></p>{% endif %}
 {% if not can_edit %}<p class="eyebrow"><a href="/people/{{ owner.id }}">{{ owner.display_name }}</a> · read-only</p>{% endif %}
 {% if value %}{{ v.summary(value, "/values") }}{% endif %}
 <div class="catalog">

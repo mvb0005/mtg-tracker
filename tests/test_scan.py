@@ -1,14 +1,17 @@
-"""The on-device card scanner prototype (web/routes/scan.py): off by default, and it takes no pictures."""
+"""The scanner's pages (web/routes/scan.py) and its scripts. The table is test_scan_table.py's, saving is
+test_scans.py's."""
 
-import json
 import re
 import shutil
+import sqlite3
 import subprocess
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from mtgtracker import scantable
+from mtgtracker.web.api.v1 import scan as api
 from mtgtracker.web.app import create_app
 from mtgtracker.web.routes import scan
 
@@ -17,66 +20,64 @@ STATIC = ROOT / "mtgtracker" / "web" / "static"
 
 
 @pytest.fixture
-def scanner(db_path, monkeypatch):
-    monkeypatch.setenv("MTG_SCAN_PROTOTYPE", "1")
+def client(db_path, cache_dir):
     return TestClient(create_app(db_path))
 
 
-def test_it_is_off_by_default(db_path, monkeypatch):
-    monkeypatch.delenv("MTG_SCAN_PROTOTYPE", raising=False)
-    client = TestClient(create_app(db_path))
-    assert client.get("/dev/scan").status_code == 404
-    assert client.get("/dev/scan/gallery.json").status_code == 404
+@pytest.fixture
+def table(db_path):
+    path = scantable.path_for(db_path)
+    path.parent.mkdir()
+    conn = sqlite3.connect(path)
+    conn.executescript(scantable.SCHEMA)
+    conn.close()
 
 
-def test_the_page_uses_the_sample_and_is_not_in_the_nav(scanner):
-    page = scanner.get("/dev/scan")
+def test_without_a_table_nothing_links_to_it(client):
+    page = client.get("/scan")
     assert page.status_code == 200
-    for start in ('data-core="/static/scan-core.js?v=', 'data-camera="/static/scan-camera.js?v=',
-                  'data-outline="/static/scan-outline.js?v=',
-                  'data-gallery="/static/scan-sample"',
-                  'src="/static/scan.js?v='):  # root-relative, so they work behind an HTTPS tunnel
-        assert start in page.text
-    assert "/dev/scan" not in re.search(r"<nav>.*?</nav>", page.text, re.S)[0]
-    assert page.headers["content-security-policy"] == scan.CSP
-    assert scanner.get("/dev/scan/gallery.json").status_code == 404
+    assert "no table of cards" in page.text
+    assert "scan.js" not in page.text
+    for path in ("/cards", "/decks/1", "/people/1"):
+        assert 'href="/scan' not in client.get(path).text
 
 
-def test_a_folder_serves_its_own_gallery_and_nothing_else(db_path, tmp_path, monkeypatch):
-    folder = tmp_path / "scan"
-    folder.mkdir()
-    (folder / "gallery.json").write_text("{}")
-    (folder / "secret.txt").write_text("no")
-    monkeypatch.setenv("MTG_SCAN_PROTOTYPE", str(folder))
-    client = TestClient(create_app(db_path))
-    assert 'data-gallery="/dev/scan/gallery"' in client.get("/dev/scan").text
-    assert client.get("/dev/scan/gallery.json").json() == {}
-    assert client.get("/dev/scan/gallery.bin").status_code == 404  # allowed, but not built
-    assert client.get("/dev/scan/secret.txt").status_code == 404
-    assert client.get("/dev/scan/..%2Fsecret.txt").status_code == 404
+def test_the_page(client, table):
+    page = client.get("/scan?deck=2")
+    for name in ("core", "camera", "outline", "session", "signal", "api"):
+        assert f'data-{name}="/static/scan-{name}.js?v=' in page.text
+    assert 'src="/static/scan.js?v=' in page.text
+    assert page.headers["content-security-policy"] == scan.CSP == "connect-src 'self'; form-action 'none'"
+    assert re.findall(r'<option value="deck-(\d+)" selected>', page.text) == ["2"]
+    assert 'href="/scan"' in client.get("/cards").text
+    assert 'href="/scan?deck=1"' in client.get("/decks/1").text
+    assert client.get("/dev/scan", follow_redirects=False).headers["location"] == "/scan"
 
 
-def test_the_sample_gallery_is_whole():
-    cards = json.loads((STATIC / "scan-sample.json").read_text(encoding="utf-8"))["cards"]
-    assert (STATIC / "scan-sample.bin").stat().st_size == len(cards) * 96
-
-
-def test_there_is_nothing_to_send_a_picture_to(scanner):
-    assert {m for r in scan.router.routes for m in r.methods} == {"GET"}
-    assert scanner.post("/dev/scan", content=b"jpeg").status_code == 405
-    ways_out = ("method:", "XMLHttpRequest", "sendBeacon", "WebSocket", "toBlob", "toDataURL", "FormData")
+def test_there_is_nothing_to_send_a_picture_to(client, table):
+    """The page can only reach this site (its CSP), only one script sends anything, and what the site takes is
+    fingerprints (at most 3,840 bytes: test_scan_table.py) and JSON with no field for a picture."""
+    assert {m for r in scan.router.routes for m in r.methods if "scan" in r.path} == {"GET"}
+    assert {r.path for r in api.router.routes if "POST" in r.methods} == {"/scan/lookup", "/scan/sessions"}
+    assert scantable.MOST * scantable.PRINT < 4_000
+    assert set(api.CardIn.model_fields) == {"name", "scryfall_id", "finish"}
+    ways_out = ("XMLHttpRequest", "sendBeacon", "WebSocket", "toBlob", "toDataURL", "FormData", "RTCPeer")
     for script in STATIC.glob("scan*.js"):
         source = script.read_text(encoding="utf-8")
         for way_out in ways_out:
             assert way_out not in source, script.name
+        if script.name != "scan-api.js":
+            assert "fetch(" not in source, script.name
+            assert "method:" not in source, script.name
 
 
-@pytest.mark.parametrize("module", ["scan-core", "scan-camera", "scan-outline"])
+@pytest.mark.parametrize("module", ["scan-core", "scan-camera", "scan-outline", "scan-session"])
 def test_the_scripts(module, tmp_path):
     node = shutil.which("node")
     if node is None:
         pytest.skip("needs Node")
-    shutil.copy(STATIC / f"{module}.js", tmp_path / f"{module}.mjs")
+    for script in STATIC.glob("scan-*.js"):
+        shutil.copy(script, tmp_path / f"{script.stem}.mjs")
     shutil.copy(ROOT / "tests" / "js" / f"{module}.test.mjs", tmp_path)
     run = subprocess.run(
         [node, "--test", f"{module}.test.mjs"],

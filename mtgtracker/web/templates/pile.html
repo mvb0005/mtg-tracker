@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% set active = "cards" %}
+{% block title %}{{ pile.name if pile else "No such pile" }}{% endblock %}
+{% block content %}
+<p class="eyebrow"><a href="/cards">Cards</a> <span aria-hidden="true">/</span> Piles</p>
+<h1>{{ pile.name if pile else "No such pile" }}</h1>
+{% include "_flash.html" %}
+{% if pile %}
+<p class="subtle">{{ cards | length }} card{{ "s" if cards | length != 1 }}, from the top of the pile down. Scanned since {{ pile.created_at[:10] }}. A card leaves the pile when it goes into a deck.</p>
+<nav class="deck-actions" aria-label="Pile actions">
+  {% if can_scan(request) %}<a class="btn" href="/scan?pile={{ pile.id }}">Scan more on top</a>{% endif %}
+</nav>
+<ol class="scan-list">
+  {% for c in cards %}
+  <li>
+    {% if c.art.image %}<img src="{{ c.art.image }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="scan-noart"></span>{% endif %}
+    <div>
+      <strong>{{ c.card_name }}</strong>
+      <div class="subtle"><a href="/printings/{{ c.id }}">{% if c.scryfall_id %}{{ c.set_code | upper }} #{{ c.collector_number }}{% else %}Pick printing{% endif %}</a>{% if c.finish != "nonfoil" %} · {{ c.finish }}{% endif %}</div>
+    </div>
+    <span class="scan-place">{{ loop.index }}</span>
+  </li>
+  {% endfor %}
+</ol>
+<form method="post" action="/piles/{{ pile.id }}/break-up">
+  <p class="subtle"><button type="submit">Forget this pile</button> if it was shuffled or put away. The cards stay in your collection.</p>
+</form>
+{% endif %}
+{% endblock %}
