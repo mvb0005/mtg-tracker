@@ -65,7 +65,7 @@ def test_migration_0022_on_a_populated_db(tmp_path):
     conn.commit()
     before = [tuple(r) for r in conn.execute("SELECT * FROM lots ORDER BY id")]
 
-    assert db.migrate(conn) == len(db._migration_files())
+    assert db.migrate(conn, target_version=22) == 22
     after = [tuple(r) for r in conn.execute("SELECT * FROM lots ORDER BY id")]
     assert after == [(*r, None, None, None) for r in before]
     # What the previous release does still works: its inserts name their columns, and deletes are plain.
