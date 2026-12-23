@@ -1,6 +1,6 @@
-// Prototype: identify a card from the camera, on this device. A frame goes from the <video> to a canvas
-// to the model to a search of the gallery, and is overwritten by the next one. Every request here is a GET
-// of a fixed file; the matches' pictures come from Scryfall by card id, like the rest of the site's.
+// Prototype: identify a card from the camera, on this device. A frame goes from the <video> to a canvas to a
+// search of the gallery, and is overwritten by the next one. Every request here is a GET of a fixed file; the
+// matches' pictures come from Scryfall by card id, like the rest of the site's.
 const root = document.getElementById('scan');
 const core = await import(root.dataset.core);
 const $ = (name) => root.querySelector(`[data-${name}]`);
@@ -9,12 +9,14 @@ const view = root.querySelector('.scan-view');
 const guide = root.querySelector('.scan-guide');
 const status = $('status');
 
-const SURE = 0.6; // a best match below this is shown as unsure
+// A match is sure when few bits differ and the next card is clearly further.
+const SURE = 180;
+const MARGIN = 15;
 const REST_MS = 150; // between frames, so the page stays responsive and the phone cool
 
 const canvas = document.createElement('canvas');
-canvas.width = core.INPUT.width;
-canvas.height = core.INPUT.height;
+canvas.width = core.PICTURE.width;
+canvas.height = core.PICTURE.height;
 const context = canvas.getContext('2d', { willReadFrequently: true });
 context.imageSmoothingQuality = 'high';
 
@@ -26,46 +28,43 @@ const tally = { exact: 0, card: 0, top3: 0, wrong: 0 };
 const misses = [];
 
 async function load() {
-  const assets = new URL(root.dataset.assets, location.href).href;
   const get = async (url) => {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`${url}: ${response.status}`);
     return response;
   };
-  const started = performance.now();
-  const ort = await import(`${assets}ort.wasm.min.mjs`);
-  ort.env.wasm.wasmPaths = assets;
-  ort.env.wasm.numThreads = 1; // more needs cross-origin isolation, which would block Scryfall's pictures
-  const [model, info, vectors] = await Promise.all([
-    get(`${assets}embed.onnx`).then((r) => r.arrayBuffer()),
+  const [info, prints] = await Promise.all([
     get(`${root.dataset.gallery}.json`).then((r) => r.json()),
     get(`${root.dataset.gallery}.bin`).then((r) => r.arrayBuffer()),
   ]);
-  const session = await ort.InferenceSession.create(model, { executionProviders: ['wasm'] });
   const cards = info.cards.map(([id, face, name, set, number, oracle]) => ({ id, face, name, set, number, oracle }));
-  return { ort, session, cards, info, vectors: new Int8Array(vectors), loadMs: performance.now() - started };
+  return { cards, prints: new Uint32Array(prints), place: null };
 }
 
-// source: anything drawImage takes; rect: the card's place in it, in the source's pixels.
-async function identify(source, rect) {
-  const t0 = performance.now();
-  const { width, height } = core.INPUT;
+// source: anything drawImage takes; rect: the card with its margin, in the source's pixels.
+function look(source, rect) {
+  const started = performance.now();
+  const { width, height } = core.PICTURE;
   context.drawImage(source, rect.x, rect.y, rect.width, rect.height, 0, 0, width, height);
-  const input = core.toTensor(context.getImageData(0, 0, width, height).data);
-  const t1 = performance.now();
-  const { ort, session, cards, info, vectors } = scanner;
-  const output = await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, height, width]) });
-  const vector = output[session.outputNames[0]].data;
-  const t2 = performance.now();
-  const matches = core.byCard(core.search(vector, vectors, info.dim, info.scale, 60), cards);
-  const t3 = performance.now();
-  return { matches, vector, ms: { prepare: t1 - t0, model: t2 - t1, search: t3 - t2, total: t3 - t0 } };
+  const { data } = context.getImageData(0, 0, width, height);
+  // The last sure match says where cards sit in this holder; search the whole frame only if that fails.
+  let result = scanner.place && judge(core.identify(data, scanner.prints, scanner.place));
+  if (!result?.sure) result = judge(core.identify(data, scanner.prints));
+  scanner.place = result.sure ? result.place : null;
+  return { ...result, ms: performance.now() - started };
+}
+
+function judge({ hits, place }) {
+  const matches = core.byCard(hits, scanner.cards);
+  const sure = matches[0].distance <= SURE
+    && (matches.length < 2 || matches[1].distance - matches[0].distance >= MARGIN);
+  return { matches, place, sure };
 }
 
 function placeGuide() {
   const r = core.guideRect(view.clientWidth, view.clientHeight);
   Object.assign(guide.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px` });
-  return core.toVideoPixels(r, view.clientWidth, view.clientHeight, video.videoWidth, video.videoHeight);
+  return core.pictureRect(r, view.clientWidth, view.clientHeight, video.videoWidth, video.videoHeight);
 }
 
 const imageUrl = ({ id, face }) =>
@@ -77,14 +76,13 @@ function el(tag, text) {
   return node;
 }
 
-function show({ matches, ms }) {
-  const sure = matches[0]?.score >= SURE;
+function show({ matches, sure, ms }) {
   guide.classList.toggle('sure', sure);
-  times.push(ms.total);
+  times.push(ms);
   if (times.length > 20) times.shift();
   const typical = [...times].sort((a, b) => a - b)[times.length >> 1];
   status.textContent = `${sure ? 'Best match first.' : 'Not sure: straighten the card or cut the glare.'} `
-    + `${typical.toFixed(0)} ms a frame (model ${ms.model.toFixed(0)}, search ${ms.search.toFixed(1)}), `
+    + `${ms.toFixed(0)} ms this frame, ${typical.toFixed(0)} typical, `
     + `${scanner.cards.length} pictures known, camera ${video.videoWidth}x${video.videoHeight}.`;
   const key = JSON.stringify(matches.map((m) => m.printings[0].id));
   if (key === last?.key) {
@@ -99,7 +97,7 @@ function show({ matches, ms }) {
     image.alt = '';
     image.referrerPolicy = 'no-referrer';
     const text = el('div');
-    text.append(el('strong', match.name), el('div', `Similarity ${match.score.toFixed(2)}`));
+    text.append(el('strong', match.name), el('div', `${match.distance} of 768 bits differ`));
     const printings = match.printings.slice(0, 6).map((p) => `${p.set.toUpperCase()} #${p.number}`).join(', ');
     text.append(el('div', `Closest printings: ${printings}`));
     item.append(image, text);
@@ -109,7 +107,7 @@ function show({ matches, ms }) {
 
 async function loop() {
   while (running) {
-    if (video.videoWidth) show(await identify(video, placeGuide()));
+    if (video.videoWidth) show(look(video, placeGuide()));
     await new Promise((resolve) => setTimeout(resolve, REST_MS));
   }
 }
@@ -130,7 +128,6 @@ async function start() {
     if (!scanner) {
       status.textContent = 'Loading the scanner…';
       scanner = await load();
-      root.dataset.loadMs = scanner.loadMs.toFixed(0);
     }
     running = true;
     $('start').hidden = true;
@@ -161,7 +158,7 @@ for (const button of root.querySelectorAll('[data-mark]')) {
     tally[mark]++;
     const first = last.matches[0];
     if (mark !== 'exact') {
-      misses.push(`${mark}: saw ${first.name} ${first.printings[0].set} #${first.printings[0].number} (${first.score.toFixed(2)})`);
+      misses.push(`${mark}: saw ${first.name} ${first.printings[0].set} #${first.printings[0].number} (${first.distance})`);
     }
     $('log').textContent = [
       `right printing ${tally.exact}, right card ${tally.card}, second or third ${tally.top3}, wrong ${tally.wrong}`,
@@ -170,5 +167,3 @@ for (const button of root.querySelectorAll('[data-mark]')) {
   });
 }
 addEventListener('pagehide', () => video.srcObject?.getTracks().forEach((track) => track.stop()));
-
-export { identify, load };

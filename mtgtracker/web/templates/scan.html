@@ -3,12 +3,9 @@
 {% block content %}
 <h1>Scan a card</h1>
 <p class="subtle">Prototype. The camera picture is read on this device and never sent anywhere. Nothing is added to your collection.</p>
-{% if missing %}
-<p>Missing from the scanner's folder: {{ missing | join(", ") }}. Run <code>scripts/scan_assets.py</code>.</p>
-{% else %}
 {% set core = url_for('static', path='scan-core.js') ~ "?v=" ~ static_version('scan-core.js') %}
-<div id="scan" data-core="{{ core }}" data-assets="/dev/scan/assets/"
-  data-gallery="{% if own_gallery %}/dev/scan/assets/gallery{% else %}{{ url_for('static', path='scan-sample') }}{% endif %}">
+<div id="scan" data-core="{{ core }}"
+  data-gallery="{% if own_gallery %}/dev/scan/gallery{% else %}{{ url_for('static', path='scan-sample') }}{% endif %}">
   <div class="scan-view">
     <video playsinline muted></video>
     <div class="scan-guide" hidden></div>
@@ -41,5 +38,4 @@
   #scan pre { white-space: pre-wrap; }
 </style>
 <script type="module" src="{{ url_for('static', path='scan.js') }}?v={{ static_version('scan.js') }}"></script>
-{% endif %}
 {% endblock %}

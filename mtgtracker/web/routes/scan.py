@@ -1,9 +1,12 @@
-"""Prototype: a card scanner that runs in the browser (camera, model and search
-are all on the phone). Off unless MTG_SCAN_ASSETS names the folder that
-scripts/scan_assets.py filled; not linked from anywhere, and it writes nothing.
+"""Prototype: a card scanner that runs in the browser (camera, fingerprint and
+search are all on the phone). Off unless MTG_SCAN_PROTOTYPE is set, not linked
+from anywhere, and it writes nothing.
+
+MTG_SCAN_PROTOTYPE=1 uses the small gallery in static/; a folder uses the
+gallery scripts/scan_gallery.py wrote there.
 
 There is deliberately no route that accepts a picture. The page only GETs its
-assets, and its CSP keeps scripts from connecting to any other host."""
+gallery, and its CSP keeps scripts from connecting to any other host."""
 
 from __future__ import annotations
 
@@ -17,39 +20,33 @@ from mtgtracker.web.deps import me, render
 
 router = APIRouter()
 
-# The only files served, with their types (Windows' registry can get .mjs wrong).
-ASSETS = {
-    "ort.wasm.min.mjs": "text/javascript",
-    "ort-wasm-simd-threaded.mjs": "text/javascript",
-    "ort-wasm-simd-threaded.wasm": "application/wasm",
-    "embed.onnx": "application/octet-stream",
-    "gallery.bin": "application/octet-stream",
-    "gallery.json": "application/json",
-}
+GALLERY = {"gallery.bin": "application/octet-stream", "gallery.json": "application/json"}
 CSP = "connect-src 'self'; form-action 'none'"
 
 
-def assets_dir() -> Path | None:
-    folder = os.environ.get("MTG_SCAN_ASSETS", "")
-    return Path(folder) if folder else None
+def enabled() -> bool:
+    return bool(os.environ.get("MTG_SCAN_PROTOTYPE"))
+
+
+def gallery_dir() -> Path | None:
+    """The folder with a gallery of its own, or None for the sample."""
+    folder = Path(os.environ.get("MTG_SCAN_PROTOTYPE", ""))
+    return folder if (folder / "gallery.json").is_file() else None
 
 
 @router.get("/dev/scan", response_class=HTMLResponse)
 def scan_page(request: Request):
     me(request)
-    folder = assets_dir()
-    missing = [n for n in ASSETS if not n.startswith("gallery.") and not (folder / n).is_file()]
-    response = render(
-        request, "scan.html", missing=missing, own_gallery=(folder / "gallery.json").is_file()
-    )
+    response = render(request, "scan.html", own_gallery=gallery_dir() is not None)
     response.headers["Content-Security-Policy"] = CSP
     return response
 
 
-@router.get("/dev/scan/assets/{name}")
-def scan_asset(name: str, request: Request):
+@router.get("/dev/scan/{name}")
+def scan_gallery(name: str, request: Request):
     me(request)
-    path = assets_dir() / name
-    if name not in ASSETS or not path.is_file():
+    folder = gallery_dir()
+    if folder is None or name not in GALLERY or not (folder / name).is_file():
         raise HTTPException(status_code=404, detail="No such file")
-    return FileResponse(path, media_type=ASSETS[name], headers={"Cache-Control": "private, no-cache"})
+    headers = {"Cache-Control": "private, no-cache"}
+    return FileResponse(folder / name, media_type=GALLERY[name], headers=headers)

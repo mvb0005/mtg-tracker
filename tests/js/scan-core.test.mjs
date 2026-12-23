@@ -1,9 +1,39 @@
 // The scanner prototype's arithmetic (web/static/scan-core.js). Run by tests/test_scan.py, which copies it beside this file.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { byCard, CARD_RATIO, guideRect, search, toTensor, toVideoPixels } from './scan-core.mjs';
+import { byCard, CARD_RATIO, distance, fingerprint, guideRect, identify, PICTURE, pictureRect, WORDS } from './scan-core.mjs';
 
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} is not ${b}`);
+const STRAIGHT = { turn: 0, size: 1, x: 0, y: 0 };
+
+// A made-up card: soft coloured blobs, drawn into the picture at `place`.
+function draw(seed, place = STRAIGHT) {
+  let state = seed;
+  const random = () => (state = (state * 16807) % 2147483647) / 2147483647;
+  const blobs = Array.from({ length: 30 }, () => ({
+    x: random(), y: random(), r: 0.05 + random() * 0.15, colour: [random(), random(), random()].map((c) => c * 200 - 60),
+  }));
+  const { width, height } = PICTURE;
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  const turn = (-place.turn * Math.PI) / 180;
+  for (let py = 0; py < height; py++) {
+    for (let px = 0; px < width; px++) {
+      const dx = (px - width / 2 - place.x) / place.size;
+      const dy = (py - height / 2 - place.y) / place.size;
+      const x = (dx * Math.cos(turn) - dy * Math.sin(turn)) / 320 + 0.5;
+      const y = (dx * Math.sin(turn) + dy * Math.cos(turn)) / 448 + 0.5;
+      const at = (py * width + px) * 4;
+      const inside = x > 0 && x < 1 && y > 0 && y < 1;
+      for (let c = 0; c < 3; c++) {
+        let v = inside ? 90 : 20;
+        if (inside) for (const b of blobs) v += b.colour[c] * Math.exp(-((x - b.x) ** 2 + (y - b.y) ** 2) / b.r ** 2);
+        rgba[at + c] = v;
+      }
+      rgba[at + 3] = 255;
+    }
+  }
+  return rgba;
+}
 
 test('the guide is card-shaped, centred and inside the box, wide or tall', () => {
   for (const [w, h] of [[390, 600], [900, 400]]) {
@@ -15,28 +45,27 @@ test('the guide is card-shaped, centred and inside the box, wide or tall', () =>
   }
 });
 
-test('the guide maps to video pixels through object-fit: cover', () => {
+test('the guide and its margin map to video pixels through object-fit: cover', () => {
   // A 1000x1000 video in a 200x400 box is shown at 0.4, with 100 CSS pixels cut off each side.
-  const r = toVideoPixels({ x: 0, y: 0, width: 200, height: 400 }, 200, 400, 1000, 1000);
-  assert.deepEqual(r, { x: 250, y: 0, width: 500, height: 1000 });
-  // A box wider than the video cuts off the top and bottom instead.
-  const wide = toVideoPixels({ x: 0, y: 0, width: 400, height: 200 }, 400, 200, 1000, 1000);
-  assert.deepEqual(wide, { x: 0, y: 250, width: 1000, height: 500 });
+  const r = pictureRect({ x: 20, y: 88, width: 160, height: 224 }, 200, 400, 1000, 1000);
+  near(r.width, 400 * 1.2);
+  near(r.height, 560 * (538 / 448));
+  near(r.x + r.width / 2, 500);
+  near(r.y + r.height / 2, 500);
 });
 
-test('pixels become RGB planes with ImageNet normalisation', () => {
-  const t = toTensor(new Uint8ClampedArray([255, 0, 0, 255, 0, 255, 0, 255]));
-  assert.equal(t.length, 6);
-  near(t[0], (1 - 0.485) / 0.229, 1e-5); // red plane, red pixel
-  near(t[1], -0.485 / 0.229, 1e-5);
-  near(t[3], (1 - 0.456) / 0.224, 1e-5); // green plane, green pixel
-});
-
-test('search ranks by cosine and keeps k', () => {
-  const gallery = Int8Array.from([100, 0, 0, 100, 71, 71]);
-  const hits = search([2, 0.1], gallery, 2, 100, 2);
-  assert.deepEqual(hits.map((h) => h.row), [0, 2]);
-  near(hits[0].score, 2 / Math.hypot(2, 0.1), 1e-6);
+test('a card is found where it lies, among others, and the place carries to the next', () => {
+  const cards = Array.from({ length: 12 }, (_, i) => draw(i + 1));
+  const gallery = new Uint32Array(cards.length * WORDS);
+  cards.forEach((card, i) => gallery.set(fingerprint(card, STRAIGHT), i * WORDS));
+  const place = { turn: 3, size: 1.04, x: 9, y: -7 };
+  const seen = draw(5, place);
+  assert.ok(distance(fingerprint(seen, STRAIGHT), 0, gallery, 4 * WORDS) > 200, 'unaligned, it is lost');
+  const { hits, place: found } = identify(seen, gallery);
+  assert.equal(hits[0].row, 4);
+  assert.ok(hits[0].distance < 90 && hits[1].distance > 200, JSON.stringify(hits.slice(0, 2)));
+  assert.ok(Math.abs(found.turn - 3) < 1.5 && Math.abs(found.x - 9) < 5, JSON.stringify(found));
+  assert.equal(identify(draw(9, place), gallery, found).hits[0].row, 8);
 });
 
 test('hits group into cards, each with its printings', () => {
@@ -44,6 +73,6 @@ test('hits group into cards, each with its printings', () => {
     { id: 'a1', oracle: 'a', name: 'A' }, { id: 'b1', oracle: 'b', name: 'B' },
     { id: 'a2', oracle: 'a', name: 'A' }, { id: 'c1', oracle: 'c', name: 'C' },
   ];
-  const out = byCard([0, 1, 2, 3].map((row) => ({ row, score: 1 - row / 10 })), cards, 2);
+  const out = byCard([0, 1, 2, 3].map((row) => ({ row, distance: row })), cards, 2);
   assert.deepEqual(out.map((c) => [c.name, c.printings.map((p) => p.id)]), [['A', ['a1', 'a2']], ['B', ['b1']]]);
 });

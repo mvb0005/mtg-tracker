@@ -1,5 +1,6 @@
 """The on-device card scanner prototype (web/routes/scan.py): off by default, and it takes no pictures."""
 
+import json
 import re
 import shutil
 import subprocess
@@ -16,36 +17,44 @@ STATIC = ROOT / "mtgtracker" / "web" / "static"
 
 
 @pytest.fixture
-def scanner(db_path, tmp_path, monkeypatch):
-    folder = tmp_path / "scan"
-    folder.mkdir()
-    (folder / "embed.onnx").write_bytes(b"model")
-    (folder / "secret.txt").write_text("no")
-    monkeypatch.setenv("MTG_SCAN_ASSETS", str(folder))
+def scanner(db_path, monkeypatch):
+    monkeypatch.setenv("MTG_SCAN_PROTOTYPE", "1")
     return TestClient(create_app(db_path))
 
 
 def test_it_is_off_by_default(db_path, monkeypatch):
-    monkeypatch.delenv("MTG_SCAN_ASSETS", raising=False)
+    monkeypatch.delenv("MTG_SCAN_PROTOTYPE", raising=False)
     client = TestClient(create_app(db_path))
     assert client.get("/dev/scan").status_code == 404
-    assert client.get("/dev/scan/assets/embed.onnx").status_code == 404
+    assert client.get("/dev/scan/gallery.json").status_code == 404
 
 
-def test_the_page_says_what_is_missing_and_is_not_in_the_nav(scanner):
+def test_the_page_uses_the_sample_and_is_not_in_the_nav(scanner):
     page = scanner.get("/dev/scan")
     assert page.status_code == 200
-    assert "ort.wasm.min.mjs" in page.text
-    assert "embed.onnx" not in page.text.split("Missing")[1].split("</p>")[0]
+    assert "/static/scan-sample" in page.text
     assert "/dev/scan" not in re.search(r"<nav>.*?</nav>", page.text, re.S)[0]
     assert page.headers["content-security-policy"] == scan.CSP
+    assert scanner.get("/dev/scan/gallery.json").status_code == 404
 
 
-def test_only_the_named_files_are_served(scanner):
-    assert scanner.get("/dev/scan/assets/embed.onnx").content == b"model"
-    assert scanner.get("/dev/scan/assets/secret.txt").status_code == 404
-    assert scanner.get("/dev/scan/assets/gallery.bin").status_code == 404  # allowed, but not built
-    assert scanner.get("/dev/scan/assets/..%2Fsecret.txt").status_code == 404
+def test_a_folder_serves_its_own_gallery_and_nothing_else(db_path, tmp_path, monkeypatch):
+    folder = tmp_path / "scan"
+    folder.mkdir()
+    (folder / "gallery.json").write_text("{}")
+    (folder / "secret.txt").write_text("no")
+    monkeypatch.setenv("MTG_SCAN_PROTOTYPE", str(folder))
+    client = TestClient(create_app(db_path))
+    assert 'data-gallery="/dev/scan/gallery"' in client.get("/dev/scan").text
+    assert client.get("/dev/scan/gallery.json").json() == {}
+    assert client.get("/dev/scan/gallery.bin").status_code == 404  # allowed, but not built
+    assert client.get("/dev/scan/secret.txt").status_code == 404
+    assert client.get("/dev/scan/..%2Fsecret.txt").status_code == 404
+
+
+def test_the_sample_gallery_is_whole():
+    cards = json.loads((STATIC / "scan-sample.json").read_text(encoding="utf-8"))["cards"]
+    assert (STATIC / "scan-sample.bin").stat().st_size == len(cards) * 96
 
 
 def test_there_is_nothing_to_send_a_picture_to(scanner):
