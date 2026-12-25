@@ -9,7 +9,7 @@ import pytest
 
 from mtgtracker import db, deckmods, scryfall
 from tests.conftest import install_transport
-from tests.test_api import API, person, snapshot
+from tests.test_api import API, error, person, rows, snapshot
 from tests.test_api import world as _world
 from tests.test_multiuser import two_users  # noqa: F401
 
@@ -135,3 +135,34 @@ def test_a_list_with_the_carrier_leaves_your_copy_of_the_other_card_alone(world,
     queued = deckmods.import_list(conn, plain.deck_id, "1 Harmonized Trio", commit=False)
     assert (queued.planned, queued.in_deck) == ([TRIO["name"]], [])
     conn.rollback()
+
+
+def test_an_add_can_name_the_exact_printing(world, scryfall_api):
+    keen, client = world["keen"], person(world)
+    url = f"{API}/decks/{keen}/changes"
+    body = {"adds": [{"name": "Delver of Secrets"}, {"scryfall_id": BRAINSTORM["id"]}],
+            "cuts": [{"name": "Counterspell"}], "expect_version": 1}
+    before = snapshot(world)
+    dry = client.post(f"{url}?dry_run=1", json=body)
+    assert dry.status_code == 200, dry.text
+    assert snapshot(world) == before
+    done = client.post(url, json=body)
+    assert done.json()["added"] == ["Brainstorm", DELVER["name"]]
+    wants = rows(world, "SELECT card_name, scryfall_id FROM deck_wants WHERE deck_id = ? ORDER BY id", keen)
+    assert wants == [
+        (DELVER["name"], DELVER["id"]), ("Brainstorm", BRAINSTORM["id"])]
+
+
+def test_a_printing_id_that_cannot_be_added(world, scryfall_api):
+    keen, client = world["keen"], person(world)
+    before = snapshot(world, restore_dir=False)
+
+    def add(**entry):
+        return client.post(f"{API}/decks/{keen}/changes", json={
+            "adds": [{"name": "Brainstorm"}, entry], "expect_version": 1})
+    unknown = add(scryfall_id="00000000-0000-4000-8000-000000000099")
+    assert (unknown.status_code, error(unknown)["code"]) == (422, "rejected")
+    assert "00000000-0000-4000-8000-000000000099" in error(unknown)["message"]
+    assert add(scryfall_id="not-an-id").status_code == 422
+    assert add(name="Brainstorm", scryfall_id=BRAINSTORM["id"]).status_code == 422
+    assert snapshot(world, restore_dir=False) == before

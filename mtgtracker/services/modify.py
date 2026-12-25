@@ -97,7 +97,7 @@ def apply_batch(
     conn: sqlite3.Connection, deck_id: int, *, adds: list[dict], cuts: list[dict], note: str | None,
     expect_version: int, commit: bool = True,
 ) -> dict:
-    """Queue each add (`{"name"}`: to acquire; `{"lot_id"}`: an owned copy),
+    """Queue each add (`{"name"}` or `{"scryfall_id"}`: to acquire; `{"lot_id"}`: an owned copy),
     pair adds[i] with cuts[i] (`{"lot_id"}`, `{"want_id"}` or `{"name"}`; extra
     adds just grow the deck, extra cuts just shrink it), and apply them all as
     ONE new version. Refuses if the deck isn't at expect_version (409
@@ -149,12 +149,13 @@ def _queue_and_apply(conn: sqlite3.Connection, deck_id: int, adds: list[dict], c
                 used_lots.add(cut["lot_id"])
         resolved.append(cut)
     for add in adds:
-        if add.get("lot_id") is None and not (add.get("name") or "").strip():
-            raise ServiceError("each add needs a card name or a lot_id")
+        if add.get("lot_id") is None and not add.get("scryfall_id") and not (add.get("name") or "").strip():
+            raise ServiceError("each add needs a card name, a scryfall_id or a lot_id")
     # Every planned card is looked up at once, before anything is queued.
-    planned = iter(deckmods.resolve_names(
-        [add["name"].strip() for add in adds if add.get("lot_id") is None]
-    ))
+    planned = iter(deckmods.resolve_adds([
+        {"id": str(add["scryfall_id"])} if add.get("scryfall_id") else {"name": add["name"].strip()}
+        for add in adds if add.get("lot_id") is None
+    ]))
     change_ids = []
     for add in adds:
         if add.get("lot_id") is not None:

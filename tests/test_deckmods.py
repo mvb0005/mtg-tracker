@@ -344,8 +344,8 @@ def test_planned_adds_use_the_cache_then_one_lookup(monkeypatch, cache_dir):
 
     _scryfall(monkeypatch, handler)
     cached = [c["name"] for c in scryfall.cached_cards()[:30]]
-    assert [c["name"] for c in deckmods.resolve_names(cached)] == cached
+    assert [c["name"] for c in deckmods.resolve_adds([{"name": n} for n in cached])] == cached
     assert seen == []
     with pytest.raises(ChangeError, match="no card named"):
-        deckmods.resolve_names([*cached, "Not A Real Card"])
+        deckmods.resolve_adds([{"name": n} for n in (*cached, "Not A Real Card")])
     assert seen == ["/cards/collection", "/cards/named"]

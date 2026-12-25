@@ -5,6 +5,7 @@ pages; friends can read, only the owner writes."""
 from __future__ import annotations
 
 import sqlite3
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, model_validator
@@ -182,10 +183,11 @@ class Add(BaseModel):
     model_config = _strict()
     name: str | None = None
     lot_id: int | None = None
+    scryfall_id: UUID | None = None
 
     @model_validator(mode="after")
     def _one(self):
-        _exactly_one(self, "name", "lot_id")
+        _exactly_one(self, "name", "lot_id", "scryfall_id")
         return self
 
 
@@ -213,11 +215,11 @@ class Changes(BaseModel):
 def apply_changes(
     deck_id: int, body: Changes, request: Request, conn: sqlite3.Connection = Depends(get_conn)
 ):
-    """Add cards (by name, planned, or an owned lot_id), pair adds[i] with
-    cuts[i], and apply the lot as ONE new version. Adds and cuts needn't
-    match in number: extra cuts just leave the list. 409 version_conflict if
-    the deck isn't at expect_version, 409 pending_changes if the Modify page
-    has a queue."""
+    """Add cards (planned, by name or by the scryfall_id of a printing, or an
+    owned lot_id), pair adds[i] with cuts[i], and apply the lot as ONE new
+    version. Adds and cuts needn't match in number: extra cuts just leave the
+    list. 409 version_conflict if the deck isn't at expect_version, 409
+    pending_changes if the Modify page has a queue."""
     user = me(request)
     require_own_deck(conn, deck_id, user)
     for item in (*body.adds, *body.cuts):

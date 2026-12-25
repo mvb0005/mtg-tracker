@@ -120,25 +120,27 @@ def add_planned(conn: sqlite3.Connection, deck_id: int, name: str, *, commit: bo
     _deck(conn, deck_id)
     if not name.strip():
         raise ChangeError("enter a card name")
-    [card] = resolve_names([name.strip()])
+    [card] = resolve_adds([{"name": name.strip()}])
     return add_planned_card(conn, deck_id, card["name"], card["id"], commit=commit)
 
 
-def resolve_names(names: list[str]) -> list[dict]:
-    """Cards for planned adds, one per name: exact names from the cache
-    first, then one collection lookup for the rest (fetch_collection, which
-    paces itself), and Scryfall's fuzzy match only for names still not
-    found. A list's worth of adds is a handful of requests, not one each
-    (which got rate limited). Raises ChangeError if a name matches nothing
-    or several cards."""
-    if not names:
+def resolve_adds(idents: list[dict]) -> list[dict]:
+    """Cards for planned adds, one per `{"name"}` or `{"id"}` (a Scryfall id):
+    exact names from the cache first, then one collection lookup for the rest
+    (fetch_collection, which paces itself), and Scryfall's fuzzy match only
+    for names still not found. A list's worth of adds is a handful of
+    requests, not one each (which got rate limited). Raises ChangeError if a
+    name matches nothing or several cards, or an id nothing."""
+    if not idents:
         return []
-    cards = scryfall.fetch_collection([{"name": n} for n in names])
+    cards = scryfall.fetch_collection(idents)
     resolved = []
-    for name, card in zip(names, cards, strict=True):
+    for ident, card in zip(idents, cards, strict=True):
         if card is None:
+            if "id" in ident:
+                raise ChangeError(f"no card with the Scryfall id {ident['id']}")
             try:
-                card = scryfall.fetch_named_card(name)
+                card = scryfall.fetch_named_card(ident["name"])
             except scryfall.CardLookupError as exc:
                 raise ChangeError(str(exc)) from exc
         resolved.append(card)
