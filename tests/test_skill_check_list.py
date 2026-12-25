@@ -10,7 +10,7 @@ from mtgtracker import skillpack
 
 sys.path.insert(0, str(skillpack.SKILL_DIR / "scripts"))
 
-import check_list  # noqa: E402
+import check_list
 
 CARDS = {
     "Sol Ring": {
@@ -429,23 +429,23 @@ SLOTS = {
     "Tempting Contract": ["ramp"],
     "Curse of Opulence": ["ramp"],
     "Prismari Command": ["ramp", "card draw", "targeted interaction"],
-    "An Offer You Can't Refuse": ["ramp", "targeted interaction"],
-    "Excavation Technique": ["ramp", "targeted interaction"],
+    "An Offer You Can't Refuse": ["targeted interaction"],
+    "Excavation Technique": ["targeted interaction"],
     "Brainstorm": ["card draw"],
     "Mulldrifter": ["card draw"],
     "Tireless Tracker": ["card draw"],
-    "Treasure Cruise": ["card draw", "graveyard hate"],
+    "Treasure Cruise": ["card draw"],
     "Wrath of God": ["board wipes"],
     "Evacuation": ["board wipes"],
-    "Blasphemous Act": [],
-    "Chain Reaction": [],
-    "Anger of the Gods": [],
-    "Earthquake": [],
-    "Fiery Cannonade": [],
-    "Goblin Chainwhirler": [],
-    "Toxic Deluge": [],
-    "Elesh Norn, Grand Cenobite": [],
-    "Hallowed Burial": [],
+    "Blasphemous Act": ["board wipes"],
+    "Chain Reaction": ["board wipes"],
+    "Anger of the Gods": ["board wipes"],
+    "Earthquake": ["board wipes"],
+    "Fiery Cannonade": ["board wipes"],
+    "Goblin Chainwhirler": ["board wipes"],
+    "Toxic Deluge": ["board wipes"],
+    "Elesh Norn, Grand Cenobite": ["board wipes"],
+    "Hallowed Burial": ["board wipes"],
     "Dual Shot": [],
     "Battle-Scarred Goblin": [],
     "Thundering Raiju": [],
@@ -454,28 +454,28 @@ SLOTS = {
     "Swords to Plowshares": ["targeted interaction"],
     "Counterspell": ["targeted interaction"],
     "Beast Within": ["targeted interaction"],
-    "Chaos Warp": [],
-    "Deglamer": [],
-    "Condemn": [],
-    "Unexpectedly Absent": [],
-    "Run Behind": [],
+    "Chaos Warp": ["targeted interaction"],
+    "Deglamer": ["targeted interaction"],
+    "Condemn": ["targeted interaction"],
+    "Unexpectedly Absent": ["targeted interaction"],
+    "Run Behind": ["targeted interaction"],
     "Noxious Revival": [],
-    "Sibsig Muckdraggers": ["targeted interaction", "graveyard hate"],
+    "Sibsig Muckdraggers": [],
     "Heroic Intervention": ["protection / defense"],
     "Ghostly Prison": ["protection / defense"],
     "Clever Concealment": ["protection / defense"],
-    "Slip Out the Back": [],
-    "Robe of Stars": [],
+    "Slip Out the Back": ["protection / defense"],
+    "Robe of Stars": ["protection / defense"],
     "Sapphire Charm": ["card draw"],
     "Rest in Peace": ["graveyard hate"],
     "Tormod's Crypt": ["graveyard hate"],
     "Scavenging Ooze": ["graveyard hate"],
-    "Deathrite Shaman": ["ramp", "targeted interaction", "graveyard hate"],
-    "Kroxa, Titan of Death's Hunger": ["graveyard hate"],
-    "Angel of Sanctions": ["targeted interaction", "graveyard hate"],
-    "Grim Lavamancer": ["graveyard hate"],
-    "Kazuul's Fury // Kazuul's Cliffs": ["ramp"],
-    "Silundi Vision // Silundi Isle": ["ramp"],
+    "Deathrite Shaman": ["ramp", "graveyard hate"],
+    "Kroxa, Titan of Death's Hunger": [],
+    "Angel of Sanctions": ["targeted interaction"],
+    "Grim Lavamancer": [],
+    "Kazuul's Fury // Kazuul's Cliffs": [],
+    "Silundi Vision // Silundi Isle": [],
     "Tangled Florahedron // Tangled Vale": ["ramp"],
     "Treasure Map // Treasure Cove": ["ramp", "card draw"],
     "Thought Vessel": ["ramp", "no max hand size"],
@@ -497,3 +497,25 @@ def test_slots(report, name):
     slots = report(name)["slots"]
     found = [slot for slot, info in slots.items() if name in info["cards"] and "creatures" not in slot]
     assert found == SLOTS[name]
+
+
+def test_a_treasure_the_opponent_gets_is_no_ramp_tag(report):
+    """tags.py --from-check uses the same slots."""
+    data = report("An Offer You Can't Refuse", "Smothering Tithe", "Treasure Cruise")
+    assert check_list.slot_tags(data) == {
+        "An Offer You Can't Refuse": ["targeted disruption"], "Smothering Tithe": ["card advantage", "ramp"],
+        "Treasure Cruise": ["card advantage"]}
+
+
+def test_spell_lands_are_counted_beside_the_lands(report):
+    data = report("Command Tower", "Kazuul's Fury // Kazuul's Cliffs", "Silundi Vision // Silundi Isle",
+                  "Treasure Map // Treasure Cove")
+    lands = data["slots"]["lands"]
+    assert lands["count"] == 1
+    # Not Treasure Map: it only turns into a land, you can't play it as one.
+    assert lands["spell_lands"] == ["Kazuul's Fury // Kazuul's Cliffs", "Silundi Vision // Silundi Isle"]
+    assert data["nonland"] == 3  # still spells in the curve
+    text = check_list.render(data)
+    assert "\nlands: 1 + 2 spell-lands   (typical 35-38" in text
+    assert "\n  Kazuul's Fury // Kazuul's Cliffs, Silundi Vision // Silundi Isle\n" in text
+    assert "spell-land" not in check_list.render(report("Command Tower"))
