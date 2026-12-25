@@ -267,11 +267,12 @@ def _name_rank(card: dict, name: str) -> int:
     """How surely one of a card's _names means this card: 0 for its whole
     name, 1 for its front face, 2 when another card may have that name
     ("Brainstorm" is also the back of Harmonized Trio // Brainstorm, and
-    tokens and art cards repeat names)."""
+    tokens, art cards and reversible printings repeat names)."""
     if name == _normalize(card["name"]):
         return 0
     front = name == _normalize(card["name"].split("//")[0])
-    return 1 if front and card.get("layout") not in ("double_faced_token", "art_series") else 2
+    repeats = card.get("layout") in ("double_faced_token", "art_series", "reversible_card")
+    return 1 if front and not repeats else 2
 
 
 def _names(card: dict) -> set[str]:

@@ -33,6 +33,7 @@ DINO_TREASURE = _card(5, "Dinosaur // Treasure", "double_faced_token", "Token Cr
 TREASURE = _card(6, "Treasure", "token", "Token Artifact")
 DELVER = _card(7, "Delver of Secrets // Insectile Aberration", "transform")
 BRAINSTORM_ART = _card(8, "Brainstorm // Brainstorm", "art_series", "Card // Card")
+BRAINSTORM_REVERSIBLE = _card(10, "Brainstorm // Brainstorm", "reversible_card", "Instant // Instant")
 EVERY = (TRIO, FIRESINGER, DINO_TREASURE, DELVER, BRAINSTORM_ART, BRAINSTORM, SEETHING_SONG)
 
 
@@ -80,7 +81,8 @@ def test_the_whole_name_wins_in_the_cache(scryfall_api, name, carrier, real):
 
 
 @pytest.mark.parametrize(("name", "carrier"), [
-    ("Brainstorm", TRIO), ("Seething Song", FIRESINGER), ("Brainstorm", BRAINSTORM_ART)])
+    ("Brainstorm", TRIO), ("Seething Song", FIRESINGER), ("Brainstorm", BRAINSTORM_ART),
+    ("Brainstorm", BRAINSTORM_REVERSIBLE)])
 def test_a_cached_card_that_only_carries_the_name_is_not_the_answer(scryfall_api, name, carrier):
     """The reported bug: the cache knew the carrier but not the card itself."""
     _cache(carrier)
