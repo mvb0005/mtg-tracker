@@ -238,7 +238,11 @@ Habits that help, not rules. The user's notes come first.
 
 - **Work out the clock.** Say how the deck wins from a normal draw: how much damage, or how many spells or triggers, it takes to finish one opponent and then the table, and on which of its own turns. 40 life each, or 21 from one commander. If you can't get to a number, the list is probably short of win conditions.
 - **Look for combos among the cards they liked.** Read the liked cards' texts together, not one at a time: untap with mana, death with recursion, copy with enter triggers. Tell the user about each one, including an infinite one they may not want at their table.
-- **Compare with EDHREC.** `search.py` lists cards by EDHREC rank by default, so a search on the deck's colors and theme shows the popular ones that are missing. For the commander's own page, ask the user to open it on edhrec.com and paste the lists: don't scrape it. A popular card that's missing is a question, not a mistake.
+- **Compare with EDHREC.** Always offer this before calling a list done.
+  - Do the Scryfall part first: `search.py` lists cards by EDHREC rank by default, so a search on the deck's colors and theme shows the popular ones that are missing. That rank is overall popularity, not popularity with this commander: Harmonic Prodigy is very common in Veyran decks, and was missed until someone looked at Veyran's own page.
+  - For that, give the user the link to the commander's page: `https://edhrec.com/commanders/<slug>`, the name in lowercase without punctuation and with hyphens for spaces (`veyran-voice-of-duality`). Ask them to open it, select all, copy, and paste the whole page. Then pick out the card names and percentages yourself and compare them with the deck. The paste may be messy. If it's too long, ask for "Top Cards", "High Lift Cards" and the lists by card type (Creatures, Instants, Sorceries and so on).
+  - Never request the page yourself, by script or browser: EDHREC's terms don't allow automated requests.
+  - A popular card that's missing is a question, not a mistake.
 - **Change little until there are several playtests.** One game is mostly luck. Fix what is plainly broken, like the land count or a card that does nothing, and leave the rest until the same problem shows up in three or so games. Then swap a few cards at a time, so the next games say something about the swap.
 
 ## Scripts
