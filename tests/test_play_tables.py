@@ -455,12 +455,13 @@ def test_a_cluster_that_is_only_busy_hasnt_lost_the_pod(client, cluster, db_path
     assert _row(db_path, table)[0] == "playing"
 
 
-def test_the_sweeper_settles_every_sweep_and_outlives_errors(cluster, monkeypatch):
+@pytest.mark.parametrize("error", [sqlite3.OperationalError("database is locked"), KeyError("seat")])
+def test_the_sweeper_settles_every_sweep_and_outlives_errors(cluster, monkeypatch, error):
     where, state, settled = tables.Pods.from_env(), {}, []
 
     def settle(_where):
         settled.append(1)
-        raise sqlite3.OperationalError("database is locked")
+        raise error
 
     tables.sweeper_step(where, state, 0.0, settle)
     assert len(cluster.by_state("spare")) == 1, "it still swept"

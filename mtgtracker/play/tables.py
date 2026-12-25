@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import os
 import secrets
-import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -375,11 +374,12 @@ def settle_tick(tables: Pods, state: dict, now: float, settle: Callable[[Pods], 
 
 
 def sweeper_step(tables: Pods, state: dict, now: float, settle: Callable[[Pods], None]) -> None:
-    """Both ticks. An error is printed and tried again: it must not end the thread."""
+    """Both ticks. An error is printed and tried again: it must not end the thread, and settling can fail on
+    whatever a table's kept result holds."""
     try:
         settle_tick(tables, state, now, settle)
-    except (ServiceError, sqlite3.Error) as exc:
-        print(f"play: settling games failed: {exc}", flush=True)
+    except Exception as exc:
+        print(f"play: settling games failed: {exc!r}", flush=True)
     try:
         sweep_tick(tables, state, now)
     except ServiceError as exc:

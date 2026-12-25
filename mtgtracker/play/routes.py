@@ -335,6 +335,7 @@ def _start_spec(conn: sqlite3.Connection, where: tables.OneServer | tables.Pods,
     result and replay go. Raises ServiceError with a message for the people at the table."""
     try:
         _settle(conn, where)
+        conn.commit()  # a start can wait a minute for a table: not with the database locked
         # Where the game server reaches this tracker in-cluster (e.g. http://mtgtracker.mtgtracker.svc.cluster.local).
         results_base = os.environ.get("PLAY_RESULTS_URL", "").strip()
         if results_base:
@@ -726,6 +727,14 @@ def _lobby_sync(conn: sqlite3.Connection, code: str, person, body: dict) -> dict
     return view
 
 
+def _end(conn: sqlite3.Connection, where: tables.OneServer | tables.Pods, match_id: str) -> bool:
+    ended = where.end(match_id)
+    if not ended:
+        _settle(conn, where)
+        conn.commit()
+    return ended
+
+
 @router.post("/play/end")
 async def play_end(request: Request, conn: sqlite3.Connection = Depends(get_conn)):
     """End a running game: your own, or anyone's for an admin."""
@@ -743,10 +752,8 @@ async def play_end(request: Request, conn: sqlite3.Connection = Depends(get_conn
         text = "Only whoever started a game can end it."
         return _problem(request, 403, "That isn't your game", text)
     try:
-        ended = where.end(match_id)
-        if not ended:
-            _settle(conn, where)
-            conn.commit()
+        # In a worker thread: a table that doesn't answer takes many seconds not to.
+        ended = await run_in_threadpool(_end, conn, where, match_id)
     except ServiceError as exc:
         return redirect(back, error=str(exc))
     request.state.audit_notice = "Ended a game"
