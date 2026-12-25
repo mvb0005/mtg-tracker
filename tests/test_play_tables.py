@@ -2,12 +2,15 @@
 Kubernetes API, the warm spare, the cap, a deploy swapping the spare, and finished tables cleared away."""
 
 import json
+import sqlite3
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
 
 from mtgtracker import db
+from mtgtracker.cli import serve
+from mtgtracker.discord import routes as discord_routes
 from mtgtracker.play import games, lobbies, tables
 from mtgtracker.play import routes as play
 
@@ -25,6 +28,8 @@ class FakeCluster:
         self.pods: dict[str, dict] = {}
         self.matches: dict[str, dict] = {}  # table id -> its match
         self.ready = True  # whether new pods come up ready
+        self.stuck: set[str] = set()  # tables that accept an end and play on
+        self.quiet: set[str] = set()  # tables that don't answer
 
     def template(self) -> dict:
         return {
@@ -80,6 +85,8 @@ class FakeCluster:
 
     def table(self, table, request):
         path, method = request.url.path, request.method
+        if table in self.quiet:
+            raise httpx.ConnectTimeout("quiet", request=request)
         match = self.matches.get(table)
         if path == "/opponents":
             return httpx.Response(200, json={"opponents": ROSTER})
@@ -104,6 +111,8 @@ class FakeCluster:
             self.matches[table] = {"state": "playing", "matchId": table, "seats": seats}
             return httpx.Response(201, json={"matchId": table, "seats": seats})
         if path == f"/match/{table}" and method == "DELETE" and match and match["state"] == "playing":
+            if table in self.stuck:
+                return httpx.Response(202, json={"ok": True})
             match.update(
                 state="finished", result={"matchId": table, "status": "ended", "summary": "Ended", "turn": 2}
             )
@@ -306,3 +315,206 @@ def test_a_start_gives_up_when_no_table_comes_up(client, cluster, db_path, monke
     started = _start(client, _deck(db_path)["id"], "neyali")
     assert started["error"] == "No table came up in time. Try again in a moment."
     assert (started["started"], started["starting"], list(cluster.matches)) == (None, False, [first])
+
+
+# --- a table that doesn't end its game, or is gone ---
+
+
+def _table_of(client, db_path):
+    return _start(client, _deck(db_path)["id"], "neyali")["started"]["matchId"]
+
+
+def _end(client, match_id):
+    res = client.post("/play/end", data={"match_id": match_id}, follow_redirects=False)
+    return parse_qs(_location(res).query)
+
+
+def _row(db_path, match_id):
+    conn = db.connect(db_path)
+    row = conn.execute(
+        "SELECT status, winner, summary, ticket FROM play_games WHERE match_id = ?", (match_id,)
+    ).fetchone()
+    conn.close()
+    return tuple(row)
+
+
+def _labels(cluster, match_id):
+    return cluster.pods[f"forge-table-{match_id}"]["metadata"]["labels"]
+
+
+def _asked_long_ago(cluster, match_id, seconds=tables.END_GRACE + 1):
+    labels = _labels(cluster, match_id)
+    labels[tables.END_ASKED] = str(int(labels[tables.END_ASKED]) - int(seconds))
+
+
+def _settle(db_path):
+    """The sweeper's settling: no page load."""
+    play.settle_games(db_path, tables.Pods.from_env())
+
+
+CLOSED = ("abandoned", None, "The table stopped answering", None)
+
+
+@pytest.mark.parametrize("how", ["stuck", "quiet"])
+def test_a_table_that_doesnt_end_its_game_is_closed_after_the_grace(client, cluster, db_path, how):
+    table = _table_of(client, db_path)
+    other = _table_of(client, db_path)
+    getattr(cluster, how).add(table)
+    assert _end(client, table)["notice"] == ["The game is ending."]
+    _settle(db_path)
+    assert _row(db_path, table)[0] == "playing", "it has END_GRACE to end by itself"
+    assert f"forge-table-{table}" in cluster.pods
+    _asked_long_ago(cluster, table)
+    _settle(db_path)
+    assert f"forge-table-{table}" not in cluster.pods
+    assert _row(db_path, table) == CLOSED
+    assert _row(db_path, other)[0] == "playing"
+    assert f"forge-table-{other}" in cluster.pods
+    conn = db.connect(db_path)
+    game = next(g for g in games.history(conn, 1) if g["match_id"] == table)
+    conn.close()
+    assert (game["status"], game["winner"], game["won"]) == ("abandoned", None, None)
+
+
+def test_a_result_after_the_table_was_closed_changes_nothing(client, cluster, db_path):
+    table = _table_of(client, db_path)
+    cluster.stuck.add(table)
+    _end(client, table)
+    _asked_long_ago(cluster, table)
+    _settle(db_path)
+    late = {"matchId": table, "status": "finished", "winner": "Owner"}
+    res = client.post("/play/results", json=late, headers={"Authorization": f"Bearer {SECRET}"})
+    assert res.status_code == 204
+    assert _row(db_path, table) == CLOSED
+
+
+def test_asking_again_doesnt_start_the_grace_over(client, cluster, db_path):
+    table = _table_of(client, db_path)
+    cluster.stuck.add(table)
+    _end(client, table)
+    _asked_long_ago(cluster, table)
+    asked = _labels(cluster, table)[tables.END_ASKED]
+    _end(client, table)
+    assert _labels(cluster, table)[tables.END_ASKED] == asked
+
+
+def test_a_table_that_ended_its_game_keeps_its_pod_and_result(client, cluster, db_path):
+    table = _table_of(client, db_path)
+    _end(client, table)
+    _asked_long_ago(cluster, table)
+    _settle(db_path)
+    assert f"forge-table-{table}" in cluster.pods, "it lingers for a last look, and closes itself"
+    assert _row(db_path, table)[::2] == ("ended", "Ended")
+
+
+def test_a_quiet_table_nobody_ended_keeps_its_game(client, cluster, db_path):
+    table = _table_of(client, db_path)
+    cluster.quiet.add(table)
+    _settle(db_path)
+    assert _row(db_path, table)[0] == "playing"
+    assert f"forge-table-{table}" in cluster.pods
+
+
+def test_a_stuck_table_the_cluster_wont_delete_is_tried_again(client, cluster, db_path, monkeypatch):
+    table = _table_of(client, db_path)
+    cluster.stuck.add(table)
+    _end(client, table)
+    _asked_long_ago(cluster, table)
+
+    def refuses(request):
+        return httpx.Response(500) if request.method == "DELETE" else cluster(request)
+
+    install_transport(monkeypatch, httpx.MockTransport(refuses))
+    _settle(db_path)
+    assert _row(db_path, table)[0] == "playing"
+    install_transport(monkeypatch, httpx.MockTransport(cluster))
+    _settle(db_path)
+    assert _row(db_path, table) == CLOSED
+
+
+def test_a_spare_is_never_marked_as_ending(client, cluster):
+    client.get("/play")
+    spare = cluster.by_state("spare")[0]["metadata"]["labels"]["forge/table"]
+    assert _end(client, spare)["notice"] == ["That game had already ended."]
+    assert tables.END_ASKED not in _labels(cluster, spare), "its next game would be closed for it"
+
+
+def test_the_sweeper_settles_a_game_whose_pod_is_gone(client, cluster, db_path):
+    """Deleted by hand, or lost with its node: no page load needed."""
+    table = _table_of(client, db_path)
+    del cluster.pods[f"forge-table-{table}"]
+    where = tables.Pods.from_env()
+    tables.sweeper_step(where, {}, 0.0, lambda w: play.settle_games(db_path, w))
+    assert _row(db_path, table) == ("abandoned", None, "The game server stopped without a result", None)
+
+
+def test_a_cluster_that_is_only_busy_hasnt_lost_the_pod(client, cluster, db_path, monkeypatch):
+    table = _table_of(client, db_path)
+    install_transport(monkeypatch, httpx.MockTransport(lambda _request: httpx.Response(429, json={})))
+    _settle(db_path)
+    assert _row(db_path, table)[0] == "playing"
+
+
+def test_the_sweeper_settles_every_sweep_and_outlives_errors(cluster, monkeypatch):
+    where, state, settled = tables.Pods.from_env(), {}, []
+
+    def settle(_where):
+        settled.append(1)
+        raise sqlite3.OperationalError("database is locked")
+
+    tables.sweeper_step(where, state, 0.0, settle)
+    assert len(cluster.by_state("spare")) == 1, "it still swept"
+    tables.sweeper_step(where, state, 3.0, settle)
+    assert len(settled) == 1
+    monkeypatch.setattr(tables, "sweep_tick", lambda *_: (_ for _ in ()).throw(tables.ServiceError("no")))
+    tables.sweeper_step(where, state, tables.SWEEP_EVERY, settle)
+    assert len(settled) == 2, "a failing sweep doesn't stop it"
+
+
+@pytest.mark.parametrize("how", ["stuck", "quiet"])
+def test_the_lobby_says_what_happens_to_a_game_that_doesnt_end(client, cluster, db_path, how):
+    table = _table_of(client, db_path)
+    getattr(cluster, how).add(table)
+    before = client.get("/play").text
+    assert "End this game" in before, "End is there even when the table is quiet"
+    assert ("The table isn't answering." in before) == (how == "quiet")
+    res = client.post("/play/end", data={"match_id": table}, follow_redirects=False)
+    page = client.get(res.headers["location"]).text
+    assert "The game is ending." in page
+    assert "it will be closed in a minute or two" in page
+    _asked_long_ago(cluster, table)
+    page = client.get(res.headers["location"]).text  # the same address, reloaded
+    assert "The game is over." in page
+    assert "The game is ending." not in page
+    assert "End this game" not in page
+    assert '<span class="tag">Abandoned</span>' in page
+
+
+@pytest.mark.parametrize("how", ["stuck", "quiet"])
+def test_end_from_discord_closes_a_table_that_doesnt_end(client, cluster, db_path, how):
+    table = _table_of(client, db_path)
+    getattr(cluster, how).add(table)
+    conn = db.connect(db_path)
+    assert discord_routes._end_match(conn, table) is None
+    conn.close()
+    assert _row(db_path, table)[0] == "playing"
+    _asked_long_ago(cluster, table)
+    _settle(db_path)
+    assert _row(db_path, table) == CLOSED
+
+
+def test_serve_gives_the_sweeper_the_database_it_serves(cluster, db_path, monkeypatch):
+    import uvicorn
+
+    started = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **_: started.append(app.state.db_path))
+    monkeypatch.setattr(tables, "start_sweeper", lambda settle: settle(tables.Pods.from_env()))
+    conn = db.connect(db_path)
+    games.record_start(
+        conn, match_id="a" * 16, host_id=1, format="commander", deck_id=None, deck_name="D",
+        opponents=[], ticket="t",
+    )
+    conn.close()
+    serve(db_path=db_path, host="127.0.0.1", port=8000, reload=False)
+    assert started == [db_path]
+    assert _row(db_path, "a" * 16)[0] == "abandoned"

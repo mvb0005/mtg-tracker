@@ -182,14 +182,12 @@ def _live(you: str) -> tuple[list[dict], set[str]]:
 def _end_match(conn: sqlite3.Connection, match_id: str) -> str | None:
     """Ends a running match from the Activity lobby: None, or why it couldn't be, and then the game is still
     on. How it ended is the game server's to say, in the result it posts: written here, it would lose that
-    result's seats and card events."""
+    result's seats and card events. A table that doesn't end it is closed later (play._settle)."""
     where = tables.from_env()
     if where is None:
         return "No game server is set up for this tracker"
     try:
-        server = where.server_for(match_id)
-        if server is not None:
-            server.end(match_id)
+        where.end(match_id)
         play._settle(conn, where)
         conn.commit()
     except ServiceError as exc:

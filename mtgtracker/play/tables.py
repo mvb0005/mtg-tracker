@@ -17,8 +17,10 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import sqlite3
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -32,6 +34,10 @@ SPARES = 2
 SA_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 API = "https://kubernetes.default.svc"
 STATE = "forge/state"  # spare | playing | done (over, the pod closes itself soon)
+# When End was first asked, in epoch seconds. On the pod, so it outlives a tracker restart.
+END_ASKED = "forge/end-asked"
+# How long a table has to end its game. The game server closes a stuck one itself after about 30 s.
+END_GRACE = 60.0
 READY_WAIT = 60.0
 SWEEP_EVERY = 30.0
 # How often the sweeper looks at the table template between sweeps: a deploy (a new image there) is
@@ -70,8 +76,15 @@ class OneServer:
     def start(self, spec: dict) -> dict:
         return self.server.start(spec)
 
-    def server_for(self, match_id: str) -> GameServer | None:
-        return self.server
+    def end(self, match_id: str) -> bool:
+        """True if that match was running and is ending now."""
+        return self.server.end(match_id)
+
+    def ending(self) -> set[str]:
+        return set()
+
+    def close_stuck(self) -> set[str]:
+        return set()  # there is no pod to delete: this server is run by hand
 
     def status(self, match_id: str) -> dict | None:
         """That game's status, or None when the server no longer knows it."""
@@ -183,11 +196,12 @@ class Pods:
             return False
         return table.get("state") == "finished"
 
-    def _label(self, pod: dict, state: str) -> None:
-        self.kube.call(
-            "PATCH", f"/pods/{pod['metadata']['name']}", {"metadata": {"labels": {STATE: state}}}, patch=True
+    def _label(self, pod: dict, value: str, label: str = STATE) -> int:
+        status, _ = self.kube.call(
+            "PATCH", f"/pods/{pod['metadata']['name']}", {"metadata": {"labels": {label: value}}}, patch=True
         )
-        pod["metadata"]["labels"][STATE] = state
+        pod["metadata"]["labels"][label] = value
+        return status
 
     def sweep(self) -> list[dict]:
         """Put the tables right: delete the closed ones and spares on an old build, mark games that are over,
@@ -251,11 +265,69 @@ class Pods:
             time.sleep(2)
 
     def _pod(self, table_id: str) -> dict | None:
+        """The table's pod, None when there is none. Any other answer (429, say) doesn't mean it is gone."""
         status, body = self.kube.call("GET", f"/pods/forge-table-{table_id}")
-        return body if status == 200 and not body["metadata"].get("deletionTimestamp") else None
+        if status == 404:
+            return None
+        if status != 200:
+            raise UpstreamError(f"The cluster refused ({status})")
+        return None if body["metadata"].get("deletionTimestamp") else body
 
-    def server_for(self, match_id: str) -> GameServer | None:
-        return self.server_at(match_id) if self._pod(match_id) else None
+    def end(self, match_id: str) -> bool:
+        """True if that match was running and is ending now. The time of the first ask is kept on the pod
+        before the table hears of it: one that doesn't answer, or says yes and plays on, is closed by
+        close_stuck after END_GRACE."""
+        pod = self._pod(match_id)
+        if pod is None or pod.get("status", {}).get("phase") in ("Succeeded", "Failed"):
+            return False
+        labels = pod["metadata"]["labels"]
+        # Never on a spare: the game it gets later would be closed for it.
+        asked = labels.get(STATE) == "playing"
+        if asked and END_ASKED not in labels:
+            status = self._label(pod, str(int(time.time())), END_ASKED)
+            if status not in (200, 404):
+                raise UpstreamError(f"The cluster refused ({status})")
+        try:
+            return self.server_at(match_id).end(match_id)
+        except UpstreamError:
+            if not asked:
+                raise
+            return True
+
+    def _asked_to_end(self) -> list[dict]:
+        return [
+            p for p in self._pods()
+            if p["metadata"]["labels"].get(STATE) == "playing" and END_ASKED in p["metadata"]["labels"]
+        ]
+
+    def ending(self) -> set[str]:
+        """The matches asked to end whose tables aren't known to be over."""
+        return {p["metadata"]["labels"]["forge/table"] for p in self._asked_to_end()}
+
+    def close_stuck(self) -> set[str]:
+        """Deletes the tables that were asked to end more than END_GRACE ago and still say they are playing,
+        or don't answer. Returns their matches. One that couldn't be deleted is tried again next time."""
+        closed = set()
+        for pod in self._asked_to_end():
+            labels = pod["metadata"]["labels"]
+            if time.time() - int(labels[END_ASKED]) < END_GRACE:
+                continue
+            if pod.get("status", {}).get("phase") in ("Succeeded", "Failed"):
+                continue  # it ended by itself: the sweep clears it
+            match_id = labels["forge/table"]
+            try:
+                if self.server_at(match_id).status().get("state") != "playing":
+                    continue
+            except UpstreamError:
+                pass
+            try:
+                status, _ = self.kube.call("DELETE", f"/pods/{pod['metadata']['name']}")
+            except UpstreamError:
+                continue
+            if status in (200, 202, 404):
+                print(f"play: closed table {match_id}: it didn't end its game", flush=True)
+                closed.add(match_id)
+        return closed
 
     def status(self, match_id: str) -> dict | None:
         """That game's status, None once its pod is gone. Raises UpstreamError when the pod is there but
@@ -293,8 +365,31 @@ def sweep_tick(tables: Pods, state: dict, now: float) -> bool:
     return True
 
 
-def start_sweeper() -> None:
-    """Keeps the spare warm and clears finished tables between page loads (pods mode only)."""
+def settle_tick(tables: Pods, state: dict, now: float, settle: Callable[[Pods], None]) -> bool:
+    """Settle the games every SWEEP_EVERY, on its own clock: a sweep that fails doesn't hold it up."""
+    if now - state.get("settled_at", -SWEEP_EVERY) < SWEEP_EVERY:
+        return False
+    state["settled_at"] = now
+    settle(tables)
+    return True
+
+
+def sweeper_step(tables: Pods, state: dict, now: float, settle: Callable[[Pods], None]) -> None:
+    """Both ticks. An error is printed and tried again: it must not end the thread."""
+    try:
+        settle_tick(tables, state, now, settle)
+    except (ServiceError, sqlite3.Error) as exc:
+        print(f"play: settling games failed: {exc}", flush=True)
+    try:
+        sweep_tick(tables, state, now)
+    except ServiceError as exc:
+        state.pop("swept_at", None)
+        print(f"play: table sweep failed: {exc}", flush=True)
+
+
+def start_sweeper(settle: Callable[[Pods], None]) -> None:
+    """Keeps the spare warm, clears finished tables and settles games (`settle`, routes.settle_games) between
+    page loads (pods mode only)."""
     global _sweeper
     tables = from_env()
     if not isinstance(tables, Pods) or _sweeper is not None:
@@ -303,11 +398,7 @@ def start_sweeper() -> None:
     def run() -> None:
         state: dict = {}
         while True:
-            try:
-                sweep_tick(tables, state, time.monotonic())
-            except ServiceError as exc:
-                state.pop("swept_at", None)
-                print(f"play: table sweep failed: {exc}", flush=True)
+            sweeper_step(tables, state, time.monotonic(), settle)
             time.sleep(TEMPLATE_EVERY)
 
     _sweeper = threading.Thread(target=run, name="play-tables", daemon=True)

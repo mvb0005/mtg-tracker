@@ -33,8 +33,20 @@ REPLAYS_PATH = "/play/replays"
 
 def _settle(conn: sqlite3.Connection, where: tables.OneServer | tables.Pods) -> None:
     """Games the tracker thinks are running but no game server is: take the result it kept, or call them
-    abandoned (a server that stopped lost its game). A server that doesn't answer right now is left alone."""
+    abandoned (a server that stopped lost its game). A server that doesn't answer right now is left alone,
+    unless it was asked to end its game and had its time (Pods.close_stuck): then its table is closed and the
+    game abandoned. Asks every table first and writes after: a write holds the database's lock until the
+    commit, and a table can take many seconds not to answer."""
+    try:
+        closed = where.close_stuck()
+    except UpstreamError:
+        closed = set()
+    results = []
     for g in games.playing(conn):
+        lost = {"matchId": g["match_id"], "status": "abandoned"}
+        if g["match_id"] in closed:
+            results.append(lost | {"summary": "The table stopped answering"})
+            continue
         try:
             table = where.status(g["match_id"])
         except UpstreamError:
@@ -44,17 +56,21 @@ def _settle(conn: sqlite3.Connection, where: tables.OneServer | tables.Pods) -> 
         result = (table or {}).get("result") or {}
         if result.get("matchId") == g["match_id"]:
             # a kept result has its seats beside it, not in it as a posted one does
-            games.record_result(conn, {"seats": table.get("seats"), **result}, commit=False)
+            results.append({"seats": table.get("seats"), **result})
         else:
-            games.record_result(
-                conn,
-                {
-                    "matchId": g["match_id"],
-                    "status": "abandoned",
-                    "summary": "The game server stopped without a result",
-                },
-                commit=False,
-            )
+            results.append(lost | {"summary": "The game server stopped without a result"})
+    for result in results:
+        games.record_result(conn, result, commit=False)
+
+
+def settle_games(db_path: str | Path, where: tables.Pods) -> None:
+    """_settle for the sweeper, which has no request's connection."""
+    conn = db.connect(db_path)
+    try:
+        _settle(conn, where)
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def _who(table: dict | None) -> str:
@@ -224,20 +240,24 @@ def _tables(request: Request, conn: sqlite3.Connection, person) -> dict:
     spectate) and your recent ones. Settles games that ended while nobody was looking."""
     where = tables.from_env()
     running: list[dict] = []
+    ending: set[str] = set()
     if where is not None:
+        _settle(conn, where)  # first: what it closes isn't listed, and a failing sweep doesn't stop it
+        conn.commit()
         try:
             where.sweep()
             running = where.running()
-            _settle(conn, where)
-            conn.commit()
+            ending = where.ending()
         except ServiceError:
             pass  # the lobby's poll says what's wrong
     keys = games.person_keys(conn, person.id)
     seats = {t.get("matchId"): t.get("seats") or [] for t in running}
     players = {t.get("matchId"): _players(t, keys) for t in running}
+    # Also yours whose table doesn't answer: End is how it gets closed.
     mine = [
-        games.seen_by(conn, g, seats[g["match_id"]], person.id)
-        for g in games.playing(conn, person.id) if g["match_id"] in seats
+        games.seen_by(conn, g, seats.get(g["match_id"], []), person.id)
+        | {"quiet": g["match_id"] not in seats}
+        for g in (games.playing(conn, person.id) if where else [])
     ]
     my_ids = {g["match_id"] for g in mine}
     seated, others = [], []
@@ -257,6 +277,7 @@ def _tables(request: Request, conn: sqlite3.Connection, person) -> dict:
         "seated": seated,
         "mine": mine,
         "others": others,
+        "ending": ending,
         "full": len(running) >= capacity,
         "capacity": capacity,
         "can_end_any": person.is_admin,
@@ -634,12 +655,18 @@ def play_lobby_page(
     request: Request,
     notice: str = "",
     error: str = "",
+    ended: str = "",
     conn: sqlite3.Connection = Depends(get_conn),
 ):
     if not lobbies.valid_code(code):
         text = "Part of it may be missing. Ask your friend to copy it again, or open a lobby of your own."
         return _problem(request, 404, "That lobby link isn't right", text)
     person = me(request)
+    shown = _tables(request, conn, person)
+    if ended:  # the game End was pressed for: the notice in the address outlives the ending
+        game = conn.execute("SELECT status FROM play_games WHERE match_id = ?", (ended,)).fetchone()
+        if game is not None and game["status"] != "playing":
+            notice = "The game is over."
     return render(
         request,
         "lobby.html",
@@ -647,7 +674,7 @@ def play_lobby_page(
         code=code,
         notice=notice,
         error=error,
-        **_tables(request, conn, person),
+        **shown,
     )
 
 
@@ -716,8 +743,7 @@ async def play_end(request: Request, conn: sqlite3.Connection = Depends(get_conn
         text = "Only whoever started a game can end it."
         return _problem(request, 403, "That isn't your game", text)
     try:
-        server = where.server_for(match_id)
-        ended = server is not None and server.end(match_id)
+        ended = where.end(match_id)
         if not ended:
             _settle(conn, where)
             conn.commit()
@@ -725,7 +751,9 @@ async def play_end(request: Request, conn: sqlite3.Connection = Depends(get_conn
         return redirect(back, error=str(exc))
     request.state.audit_notice = "Ended a game"
     lobbies.clear_match(match_id)
-    return redirect(back, notice="The game is ending." if ended else "That game had already ended.")
+    if not ended:
+        return redirect(back, notice="That game had already ended.")
+    return redirect(back, notice="The game is ending.", ended=match_id)
 
 
 def _not_the_game_server(request: Request) -> JSONResponse | None:
