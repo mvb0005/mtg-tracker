@@ -185,7 +185,7 @@ Run `scripts/check_list.py` on any candidate list. It checks the count, singleto
    - The user accepts on the page, which queues the change on the Modify page, and applies it there. While anything is queued, `apply_list.py` gets `pending_changes`, so don't also apply the same swaps through the API.
    - The user can also **swipe through them** at `/decks/<id>/suggestions/review`: like or pass, with an optional note. `--list` shows `+`/`-` and the note. A pass is a dismissal. Read every note as feedback, and put lasting preferences into the deck notes.
    - **For a new deck, use the candidate pool.**
-     1. Create the deck with only its commander (`POST /api/v1/decks`, dry run first).
+     1. Create the deck with only its commander: `POST /api/v1/decks` (`?dry_run=1` first) with `{"name": "Veyran", "decklist": "Commander\n1 Veyran, Voice of Duality"}`. The commander goes in the decklist text, under a `Commander` line; there is no `commander` field.
      2. Post every plausible card as themed suggestions with no `replaces`; more than 100 is fine. Cover reveal targets, engine, ramp, draw, removal, protection, lands and over-budget upgrades. Skip basics.
      3. Once the user has swiped, build the 100 from the liked cards, and fill the gaps, asking about any pass that leaves a hole.
      4. Apply it with `apply_list.py --target`, which allows adds without cuts for this. To trim a deck that is over 100, add `--shrink` (cuts without adds). Liked cards that reach the list show as `on_list`.

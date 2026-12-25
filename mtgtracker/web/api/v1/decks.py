@@ -135,11 +135,21 @@ class NewDeck(BaseModel):
     name: str
     decklist: str
 
+    @model_validator(mode="before")
+    @classmethod
+    def _shape(cls, data):
+        if isinstance(data, dict) and (unknown := sorted(set(data) - {"name", "decklist"})):
+            raise ValueError(f"unknown field {', '.join(unknown)}; the body is"
+                             ' {"name": "...", "decklist": "Commander\\n1 Card Name"}')
+        return data
+
 
 @router.post("/decks", status_code=201)
 def create_deck(body: NewDeck, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
     """A deck from list text: owned copies linked (not moved), wants for the
-    rest, the commander from the list's Commander section."""
+    rest, the commander from the list's Commander section. A deck with only
+    its commander is `{"name": "Veyran", "decklist": "Commander\\n1 Veyran,
+    Voice of Duality"}`."""
     user = me(request)
 
     def create() -> dict:

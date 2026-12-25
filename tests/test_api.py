@@ -393,6 +393,21 @@ def test_changes_refusals(world, scryfall_api):
     assert snapshot(world) == before
 
 
+def test_creating_a_deck_with_a_commander_field_says_what_the_body_is(world, scryfall_api):
+    client = person(world)
+    before = snapshot(world)
+    refused = client.post(f"{API}/decks", json={"name": "New", "commander": "Saheeli, the Sun's Brilliance"})
+    assert refused.status_code == 422
+    message = error(refused)["message"]
+    assert "commander" in message
+    assert '{"name": "...", "decklist": "Commander\\n1 Card Name"}' in message
+    assert snapshot(world) == before
+    # The documented way: a deck with only its commander.
+    made = client.post(f"{API}/decks", json={
+        "name": "New", "decklist": "Commander\n1 Saheeli, the Sun's Brilliance"}).json()
+    assert (made["commander"], made["counts"]["list"]) == (SAHEELI["name"], 1)
+
+
 def test_extra_cuts_leave_the_list_with_nothing_in_their_place(world, scryfall_api):
     client, keen = person(world), world["keen"]
     url = f"{API}/decks/{keen}/changes"
