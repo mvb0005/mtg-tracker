@@ -65,6 +65,11 @@ def replay_seats(db_path: str | Path, match_id: str) -> list[int]:
     return [s for s in range(8) if (p := replay_path(db_path, match_id, s)) is not None and p.exists()]
 
 
+def has_replay(db_path: str | Path, match_id: str) -> bool:
+    """Whether any replay of this match was kept, without opening one."""
+    return has_table_replay(db_path, match_id) or bool(replay_seats(db_path, match_id))
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -97,16 +102,27 @@ def may_watch(conn: sqlite3.Connection, match_id: str, person_id: int) -> bool:
     return conn.execute(sql, (match_id, person_id, *params)).fetchone() is not None
 
 
+def _people(seats: list[dict]) -> dict[int, str]:
+    """Seat index -> the person in it; an AI's seat (its deck's id) isn't one."""
+    people = {s["index"]: s.get("person") or "" for s in seats}
+    return {i: who for i, who in people.items() if who and not who.startswith("deck:")}
+
+
+def _side(game: dict, people: dict[int, str], keys: list[str]) -> int:
+    """Whose side of the stored row a person is: 0 for the row's own (deck_name), else their place in
+    `opponents`, counted from 1 (see seen_by)."""
+    mine = next((i for i, who in people.items() if who in keys), 0)
+    return mine if len(people) >= 2 and 0 < mine <= len(game["opponents"]) else 0
+
+
 def seen_by(conn: sqlite3.Connection, game: dict, seats: list[dict], person_id: int) -> dict:
     """The game as this person played it: their own deck, against everyone else. A lobby's game is stored
     from its first seat's side (deck_name is that seat's, opponents the other seats in order), whoever
     pressed Start. `seats` are {index, person}. A game with one person in it is stored from their side,
     wherever they sat (play from here)."""
-    people = {s["index"]: s.get("person") or "" for s in seats}
-    people = {i: who for i, who in people.items() if who and not who.startswith("deck:")}
-    keys = person_keys(conn, person_id)
-    mine = next((i for i, who in people.items() if who in keys), 0)
-    if len(people) < 2 or not 0 < mine <= len(game["opponents"]):
+    people = _people(seats)
+    mine = _side(game, people, person_keys(conn, person_id))
+    if not mine:
         return game
     row = conn.execute(
         "SELECT display_name FROM users WHERE CAST(id AS TEXT) = ?1 OR 'discord:' || discord_id = ?1",
@@ -117,6 +133,25 @@ def seen_by(conn: sqlite3.Connection, game: dict, seats: list[dict], person_id: 
     return game | {
         "deck_id": None, "deck_name": game["opponents"][mine - 1]["deck"], "opponents": [first, *others],
     }
+
+
+def own_seat(conn: sqlite3.Connection, db_path: str | Path, match_id: str, person_id: int) -> int | None:
+    """The seat this person sat in. When the result didn't say (or they weren't at the table), the first
+    human seat of the game's replay, None if it has none."""
+    row = conn.execute(
+        "SELECT json_extract(events, '$.seats') AS seats FROM play_games WHERE match_id = ?", (match_id,)
+    ).fetchone()
+    keys = person_keys(conn, person_id)
+    people = _people(json.loads(row["seats"])) if row and row["seats"] else {}
+    mine = next((i for i, who in people.items() if who in keys), None)
+    if mine is not None:
+        return mine
+    table = table_replay_path(db_path, match_id)
+    if table is not None and table.exists():
+        with gzip.open(table) as f:
+            seats = json.loads(f.readline()).get("seats", [])
+        return next((s["index"] for s in seats if s.get("kind") == "human"), None)
+    return next(iter(replay_seats(db_path, match_id)), None)
 
 
 def record_start(
@@ -195,6 +230,46 @@ def recent(
     for r in rows:
         seats = json.loads(r["events"])["seats"] if r["events"] else (running or {}).get(r["match_id"], [])
         out.append(seen_by(conn, _game(r), seats, person_id))
+    return out
+
+
+def history(
+    conn: sqlite3.Connection, person_id: int, *, deck_id: int | None = None, limit: int = 50
+) -> list[dict]:
+    """`recent` for the JSON API, without the seat ticket: each game also says the person's `seat` (None
+    until a result says who sat where, so a game still on is told from its first seat's side) and whether
+    they `won` (None when nobody did). `deck_id` keeps the games they played with that deck. Only the first
+    seat's deck id is stored: from any other seat, a game counts when its deck has that deck's name."""
+    keys = person_keys(conn, person_id)
+    sat_in, params = _sat_in(keys)
+    deck = conn.execute("SELECT name FROM decks WHERE id = ?", (deck_id,)).fetchone()
+    rows = conn.execute(
+        "SELECT match_id, format, deck_id, deck_name, opponents, status, winner, turn, summary, started_at,"
+        f" ended_at, json_extract(events, '$.seats') AS seats FROM play_games WHERE host_id = ? OR {sat_in}"
+        " ORDER BY started_at DESC, id DESC",
+        (person_id, *params),
+    )
+    out: list[dict] = []
+    for row in rows:
+        stored = dict(row)
+        seats = json.loads(stored.pop("seats") or "[]")
+        stored["opponents"] = json.loads(stored["opponents"])
+        people = _people(seats)
+        side = _side(stored, people, keys)
+        game = seen_by(conn, stored, seats, person_id)
+        if deck_id is not None and game["deck_id"] != deck_id:
+            by_name = side and deck is not None and game["deck_name"] == deck["name"]
+            if not by_name:
+                continue
+        names = [o["name"] for o in stored["opponents"]]
+        winner = stored["winner"]
+        winning_side = names.index(winner) + 1 if winner in names else 0
+        out.append(game | {
+            "seat": next((i for i, who in people.items() if who in keys), None),
+            "won": winning_side == side if winner else None,
+        })
+        if len(out) == limit:
+            break
     return out
 
 

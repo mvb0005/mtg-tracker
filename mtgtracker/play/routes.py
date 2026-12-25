@@ -807,7 +807,7 @@ def _replay_or_page(match_id: str, seat: int | None, request: Request, conn: sql
     """The replay. When there is none to show, a page for a browser that came by a link; the replay page
     itself fetches this, and gets JSON."""
     try:
-        return _replay(match_id, seat, request, conn)
+        return serve_replay(match_id, seat, request, conn)
     except HTTPException as exc:
         if exc.status_code != 404 or "text/html" not in request.headers.get("accept", ""):
             raise
@@ -830,7 +830,10 @@ def play_replay_download(
     return _replay_or_page(match_id, seat, request, conn)
 
 
-def _replay(match_id: str, seat: int | None, request: Request, conn: sqlite3.Connection) -> Response:
+def serve_replay(
+    match_id: str, seat: int | None, request: Request, conn: sqlite3.Connection
+) -> Response:
+    """One perspective of a game's replay, for whoever may watch it (404 for anyone else)."""
     _may_watch(match_id, request, conn)
     table = games.table_replay_path(request.app.state.db_path, match_id)
     if table is not None and table.exists():
