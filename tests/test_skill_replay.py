@@ -1,0 +1,336 @@
+"""The skill's replay.py: a small made-up game, recorded the way the game server records one (its
+PROTOCOL.md "Replays"), and what the script says about it."""
+
+import gzip
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parent.parent / ".claude" / "skills" / "mtg-deckbuilding" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+import _api  # noqa: E402
+import replay  # noqa: E402
+
+from mtgtracker import db  # noqa: E402
+from mtgtracker.play import games, replays  # noqa: E402
+from tests.test_api import person, two_users, world  # noqa: E402, F401
+from tests.test_system_user import CLIENT_ID  # noqa: E402
+
+MATCH = "00000000000000ab"
+BOB, ANN = 7, 8  # player ids; Ann sits in seat 1, and hers is the seat reported on
+CMD, BEAR, HYDRA = 100, 60, 200
+
+
+class Table:
+    """Records a game: the board changes between sends, and each `send` is the next state message."""
+
+    def __init__(self):
+        self.players = {i: {"id": i, "name": name, "life": 40, "hasLost": False, "zones": {"hand": []}}
+                        for i, name in ((BOB, "Bob"), (ANN, "Ann"))}
+        self.players[ANN]["commanders"] = [{"cardId": CMD, "casts": 0, "tax": 0}]
+        self.cards = {}
+        self.log, self.sent, self.seq, self.turn = [], 0, 0, 0
+        self.lines = [{
+            "replay": 2, "matchId": MATCH, "version": 2, "caps": [], "format": "commander", "startedAt": "x",
+            "seats": [{"index": 0, "kind": "ai", "name": "Bob", "deck": "Bears"},
+                      {"index": 1, "kind": "human", "name": "Ann", "deck": "Dragons"}],
+        }]
+        self.card(CMD, "Test Dragon", "command")
+
+    def card(self, id_, name, zone, owner=ANN, controller=None):
+        self.cards[id_] = {"id": id_, "name": name, "zone": zone, "hidden": False, "ownerId": owner,
+                           "controllerId": controller or owner}
+        hand = self.players[owner]["zones"]["hand"]
+        if zone == "hand" and id_ not in hand:
+            hand.append(id_)
+        elif zone != "hand" and id_ in hand:
+            hand.remove(id_)
+
+    def move(self, id_, zone, **kw):
+        self.card(id_, self.cards[id_]["name"], zone, self.cards[id_]["ownerId"], **kw)
+
+    def say(self, type_, message):
+        self.log.append({"type": type_, "message": message})
+
+    def state(self, full):
+        self.seq += 1
+        m = {"t": "state", "seq": self.seq, "full": full, "game": {"turn": self.turn, "localPlayerIds": []},
+             "players": list(self.players.values()), "cards": list(self.cards.values())}
+        if full:
+            m |= {"logAppend": self.log[-replay.LOG_WINDOW:], "logReset": True}
+        elif self.log[self.sent:]:
+            m["logAppend"] = self.log[self.sent:]
+        self.sent = len(self.log)
+        return json.loads(json.dumps(m))
+
+    def send(self, full=False):
+        self.lines.append({"ms": self.seq, "m": self.state(full)})
+
+    def begin(self, turn, name, filler=0):
+        self.turn = turn
+        self.say("TURN", f"Turn {turn} ({name})")
+        for n in range(filler):
+            self.say("PHASE", f"{name}'s step {turn}.{n}")
+        self.send()
+
+    def saved(self):
+        return json.loads(json.dumps([self.players, self.cards, self.log, self.turn]))
+
+    def rewind(self, saved):
+        players, cards, self.log, self.turn = json.loads(json.dumps(saved))
+        self.players = {int(k): v for k, v in players.items()}
+        self.cards = {int(k): v for k, v in cards.items()}
+        self.send(full=True)
+        self.lines.append({"ms": self.seq, "s": 1, "m": {"t": "notice", "title": "Rewound", "message": "x"}})
+
+    def end(self, winner="Bob"):
+        result = {"status": "finished", "winner": winner, "turn": self.turn,
+                  "log": [e["message"] for e in self.log]}
+        self.lines.append({"ms": self.seq, "snapshot": True, "result": result, "m": self.state(True)})
+        return self.lines
+
+
+def a_game(filler=0):
+    """Ann mulligans, casts a spell and undoes it, loses her commander twice and dies on Bob's turn.
+    `filler` log lines per turn push the early turns out of the log a full state carries."""
+    t = Table()
+    t.send(full=True)
+    t.card(50, "Mulliganed Card", "hand")
+    t.card(51, "Mountain", "hand")
+    t.send()
+    t.say("MULLIGAN", "Ann has mulliganed down to 2 cards.")
+    t.move(50, "library")
+    t.move(51, "library")
+    t.send()
+    for id_, name in ((51, "Mountain"), (52, "Quick Bolt"), (53, "Slow Wurm")):
+        t.card(id_, name, "hand")
+    t.say("MULLIGAN", "Ann has kept a hand of 3 cards")
+    t.send()
+
+    t.begin(1, "Bob", filler)
+    t.card(BEAR, "Bear", "battlefield", BOB)
+    t.say("STACK_ADD", "Bob cast Bear")
+    t.send()
+
+    t.begin(2, "Ann", filler)
+    t.move(51, "battlefield")
+    t.say("LAND", "Ann played Mountain (51)")
+    t.send()
+    before = t.saved()
+    t.card(54, "Undone Draw", "hand")
+    t.move(52, "stack")
+    t.say("STACK_ADD", "Ann cast Quick Bolt targeting [Bob]")
+    t.send()
+    t.move(52, "graveyard")
+    t.say("DAMAGE", "Quick Bolt (52) deals 3 non-combat damage to Bob.")
+    t.send()
+    t.rewind(before)
+    t.card(CMD, "Test Dragon", "battlefield")
+    t.players[ANN]["commanders"][0]["casts"] = 1
+    t.say("STACK_ADD", "Ann cast Test Dragon")
+    t.send()
+
+    t.begin(3, "Bob", filler)
+    t.move(52, None)  # being paid for: not on the stack yet, and not in the log
+    t.send()
+    t.move(52, "hand")  # ...and cancelled
+    t.send()
+    t.say("STACK_ADD", "Bob cast Doom targeting [Test Dragon (100)]")
+    t.say("ZONE_CHANGE", "Test Dragon (100) was put into Graveyard from Battlefield.")
+    t.move(CMD, "command")
+    t.send()
+
+    t.begin(4, "Ann", filler)
+    t.move(CMD, "battlefield")
+    t.players[ANN]["commanders"][0]["casts"] = 2
+    t.say("STACK_ADD", "Ann cast Test Dragon")
+    t.send()
+    t.card(HYDRA, "Test Dragon Token", "battlefield", BOB)
+    t.say("DAMAGE", "Test Dragon (100) deals 5 combat damage to Bob.")
+    t.say("DAMAGE", "Test Dragon (100) deals 4 damage to Bear (60).")
+    t.say("DAMAGE", "Bear (60) deals 2 damage to Test Dragon (100).")
+    t.players[BOB]["life"] = 35
+    t.players[BOB]["commanderDamage"] = [{"cardId": CMD, "name": "Test Dragon", "damage": 5}]
+    t.send()
+
+    t.begin(5, "Bob", filler)
+    t.move(52, "graveyard")
+    t.say("STACK_ADD", "Ann cast Quick Bolt targeting [Bob]")
+    t.say("DAMAGE", "Quick Bolt (52) deals 3 non-combat damage to Bob.")
+    t.send()
+    t.say("STACK_ADD", "Bob cast Bounce targeting [Test Dragon (100)]")
+    t.move(CMD, "hand")
+    t.send()
+
+    t.begin(6, "Ann", filler)
+    t.move(CMD, "battlefield")
+    t.say("STACK_ADD", "Ann cast Test Dragon")
+    t.send()
+
+    t.begin(7, "Bob", filler)
+    t.say("DAMAGE", "Bear (60) deals 40 combat damage to Ann.")
+    t.players[ANN] |= {"life": 0, "hasLost": True, "zones": {"hand": []}}
+    for card in t.cards.values():
+        if card["ownerId"] == ANN:
+            card["zone"] = "other"
+    t.send()
+    return t
+
+
+def ann(table):
+    return replay.report(replays.project(table.end(), 1))
+
+
+@pytest.mark.parametrize("filler", [0, 90])
+def test_a_game_reads_the_same_however_long_its_log_is(filler):
+    """With 90 lines a turn the closing board carries only the last turns, and the undo's board a window
+    that starts inside the log."""
+    table = a_game(filler)
+    lines = replays.project(table.end(), 1)
+    truth = lines[-1]["result"]["log"]
+    assert [e["message"] for e in replay.track(lines)["log"]] == truth
+    assert (len(truth) > replay.LOG_WINDOW) == bool(filler)
+    r = replay.report(lines)
+    assert (r["your_turns"], r["table_turns"], r["undos"], r["won"]) == (3, 7, 1, False)
+
+
+def test_undone_plays_and_mulliganed_cards_are_not_counted():
+    r = ann(a_game())
+    assert r["mulligans"] == 1
+    assert r["kept_hand"] == ["Mountain", "Quick Bolt", "Slow Wurm"]
+    first, second, third = r["turns"]
+    assert [c["card"] for c in first["played"]] == ["Mountain", "Test Dragon"]
+    assert (first["table_turn"], first["damage_to_opponents"]) == (2, 0)
+    assert [(c["card"], c["commander"]) for c in second["played"]] == [("Test Dragon", True)]
+    assert [(c["card"], c["table_turn"]) for c in second["on_others_turns"]] == [("Quick Bolt", 5)]
+    assert [c["card"] for c in third["played"]] == ["Test Dragon"]
+    assert not {"Mulliganed Card", "Undone Draw"} & {s["card"] for s in r["hand"]}
+
+
+def test_what_happened_to_the_commander():
+    r = ann(a_game())
+    assert r["commanders"] == [{"name": "Test Dragon", "casts": 2}]
+    died, bounced = r["commander_left"]  # leaving the table with a player who is out isn't a removal
+    assert (died["what"], died["table_turn"], died["your_turn"], died["yours"]) == ("died", 3, 1, False)
+    assert died["before"] == ["Bob cast Doom targeting [Test Dragon (100)]"]
+    assert (bounced["what"], bounced["table_turn"]) == ("returned to hand", 5)
+    assert bounced["before"] == ["Bob cast Bounce targeting [Test Dragon (100)]"]
+
+
+def test_a_commander_someone_takes():
+    t = Table()
+    t.send(full=True)
+    t.begin(1, "Ann")
+    t.move(CMD, "battlefield")
+    t.send()
+    t.move(CMD, "battlefield", controller=BOB)
+    t.send()
+    t.say("DAMAGE", "Test Dragon (100) deals 5 combat damage to Ann.")
+    t.send()
+    r = ann(t)
+    assert [e["what"] for e in r["commander_left"]] == ["taken by Bob"]
+    assert r["damage"]["to_yourself"] == 0, "Bob's, not hers"
+
+
+def test_damage_is_credited_to_whoever_controlled_the_source():
+    d = ann(a_game())["damage"]
+    assert (d["to_opponents"], d["combat"], d["to_permanents"], d["unknown_source"]) == (8, 5, 4, 0)
+    assert d["by_opponent"] == {"Bob": 8}
+    assert d["commander"] == [{"commander": "Test Dragon", "to": "Bob", "damage": 5}]
+
+
+def test_how_long_cards_sat_in_hand():
+    hand = {(s["card"], s["opening_hand"]): s for s in ann(a_game())["hand"]}
+    wurm = hand["Slow Wurm", True]
+    assert (wurm["your_turns_waited"], wurm["left"]) == (3, None), "still there when Ann was out"
+    bolt = hand["Quick Bolt", True]
+    assert (bolt["your_turns_waited"], bolt["left"]) == (2, "played"), "a cancelled cast isn't leaving"
+    assert (hand["Mountain", True]["your_turns_waited"], hand["Mountain", True]["left"]) == (0, "played")
+    assert hand["Test Dragon", False]["left"] == "played"
+
+
+def test_a_card_shuffled_away_and_drawn_again_was_not_in_hand_meanwhile():
+    """A library isn't in the replay: the card just drops out, as it does while a spell is being paid for."""
+    t = Table()
+    t.send(full=True)
+    t.card(52, "Quick Bolt", "hand")
+    t.send()
+    t.begin(1, "Ann")
+    t.begin(2, "Bob")
+    t.say("STACK_RESOLVE", "Each player shuffles their hand into their library.")
+    t.move(52, None)
+    t.send()
+    for turn, name in ((3, "Ann"), (4, "Bob"), (5, "Ann"), (6, "Bob")):
+        t.begin(turn, name)
+    t.move(52, "hand")
+    t.send()
+    t.begin(7, "Ann")
+    t.begin(8, "Bob")
+    first, again = ann(t)["hand"]
+    assert (first["your_turns_waited"], first["left"]) == (1, "left your hand")
+    assert (again["drawn_table_turn"], again["your_turns_waited"], again["left"]) == (6, 1, None)
+
+
+def test_the_kept_hand_when_its_board_comes_with_the_first_turn():
+    t = Table()
+    t.send(full=True)
+    t.card(51, "Mountain", "hand")
+    t.send()  # caught halfway through drawing the new hand
+    t.card(52, "Quick Bolt", "hand")
+    t.say("MULLIGAN", "Ann has kept a hand of 2 cards")
+    t.begin(1, "Ann")
+    t.card(53, "Slow Wurm", "hand")
+    t.send()
+    r = ann(t)
+    assert r["kept_hand"] == ["Mountain", "Quick Bolt"]
+    assert [s["opening_hand"] for s in r["hand"]] == [True, True, False]
+
+
+def test_the_report_from_the_site(world, capsys):  # noqa: F811
+    friend = world["friend"]
+    conn = db.connect(world["db_path"])
+    games.record_start(conn, match_id=MATCH, host_id=1, format="commander", deck_id=None, deck_name="Bears",
+                       opponents=[{"name": "Ann", "deck": "Dragons"}], ticket=None)
+    games.record_result(conn, {
+        "matchId": MATCH, "status": "finished", "winner": "Bob", "turn": 7, "events": [],
+        "seats": [{"index": 0, "person": "1"}, {"index": 1, "person": str(friend.id)}]})
+    conn.close()
+    games.save_replay(world["db_path"], MATCH, None, replays.write(a_game(90).end()))
+    client = person(world, 1)
+    client.cookies.clear()
+    config = _api.Config("http://testserver", "", "", str(friend.id), CLIENT_ID)
+    _api.set_client(client, config)
+    try:
+        replay.main([])
+        listed = capsys.readouterr().out
+        assert listed.startswith(MATCH)
+        assert "Dragons vs Owner: lost to Bob, 7 table turns" in listed
+        replay.main(["--deck", "999"])
+        assert capsys.readouterr().out == "no games\n"
+        replay.main([MATCH])
+        text = capsys.readouterr().out
+        assert "You: Ann, playing Dragons. 3 turns of your own (7 at the table)." in text
+        assert "Test Dragon died, after your turn 1 (table turn 3)" in text
+        assert "Slow Wurm: opening hand, waited 3 of your turns" in text
+        replay.main([MATCH, "--seat", "0", "--json"])
+        assert json.loads(capsys.readouterr().out)["you"] == "Bob"
+    finally:
+        _api.set_client(None, None)
+
+
+def test_a_downloaded_file_and_files_that_are_not_replays(tmp_path, capsys):
+    lines = a_game().end()
+    good, table, junk = tmp_path / "a.gz", tmp_path / "b.gz", tmp_path / "c.gz"
+    good.write_bytes(replays.write(replays.project(lines, 1)))
+    table.write_bytes(replays.write(lines))
+    junk.write_bytes(gzip.compress(b"hello"))
+    replay.main(["--file", str(good)])
+    assert "WHAT YOU PLAYED" in capsys.readouterr().out
+    everyone = tmp_path / "d.gz"
+    everyone.write_bytes(replays.write(replays.project(lines, None)))
+    for path in (table, junk, everyone):
+        with pytest.raises(SystemExit, match="replay: "):
+            replay.main(["--file", str(path)])

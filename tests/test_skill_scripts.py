@@ -15,6 +15,7 @@ import _api  # noqa: E402
 import apply_list  # noqa: E402
 import cards  # noqa: E402
 import decks  # noqa: E402
+import replay  # noqa: E402
 import search  # noqa: E402
 import suggest  # noqa: E402
 import who_owns  # noqa: E402
@@ -449,7 +450,7 @@ def test_every_script_has_help_and_never_calls_out_for_it(monkeypatch, capsys):
     install_transport(monkeypatch, httpx.MockTransport(no_network))
     who_owns.main(["--help"])
     assert "Who owns each card" in capsys.readouterr().out
-    for module in (decks, cards, search, apply_list, suggest):
+    for module in (decks, cards, search, apply_list, suggest, replay):
         with pytest.raises(SystemExit) as exc:
             module.main(["--help"])
         assert exc.value.code == 0

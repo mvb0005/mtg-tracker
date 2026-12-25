@@ -1,0 +1,512 @@
+"""What happened in the games you played on the site: list them, or report on
+one from its replay.
+
+    python3 scripts/replay.py                       # your games, newest first, with their ids
+    python3 scripts/replay.py --deck DECK_ID        # the ones played with that deck
+    python3 scripts/replay.py GAME_ID [--seat N]    # one game's report (by default your own seat)
+    python3 scripts/replay.py --file REPLAY.jsonl.gz    # the same, from a downloaded replay
+    python3 scripts/replay.py ... --json            # either, as JSON
+
+The report counts YOUR turns (the site's turn number counts everyone's) and
+says what you played on each, when your commander left the battlefield, the
+damage you dealt, and which cards sat in your hand. Plays taken back with undo
+are left out, and so is a hand you mulliganed.
+
+It is read from the game's log and the boards the replay recorded. Life lost
+without damage (a drain) is not in the damage numbers: compare life totals.
+"""
+import argparse
+import gzip
+import json
+import re
+import sys
+import zlib
+from pathlib import Path
+
+import _api
+from _common import emit_json
+
+LOG_WINDOW = 200  # a full state carries at most this many log entries, the newest ones
+WAITED = 3  # own turns in hand before a card that did leave is worth listing
+
+TURN = re.compile(r"Turn (\d+) \((.*)\)")
+ENTITY = re.compile(r"(.*) \((\w+)\)")
+DAMAGE = re.compile(r"(?P<source>.+) deals (?P<n>\d+) (?:(?P<kind>combat|non-combat) )?damage"
+                    r"(?: \([^)]*\))? to (?P<target>.+)\.")
+
+
+# --- reading the replay -------------------------------------------------------------
+
+def read(data: bytes) -> list[dict]:
+    try:
+        text = gzip.decompress(data).decode("utf-8")
+        lines = [json.loads(line) for line in text.splitlines() if line.strip()]
+    except (OSError, EOFError, ValueError, zlib.error):
+        raise SystemExit("replay: that isn't a replay file (gzipped JSON lines)") from None
+    if not lines or lines[0].get("replay") != 1:
+        raise SystemExit("replay: not one seat's replay; get it by GAME_ID")
+    return lines
+
+
+def _same(a: dict, b: dict) -> bool:
+    return a["type"] == b["type"] and a["message"] == b["message"]
+
+
+def merge(log: list[dict], window: list[dict]) -> tuple[list[dict], int]:
+    """The log after a full state, and how much of the old one still stands.
+    `window` is the log's newest LOG_WINDOW entries, or all of it when there
+    are fewer. After an undo it ends earlier than the log so far, so it is
+    laid where it agrees with the old log longest."""
+    def agree(at: int) -> int:
+        n = 0
+        while n < len(window) and at + n < len(log) and _same(log[at + n], window[n]):
+            n += 1
+        return n
+
+    at = 0
+    if len(window) >= LOG_WINDOW:
+        best = max(range(len(log) + 1), key=lambda p: (agree(p), p))
+        at = best if agree(best) else len(log)
+    kept = at + agree(at)
+    return log[:kept] + [dict(e) for e in window[kept - at:]], kept
+
+
+def _id_of(entity: str) -> int | None:
+    match = ENTITY.fullmatch(entity)
+    return int(match[2]) if match and match[2].isdigit() else None
+
+
+def track(lines: list[dict]) -> dict:
+    """Play the replay through: the log without what was taken back, and a
+    step per board that still stands: `n` (the log's length by then), my
+    hand, where my commanders were, and whether I was out."""
+    log: list[dict] = []
+    steps: list[dict] = []
+    players: dict[int, dict] = {}
+    names: dict[int, str] = {}  # the face first seen, so a double-faced commander's front
+    faces: dict[int, set[str]] = {}  # what it may have been cast as; not what it copies on the battlefield
+    zones: dict[int, str] = {}
+    control: dict[int, int] = {}
+    commanders: set[int] = set()
+    me, rewinds = None, 0
+    for line in lines[1:]:
+        m = line.get("m") or {}
+        if m.get("t") == "notice" and m.get("title") == "Rewound":
+            rewinds += 1
+        if m.get("t") != "state":
+            continue
+        local = (m.get("game") or {}).get("localPlayerIds")
+        me = local[0] if local else me
+        before = dict(control) if m.get("logAppend") else control
+        if m.get("full"):
+            zones = {}
+        for p in m.get("players") or []:
+            players[p["id"]] = p  # someone who is out may drop from the list: keep their last
+        for c in m.get("cards") or []:
+            zones[c["id"]] = c.get("zone")
+            control[c["id"]] = c.get("controllerId")
+            if c.get("name") and not c.get("hidden"):
+                names.setdefault(c["id"], c["name"])
+                if c.get("zone") != "battlefield":
+                    faces.setdefault(c["id"], set()).add(c["name"])
+        for gone in m.get("removedCards") or []:
+            zones.pop(gone, None)
+
+        known = len(log)
+        if m.get("logReset"):
+            log, known = merge(log, m.get("logAppend") or [])
+            while steps and steps[-1]["n"] > known:
+                steps.pop()
+        else:
+            log += [dict(e) for e in m.get("logAppend") or []]
+        for entry in log[known:]:
+            if entry["type"] == "DAMAGE" and (hit := DAMAGE.fullmatch(entry["message"])):
+                source = _id_of(hit["source"])
+                entry["by"] = before.get(source, control.get(source))
+
+        mine = players.get(me) or {}
+        commanders |= {c["cardId"] for c in mine.get("commanders") or []}
+        hand = list((mine.get("zones") or {}).get("hand") or [])
+        was = steps[-1]["hand"] if steps else []
+        steps.append({
+            "n": len(log), "hand": hand, "out": bool(mine.get("hasLost")),
+            "left": {c: zones.get(c) for c in was if c not in hand},
+            "commanders": {c: (zones.get(c), control.get(c)) for c in commanders},
+        })
+    if me is None or me not in players:
+        raise SystemExit("replay: this replay isn't from a seat at the table; pass --seat")
+    return {"log": log, "steps": steps, "players": players, "names": names, "faces": faces, "me": me,
+            "commanders": sorted(commanders), "rewinds": rewinds}
+
+
+# --- the report -----------------------------------------------------------------
+
+class Turns:
+    """Whose turn it was at a place in the log, and which of my turns."""
+
+    def __init__(self, log: list[dict], name: str):
+        self.starts = []  # (index in the log, game turn, whose, my turns so far)
+        own = 0
+        for i, entry in enumerate(log):
+            if entry["type"] == "TURN" and (match := TURN.fullmatch(entry["message"])):
+                own += match[2] == name
+                self.starts.append((i, int(match[1]), match[2], own))
+        self.name, self.own = name, own
+        self.own_ends = [after[0] for turn, after in zip(self.starts, self.starts[1:], strict=False)
+                         if turn[2] == name]
+
+    def at(self, i: int) -> dict:
+        found = {"table_turn": 0, "your_turn": 0, "yours": False}
+        for start, number, who, own in self.starts:
+            if start > i:
+                break
+            found = {"table_turn": number, "your_turn": own, "yours": who == self.name}
+        return found
+
+
+def plays(log: list[dict], name: str) -> list[tuple[int, str, str]]:
+    """(index in the log, "cast" or "land", card) for everything I played.
+    The log has a line for each copy of a spell too, just like a cast's."""
+    out = []
+    for i, entry in enumerate(log):
+        text = entry["message"]
+        if entry["type"] == "STACK_ADD" and text.startswith(f"{name} cast "):
+            out.append((i, "cast", text.removeprefix(f"{name} cast ").split(" targeting ")[0]))
+        elif entry["type"] == "LAND" and text.startswith(f"{name} played "):
+            land = text.removeprefix(f"{name} played ")
+            match = ENTITY.fullmatch(land)
+            out.append((i, "land", match[1] if match else land))
+    return out
+
+
+def damage(log: list[dict], turns: Turns, players: dict[int, dict], me: int) -> dict:
+    """What my cards dealt, by who controlled the source at the time."""
+    ids = {p["name"]: i for i, p in players.items()}
+    out = {"to_opponents": 0, "combat": 0, "by_opponent": {}, "to_permanents": 0, "to_yourself": 0,
+           "unknown_source": 0, "by_your_turn": {}}
+    for i, entry in enumerate(log):
+        if entry["type"] != "DAMAGE" or not (hit := DAMAGE.fullmatch(entry["message"])):
+            continue
+        n, target = int(hit["n"]), hit["target"].removesuffix("(as poison counters)").strip()
+        player = ids.get(target)
+        if entry.get("by") is None and player not in (None, me):
+            out["unknown_source"] += n
+        if entry.get("by") != me:
+            continue
+        if player is None:
+            out["to_permanents"] += n
+        elif player == me:
+            out["to_yourself"] += n
+        else:
+            out["to_opponents"] += n
+            out["combat"] += n if hit["kind"] == "combat" else 0
+            out["by_opponent"][target] = out["by_opponent"].get(target, 0) + n
+            turn = turns.at(i)["your_turn"]
+            out["by_your_turn"][turn] = out["by_your_turn"].get(turn, 0) + n
+    return out
+
+
+def _just_before(log: list[dict], i: int, card: int) -> list[str]:
+    """What the log says led up to entry `i`, in the same step of the turn:
+    the damage this card took and the last thing cast or resolved."""
+    hits, last = [], None
+    for entry in reversed(log[:i]):
+        if entry["type"] in ("PHASE", "TURN"):
+            break
+        text = entry["message"].splitlines()[0]
+        if entry["type"] == "DAMAGE" and text.endswith(f"({card})."):
+            hits.insert(0, text)
+        elif last is None and entry["type"] in ("STACK_ADD", "STACK_RESOLVE"):
+            last = text
+    return ([last] if last else []) + hits
+
+
+GONE = {"hand": "returned to hand", "library": "put into the library", "command": "went to the command zone",
+        "graveyard": "died", "exile": "exiled"}
+
+
+def commander_moves(t: dict, turns: Turns) -> list[dict]:
+    """Each time a commander of mine left the battlefield, or someone took it.
+    The log tells deaths and exiles; the boards tell the rest."""
+    log, steps, out = t["log"], t["steps"], []
+    for card in t["commanders"]:
+        name = t["names"].get(card, "your commander")
+        logged = []
+        for i, entry in enumerate(log):
+            if entry["type"] == "ZONE_CHANGE" and f"({card}) was put into " in entry["message"]:
+                logged.append(i)
+                to = "died" if " into Graveyard" in entry["message"] else "exiled"
+                out.append({"commander": name, "what": to, "at": i, "before": _just_before(log, i, card)})
+        for k in range(1, len(steps)):
+            zone, by = steps[k - 1]["commanders"].get(card, (None, None))
+            now, now_by = steps[k]["commanders"].get(card, (None, None))
+            if steps[k]["out"]:
+                break  # my cards leave the table with me
+            if zone != "battlefield":
+                continue
+            at = max(steps[k]["n"] - 1, 0)
+            what = None
+            if now != "battlefield":
+                # the log's line may come one board before or after the move
+                since = steps[k - 2]["n"] if k > 1 else 0
+                until = steps[min(k + 1, len(steps) - 1)]["n"]
+                if not any(since <= i < until for i in logged):
+                    what = GONE.get(now, "left the battlefield")
+            elif by == t["me"] != now_by:
+                what = f"taken by {t['players'].get(now_by, {}).get('name', 'someone')}"
+            if what:
+                out.append({"commander": name, "what": what, "at": at,
+                            "before": _just_before(log, at + 1, card)})
+    out.sort(key=lambda e: e["at"])
+    return [{**{k: v for k, v in e.items() if k != "at"}, **turns.at(e["at"])} for e in out]
+
+
+def _how_it_left(t: dict, turns: Turns, played: list[tuple[int, str, str]], stay: dict, back: float) -> str:
+    """How a card left the hand at board `stay["gone"]`. A spell leaves it
+    while it is being paid for, before the log says it was cast."""
+    steps, k = t["steps"], stay["gone"]
+    since = steps[k - 2]["n"] if k > 1 else 0
+    turn_ends = next((start for start, *_ in turns.starts if start >= steps[k]["n"]), len(t["log"]))
+    faces = t["faces"].get(stay["id"], ())
+    if any(since <= i < min(turn_ends, back) and what in faces for i, _, what in played):
+        return "played"
+    return {"battlefield": "put onto the battlefield", "graveyard": "discarded", "exile": "exiled",
+            "library": "put back"}.get(stay["zone"], "")
+
+
+def _kept_at(t: dict, turns: Turns) -> int:
+    """The board with the hand I kept: the last one before the first turn. One
+    board can cover both the end of the mulligans and the start of the turn,
+    so when that hand isn't the size the log says, it's the next that is."""
+    steps, begin = t["steps"], turns.starts[0][0] if turns.starts else 0
+    first = max((k for k, s in enumerate(steps) if s["n"] <= begin), default=0)
+    keep = re.compile(rf"{re.escape(turns.name)} has kept a hand of (\d+) cards?")
+    sizes = [int(m[1]) for e in t["log"][:begin] if (m := keep.fullmatch(e["message"]))]
+    second = turns.starts[1][0] if len(turns.starts) > 1 else len(t["log"])
+    if sizes and turns.starts:
+        for k in range(first, len(steps)):
+            if steps[k]["n"] > second:
+                break
+            if len(steps[k]["hand"]) == sizes[-1]:
+                return k
+    return first
+
+
+def _cancelled(t: dict, turns: Turns, played: list[tuple[int, str, str]], stay: dict, back: int) -> bool:
+    """Whether a card is back in hand because its cast was called off: nothing
+    happened meanwhile. A card shuffled away and drawn again looks the same
+    (a library isn't in the replay), but something put it there."""
+    if stay["zone"] not in (None, "stack") or _how_it_left(t, turns, played, stay, back):
+        return False
+    away = t["log"][t["steps"][stay["gone"] - 1]["n"]:back]
+    return not any(entry["type"] in ("TURN", "PHASE", "STACK_RESOLVE") for entry in away)
+
+
+def hand_time(t: dict, turns: Turns, played: list[tuple[int, str, str]]) -> tuple[list[str], list[dict]]:
+    """The hand I kept, and every stay of a card in my hand: when it came,
+    how many of my turns ended with it still there, and how it left."""
+    steps = t["steps"]
+    first = _kept_at(t, turns)
+    stays: list[dict] = []
+    latest: dict[int, dict] = {}
+    for k in range(first, len(steps)):
+        step = steps[k]
+        if step["out"]:
+            break
+        for card, stay in latest.items():
+            if stay["gone"] is None and card not in step["hand"]:
+                stay.update(gone=k, zone=step["left"].get(card))
+        for card in step["hand"]:
+            stay = latest.get(card)
+            if stay and stay["gone"] is None:
+                continue
+            if stay and _cancelled(t, turns, played, stay, step["n"]):
+                stay.update(gone=None, zone=None)  # it never really left
+                continue
+            latest[card] = {"id": card, "since": step["n"], "opening": k == first, "gone": None, "zone": None}
+            stays.append(latest[card])
+    out = []
+    for s in stays:
+        until = float("inf") if s["gone"] is None else steps[s["gone"]]["n"]
+        came = {"table_turn": 0, "your_turn": 0} if s["opening"] else turns.at(max(s["since"] - 1, 0))
+        left = None
+        if s["gone"] is not None:
+            left = _how_it_left(t, turns, played, s, float("inf")) or "left your hand"
+        out.append({"card": t["names"].get(s["id"], "a hidden card"), "opening_hand": s["opening"],
+                    "drawn_table_turn": came["table_turn"], "drawn_your_turn": came["your_turn"],
+                    "your_turns_waited": sum(s["since"] <= end < until for end in turns.own_ends),
+                    "left": left})
+    return [t["names"].get(c, "a hidden card") for c in steps[first]["hand"]], out
+
+
+def report(lines: list[dict]) -> dict:
+    """The whole report as data: what `--json` prints."""
+    header, t = lines[0], track(lines)
+    log, players, me = t["log"], t["players"], t["me"]
+    name = players[me]["name"]
+    result = lines[-1].get("result") or {}
+    turns, played = Turns(log, name), plays(log, name)
+    dealt = damage(log, turns, players, me)
+    kept, stays = hand_time(t, turns, played)
+    commander_names = {face for c in t["commanders"] for face in t["faces"].get(c, ())}
+
+    by_turn = {n: {"your_turn": n, "table_turn": 0, "played": [], "on_others_turns": [],
+                   "damage_to_opponents": dealt["by_your_turn"].get(n, 0)} for n in range(turns.own + 1)}
+    for _, number, who, own in turns.starts:
+        if who == name:
+            by_turn[own]["table_turn"] = number
+    for i, kind, card in played:
+        when = turns.at(i)
+        row = {"card": card, "kind": kind, "commander": card in commander_names}
+        if when["yours"]:
+            by_turn[when["your_turn"]]["played"].append(row)
+        else:
+            by_turn[when["your_turn"]]["on_others_turns"].append({**row, "table_turn": when["table_turn"]})
+    before_first = by_turn.pop(0)
+    if before_first["on_others_turns"]:
+        by_turn = {0: before_first, **by_turn}
+
+    seats = {s["name"]: s.get("deck") for s in header.get("seats") or []}
+    winner = result.get("winner")
+    commander_damage = [
+        {"commander": t["names"].get(d["cardId"], d.get("name")), "to": p["name"], "damage": d["damage"]}
+        for i, p in players.items() if i != me
+        for d in p.get("commanderDamage") or [] if d["cardId"] in t["commanders"]
+    ]
+    del dealt["by_your_turn"]
+    return {
+        "game": header.get("matchId"), "format": header.get("format"), "status": result.get("status"),
+        "you": name, "deck": seats.get(name), "winner": winner,
+        "won": winner == name if winner else None,
+        "your_turns": turns.own, "table_turns": turns.starts[-1][1] if turns.starts else 0,
+        "undos": t["rewinds"],
+        "mulligans": sum(e["type"] == "MULLIGAN" and e["message"].startswith(f"{name} has mulliganed")
+                         for e in log),
+        "kept_hand": kept, "turns": list(by_turn.values()),
+        "commanders": [{"name": t["names"].get(c["cardId"]), "casts": c["casts"]}  # from the command zone
+                       for c in players[me].get("commanders") or []],
+        "commander_left": commander_moves(t, turns),
+        "damage": {**dealt, "commander": commander_damage},
+        "life": [{"name": p["name"], "deck": seats.get(p["name"]), "you": i == me, "life": p["life"],
+                  "out": bool(p.get("hasLost"))} for i, p in players.items()],
+        "hand": stays,
+    }
+
+
+def _when(e: dict) -> str:
+    whose = "your turn" if e["yours"] else "after your turn"
+    return f"{whose} {e['your_turn']} (table turn {e['table_turn']})"
+
+
+def _cards(rows: list[dict]) -> str:
+    names = [("land " if r["kind"] == "land" else "") + r["card"] + (" (commander)" if r["commander"] else "")
+             + (f" (table turn {r['table_turn']})" if "table_turn" in r else "") for r in rows]
+    return ", ".join(name + (f" x{names.count(name)}" if names.count(name) > 1 else "")
+                     for name in dict.fromkeys(names))
+
+
+def _stay(s: dict) -> str:
+    came = "opening hand" if s["opening_hand"] else f"came on table turn {s['drawn_table_turn']}"
+    n = s["your_turns_waited"]
+    return f"  {s['card']}: {came}" + (f", waited {n} of your turns" if n else "")
+
+
+def render(r: dict) -> str:
+    end = {True: "you won", False: f"{r['winner']} won", None: "nobody won"}[r["won"]]
+    out = [f"Game {r['game']} ({r['format']}, {r['status']}): {end}",
+           f"You: {r['you']}, playing {r['deck']}. {r['your_turns']} turns of your own"
+           f" ({r['table_turns']} at the table).",
+           f"Kept {len(r['kept_hand'])} after {r['mulligans']} mulligan(s): {', '.join(r['kept_hand'])}"]
+    if r["undos"]:
+        out.append(f"{r['undos']} undo(s): plays that were taken back are left out.")
+
+    out.append("\nWHAT YOU PLAYED (a spell's copies count in its x2, x3)")
+    for turn in r["turns"]:
+        if turn["your_turn"]:
+            dealt = f"  [{turn['damage_to_opponents']} damage]" if turn["damage_to_opponents"] else ""
+            out.append(f"  {turn['your_turn']} (table turn {turn['table_turn']}):"
+                       f" {_cards(turn['played']) or 'nothing'}{dealt}")
+        if turn["on_others_turns"]:
+            out.append(f"     on others' turns: {_cards(turn['on_others_turns'])}")
+
+    out.append("\nCOMMANDER")
+    for c in r["commanders"]:
+        out.append(f"  {c['name']}: cast {c['casts']} time(s) from the command zone")
+    for e in r["commander_left"]:
+        out.append(f"  {e['commander']} {e['what']}, {_when(e)}")
+        out += [f"      just before: {text}" for text in e["before"]]
+    if not r["commander_left"]:
+        out.append("  never left the battlefield once it was there")
+
+    d = r["damage"]
+    out.append("\nDAMAGE YOU DEALT (life lost without damage isn't here)")
+    out.append(f"  {d['to_opponents']} to opponents, {d['combat']} of it combat;"
+               f" {d['to_permanents']} to permanents; {d['to_yourself']} to yourself")
+    out += [f"  {who}: {n}" for who, n in d["by_opponent"].items()]
+    out += [f"  commander damage: {c['commander']} dealt {c['damage']} to {c['to']}" for c in d["commander"]]
+    if d["unknown_source"]:
+        out.append(f"  {d['unknown_source']} more to opponents came from sources the replay doesn't place")
+    out.append("  Life at the end: " + ", ".join(
+        f"{p['name']} {p['life']}{' (out)' if p['out'] else ''}" for p in r["life"]))
+
+    stays = sorted(r["hand"], key=lambda s: -s["your_turns_waited"])
+    left = [s for s in stays if s["left"] is None]
+    out.append(f"\nSTILL IN HAND AT THE END ({len(left)})")
+    out += [_stay(s) for s in left]
+    waited = [s for s in stays if s["left"] and s["your_turns_waited"] >= WAITED]
+    if waited:
+        out.append(f"\nWAITED {WAITED}+ OF YOUR TURNS, THEN LEFT YOUR HAND")
+        out += [f"{_stay(s)}, then {s['left']}" for s in waited]
+    return "\n".join(out)
+
+
+# --- the list -----------------------------------------------------------------
+
+def list_games(deck_id: int | None, limit: int, as_json: bool) -> None:
+    body = _api.get("/games", limit=limit, **({"deck_id": deck_id} if deck_id is not None else {}))
+    if as_json:
+        emit_json(body)
+        return
+    if not body["games"]:
+        print("no games")
+    for g in body["games"]:
+        end = {True: "won", False: f"lost to {g['winner']}", None: g["status"]}[g["won"]]
+        turns = f", {g['table_turns']} table turns" if g["table_turns"] else ""
+        against = ", ".join(o["name"] for o in g["opponents"])
+        replay = "" if g["replay"] else "  (no replay)"
+        print(f"{g['id']}  {g['started_at'][:10]}  {g['deck']['name']} vs {against}: {end}{turns}{replay}")
+
+
+def main(argv: list[str]) -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("game_id", nargs="?", help="a game's id from the list; without one, list your games")
+    ap.add_argument("--deck", type=int, metavar="DECK_ID", help="list only the games played with this deck")
+    ap.add_argument("--limit", type=int, default=20, help="how many games to list (at most 200)")
+    ap.add_argument("--seat", type=int, help="report on this seat instead of yours")
+    ap.add_argument("--file", help="report on a downloaded per-seat replay instead of a game id")
+    ap.add_argument("--json", action="store_true", help="print JSON instead of text")
+    args = ap.parse_args(argv)
+    if args.game_id and args.file:
+        ap.error("give a GAME_ID or --file, not both")
+    if not args.game_id and not args.file:
+        if args.seat is not None:
+            ap.error("--seat goes with a GAME_ID")
+        list_games(args.deck, args.limit, args.json)
+        return
+    if args.file:
+        data = Path(args.file).read_bytes()
+    else:
+        seat = f"?seat={args.seat}" if args.seat is not None else ""
+        data = _api.download(f"/games/{args.game_id}/replay{seat}")
+    found = report(read(data))
+    if args.json:
+        emit_json(found)
+    else:
+        print(render(found))
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except _api.ApiError as exc:
+        sys.exit(f"replay: {exc}")

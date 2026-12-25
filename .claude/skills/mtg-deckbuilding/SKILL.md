@@ -212,6 +212,35 @@ After any decision, update the deck notes, keeping what's already there. Use `de
 
 Keep the notes short and current. Edit stale lines rather than appending forever.
 
+## 7. Playtesting
+
+The user can play a deck on the site's Play page, against AIs or friends, and every finished game keeps a replay. Read the games before proposing changes to a deck that has some.
+
+```
+python3 scripts/replay.py --deck DECK_ID     # that deck's games and their ids, newest first
+python3 scripts/replay.py GAME_ID            # one game: turns, commander, damage, hand
+```
+
+- **Turns:** the site's turn number counts everyone's turns. The report counts the user's own, and gives the table's beside it. Talk about their own turns.
+- **What to look for:**
+  - The turn the commander first came down, and what it did before it was removed. If it keeps dying to the same kind of thing, that is a protection or timing gap.
+  - Turns with nothing played, and whether that was lands, colors or cards that cost too much.
+  - Cards that waited in hand for several turns. Read each one's text (`cards.py`) before blaming it: a counterspell waits on purpose.
+  - The turn the damage started, against the clock you expected (step 8).
+- **What it can't tell you:** why a card waited, or life lost without damage (a drain): compare the life totals. An "x3" on a spell includes its copies. Ask the user what they were thinking before calling a play a mistake.
+- **AIs aren't people.** They block, attack and use removal differently, so a win against them says the deck runs, not how strong it is.
+- Write what a game showed in the deck notes in a line or two, with the game's id.
+- From a script, `GET /api/v1/games[?deck_id=]` is the list and `GET /api/v1/games/<id>/replay` the replay (`_api.download`).
+
+## 8. Before calling a list done
+
+Habits that help, not rules. The user's notes come first.
+
+- **Work out the clock.** Say how the deck wins from a normal draw: how much damage, or how many spells or triggers, it takes to finish one opponent and then the table, and on which of its own turns. 40 life each, or 21 from one commander. If you can't get to a number, the list is probably short of win conditions.
+- **Look for combos among the cards they liked.** Read the liked cards' texts together, not one at a time: untap with mana, death with recursion, copy with enter triggers. Tell the user about each one, including an infinite one they may not want at their table.
+- **Compare with EDHREC.** `search.py` lists cards by EDHREC rank by default, so a search on the deck's colors and theme shows the popular ones that are missing. For the commander's own page, ask the user to open it on edhrec.com and paste the lists: don't scrape it. A popular card that's missing is a question, not a mistake.
+- **Change little until there are several playtests.** One game is mostly luck. Fix what is plainly broken, like the land count or a card that does nothing, and leave the rest until the same problem shows up in three or so games. Then swap a few cards at a time, so the next games say something about the swap.
+
 ## Scripts
 
 - `scripts/analyze.py DECK_ID [--json]`: the first look at a deck in one report: version and counts, notes, the commander's text, the check, the tags, the user's cost basis and recorded prices, and what is still to buy. Read-only.
@@ -225,5 +254,6 @@ Keep the notes short and current. Edit stale lines rather than appending forever
 - `scripts/who_owns.py [--json] NAME... | -`: every owner's copies of each card, and where they are.
 - `scripts/suggest.py DECK_ID FILE.json [--dry-run] [--no-prices] | DECK_ID --list`: post a themed batch of suggestions (prices looked up), or list them with their state and votes.
 - `scripts/apply_list.py DECK_ID (--target LIST | --pairs JSON) [--plan] [--note TEXT]`: diff, dry run (printed), then apply as one version with `expect_version`, and verify.
+- `scripts/replay.py [--deck DECK_ID] [--limit N] | GAME_ID [--seat N] | --file REPLAY.jsonl.gz [--json]`: the user's games on the site, or a report on one from its replay: their own turns and what they played on each, when the commander left, damage dealt, and how long cards sat in hand. Undone plays are left out. Read-only.
 - `scripts/update.py [--apply] [--overwrite] [--dir PATH] [--json]`: compare this copy of the skill with the site's (`GET /api/v1/skill`) and, with `--apply`, merge the site's version in with git, keeping local edits. Exit status 3 means conflicts for the person. Nothing is uploaded.
 - `scripts/_api.py`: the small API client the scripts share (`get`/`post`/`put`/`delete`; raises `ApiError`, or `ConfirmRequired` carrying the preview and token). Import it for any other API call, with `scripts/` on `sys.path`.
