@@ -84,6 +84,7 @@ def track(lines: list[dict]) -> dict:
     steps: list[dict] = []
     players: dict[int, dict] = {}
     names: dict[int, str] = {}  # the face first seen, so a double-faced commander's front
+    texts: dict[str, str] = {}  # a card's rules text, as first seen
     faces: dict[int, set[str]] = {}  # what it may have been cast as; not what it copies on the battlefield
     zones: dict[int, str] = {}
     control: dict[int, int] = {}
@@ -107,6 +108,8 @@ def track(lines: list[dict]) -> dict:
             control[c["id"]] = c.get("controllerId")
             if c.get("name") and not c.get("hidden"):
                 names.setdefault(c["id"], c["name"])
+                if c.get("text"):
+                    texts.setdefault(c["name"], c["text"])
                 if c.get("zone") != "battlefield":
                     faces.setdefault(c["id"], set()).add(c["name"])
         for gone in m.get("removedCards") or []:
@@ -123,6 +126,9 @@ def track(lines: list[dict]) -> dict:
             if entry["type"] == "DAMAGE" and (hit := DAMAGE.fullmatch(entry["message"])):
                 source = _id_of(hit["source"])
                 entry["by"] = before.get(source, control.get(source))
+            elif entry["type"] == "MANA":
+                source = _id_of(entry["message"].partition(" - ")[0])
+                entry["by"] = before.get(source, control.get(source))
 
         mine = players.get(me) or {}
         commanders |= {c["cardId"] for c in mine.get("commanders") or []}
@@ -135,7 +141,8 @@ def track(lines: list[dict]) -> dict:
         })
     if me is None or me not in players:
         raise SystemExit("replay: this replay isn't from a seat at the table; pass --seat")
-    return {"log": log, "steps": steps, "players": players, "names": names, "faces": faces, "me": me,
+    return {"log": log, "steps": steps, "players": players, "names": names, "faces": faces,
+            "texts": texts, "me": me,
             "commanders": sorted(commanders), "rewinds": rewinds}
 
 
@@ -221,6 +228,51 @@ def _just_before(log: list[dict], i: int, card: int) -> list[str]:
     return ([last] if last else []) + hits
 
 
+def _sacrifices(cost: str, source: str) -> bool:
+    """Whether an ability's cost is to sacrifice something other than its own source."""
+    return bool(re.search(rf"\bSacrifice (?!this\b|{re.escape(source)})", cost))
+
+
+def _must_sacrifice(text: str, kind: str, source: str) -> bool:
+    """Whether casting this card, or activating it whichever ability that was, always sacrifices something."""
+    text = re.sub(r'\([^()]*\)|"[^"]*"', "", text)
+    if kind == "cast":
+        cost = re.search(r"additional cost to cast this spell, sacrifice ([^.]*)", text)
+        other = r"\b(pay|discard|exile|reveal|return|remove|put|tap)\b"  # "... or pay {3}"
+        return bool(cost) and not re.search(other, cost[1])
+    lines = [line.strip() for line in text.splitlines()]
+    if any(re.match(r"[A-Z][a-z]+( [a-z]+)? ?—?[{\d]|[A-Z][a-z]+—[A-Z]", line) for line in lines):
+        return False  # Equip {1}, Cycling {2}, Crew 3: activated too
+    costs = [line.partition(":")[0] for line in lines if ":" in line and ": Add " not in line]
+    return bool(costs) and all(_sacrifices(cost, source) for cost in costs)
+
+
+def _sacrificed_to(t: dict, i: int, card: int) -> str | None:
+    """What of mine this card was sacrificed to pay for, when that is certain. The log has no line for a
+    sacrifice. A cost is paid before the log says what for, so the last card to go right before a spell or
+    ability that must sacrifice one was the cost."""
+    log, name = t["log"], t["players"][t["me"]]["name"]
+    if i + 1 == len(log):
+        return None
+    after = log[i + 1]
+    if after["type"] == "MANA" and after.get("by") == t["me"]:
+        entity, _, ability = after["message"].partition(" - ")
+        source = ENTITY.fullmatch(entity)
+        return source[1] if source and _sacrifices(ability.partition(":")[0], source[1]) else None
+    played = re.match(rf"{re.escape(name)} (cast|activated) (.+)", after["message"].split(" targeting ")[0])
+    if after["type"] != "STACK_ADD" or not played:
+        return None
+    kind, source = played.groups()
+    if kind == "activated" and source in t["faces"].get(card, ()):
+        return source  # it was gone by the time its own ability was on the stack
+    for entry in reversed(log[:i]):
+        if entry["type"] in ("PHASE", "TURN"):
+            break
+        if kind == "cast" and entry["message"].split(" targeting ")[0] == played[0]:
+            return None  # this one may be a copy, which has the same line and costs nothing
+    return source if _must_sacrifice(t["texts"].get(source, ""), kind, source) else None
+
+
 GONE = {"hand": "returned to hand", "library": "put into the library", "command": "went to the command zone",
         "graveyard": "died", "exile": "exiled"}
 
@@ -236,7 +288,12 @@ def commander_moves(t: dict, turns: Turns) -> list[dict]:
             if entry["type"] == "ZONE_CHANGE" and f"({card}) was put into " in entry["message"]:
                 logged.append(i)
                 to = "died" if " into Graveyard" in entry["message"] else "exiled"
-                out.append({"commander": name, "what": to, "at": i, "before": _just_before(log, i, card)})
+                before = _just_before(log, i, card)
+                if source := _sacrificed_to(t, i, card):
+                    own = source in t["faces"].get(card, ())
+                    to = "sacrificed for its own ability" if own else f"sacrificed to {source}"
+                    before = [text for text in before if f"({card})" in text]  # the rest didn't cause it
+                out.append({"commander": name, "what": to, "at": i, "before": before})
         for k in range(1, len(steps)):
             zone, by = steps[k - 1]["commanders"].get(card, (None, None))
             now, now_by = steps[k]["commanders"].get(card, (None, None))

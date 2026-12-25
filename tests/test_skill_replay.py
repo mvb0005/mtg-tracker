@@ -220,6 +220,78 @@ def test_what_happened_to_the_commander():
     assert bounced["before"] == ["Bob cast Bounce targeting [Test Dragon (100)]"]
 
 
+FLING = "As an additional cost to cast this spell, sacrifice a creature.\nFling deals damage."
+ALTAR = "Sacrifice a creature: Add {C}{C}."
+OUTLET = "{T}: Add {C}.\r\n\r\n{T}, Sacrifice a creature: You gain 1 life. (Not \"{1}: Draw a card.\")"
+
+
+def how_it_left(*after, before=(), text=None, controller=ANN):
+    """How the report says the commander left when these log entries follow its death. `text` is the rules
+    text of the card called Thing."""
+    t = Table()
+    t.send(full=True)
+    t.begin(1, "Ann")
+    t.move(CMD, "battlefield")
+    t.card(70, "Thing", "battlefield", controller)
+    t.cards[70]["text"] = text
+    t.send()
+    for entry in before:
+        t.say(*entry)
+    t.say("ZONE_CHANGE", "Test Dragon (100) was put into Graveyard from Battlefield.")
+    t.move(CMD, "graveyard")
+    t.send()  # a board can come between a cost and what it paid for
+    for entry in after:
+        t.say(*entry)
+    t.send()
+    [left] = ann(t)["commander_left"]
+    return left
+
+
+def test_a_commander_sacrificed_for_your_own_spell_or_ability():
+    doom = ("STACK_ADD", "Bob cast Doom targeting [Test Dragon (100)]")
+    mana = ("MANA", "Swamp (9) - {T}: Add {B}.")
+    for text, entry in (
+        (FLING, ("STACK_ADD", "Ann cast Thing targeting [Bob]")),
+        (FLING.replace("a creature", "an artifact or creature"), ("STACK_ADD", "Ann cast Thing")),
+        (OUTLET, ("STACK_ADD", "Ann activated Thing")),
+        (None, ("MANA", f"Thing (70) - {ALTAR}")),
+    ):
+        left = how_it_left(entry, before=[("STACK_ADD", "Bob cast Bear"), mana], text=text)
+        assert (left["what"], left["before"]) == ("sacrificed to Thing", []), entry
+    left = how_it_left(("STACK_ADD", "Ann cast Thing"), before=[doom, mana], text=FLING)
+    assert left["before"] == [doom[1]], "what it was sacrificed in response to"
+    left = how_it_left(("STACK_ADD", "Ann activated Test Dragon"), before=[mana])
+    assert left["what"] == "sacrificed for its own ability"
+
+
+def test_a_death_that_may_not_be_a_sacrifice_stays_a_death():
+    cast, used = ("STACK_ADD", "Ann cast Thing"), ("STACK_ADD", "Ann activated Thing")
+    egg = ("ZONE_CHANGE", "Egg (71) was put into Graveyard from Battlefield.")
+    hit = ("DAMAGE", "Bear (60) deals 9 damage to Test Dragon (100).")
+    for text, after in (
+        (FLING, [egg, cast]),  # the egg was the cost
+        (FLING, [("PHASE", "Ann's End step"), cast]),
+        (FLING, [("STACK_ADD", "Bob cast Thing")]),
+        ("As an additional cost to cast this spell, sacrifice a creature or pay {3}.", [cast]),
+        ("As an additional cost to cast this spell, you may sacrifice a creature.", [cast]),
+        ("Each player sacrifices a creature.", [cast]),
+        (None, [cast]),
+        ("{T}: Draw a card.", [used]),
+        ("Sacrifice a creature: Scry 1.\r\n\r\n{T}: Draw a card.", [used]),  # which one was it?
+        ("Sacrifice a creature: Scry 1.\r\n\r\nEquip {1}", [used]),
+        ("Sacrifice this artifact: Draw a card.", [used]),
+        (None, [("MANA", "Thing (70) - {T}, Sacrifice this token: Add one mana of any color.")]),
+        (None, [("MANA", "Thing (70) - Sacrifice Thing: Add {C}.")]),
+        (None, [("MANA", "Thing (70) - {T}: Add {C}.")]),
+        (None, []),
+    ):
+        left = how_it_left(*after, before=[hit], text=text)
+        assert (left["what"], left["before"]) == ("died", [hit[1]]), (text, after)
+    altar = ("MANA", f"Thing (70) - {ALTAR}")
+    assert how_it_left(altar, controller=BOB)["what"] == "died", "Bob's altar"
+    assert how_it_left(cast, before=[cast, hit], text=FLING)["what"] == "died", "a copy costs nothing"
+
+
 def test_a_commander_someone_takes():
     t = Table()
     t.send(full=True)
