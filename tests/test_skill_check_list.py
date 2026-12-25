@@ -11,6 +11,7 @@ from mtgtracker import skillpack
 sys.path.insert(0, str(skillpack.SKILL_DIR / "scripts"))
 
 import check_list
+import tags
 
 CARDS = {
     "Sol Ring": {
@@ -172,6 +173,88 @@ CARDS = {
             "control. Then this creature deals X damage to each opponent, where X is the number "
             "of modified creatures you control other than this creature. (Equipment, Auras you "
             "control, and counters are modifications.)"),
+    },
+    "End the Festivities": {
+        "type_line": "Sorcery",
+        "oracle_text": (
+            "End the Festivities deals 1 damage to each opponent and each creature and "
+            "planeswalker they control."),
+    },
+    "Pyroclasm": {
+        "type_line": "Sorcery",
+        "oracle_text": "Pyroclasm deals 2 damage to each creature.",
+    },
+    "Mizzium Mortars": {
+        "type_line": "Sorcery",
+        "oracle_text": (
+            "Mizzium Mortars deals 4 damage to target creature you don't control.\nOverload "
+            "{3}{R}{R}{R} (You may cast this spell for its overload cost. If you do, change "
+            "\"target\" in its text to \"each.\")"),
+    },
+    "Mutilate": {
+        "type_line": "Sorcery",
+        "oracle_text": "All creatures get -1/-1 until end of turn for each Swamp you control.",
+    },
+    "Call Forth the Tempest": {
+        "type_line": "Sorcery",
+        "oracle_text": (
+            "Cascade, cascade (When you cast this spell, exile cards from the top of your library"
+            " until you exile a nonland card that costs less. You may cast it without paying its "
+            "mana cost. Put the exiled cards on the bottom of your library in a random order. "
+            "Then do it again.)\nCall Forth the Tempest deals damage to each creature your "
+            "opponents control equal to the total mana value of other spells you've cast this "
+            "turn."),
+    },
+    "Let the Galaxy Burn": {
+        "type_line": "Sorcery",
+        "oracle_text": (
+            "Cascade (When you cast this spell, exile cards from the top of your library until "
+            "you exile a nonland card that costs less. You may cast it without paying its mana "
+            "cost. Put the exiled cards on the bottom in a random order.)\nLet the Galaxy Burn "
+            "deals X plus 2 damage to each creature that didn't enter this turn."),
+    },
+    "Crux of Fate": {
+        "type_line": "Sorcery",
+        "oracle_text": (
+            "Choose one —\n• Destroy all Dragon creatures.\n• Destroy all non-Dragon creatures."),
+    },
+    "Massacre Wurm": {
+        "type_line": "Creature — Phyrexian Wurm",
+        "oracle_text": (
+            "When this creature enters, creatures your opponents control get -2/-2 until end of "
+            "turn.\nWhenever a creature an opponent controls dies, that player loses 2 life."),
+    },
+    "Golgari Charm": {
+        "type_line": "Instant",
+        "oracle_text": (
+            "Choose one —\n• All creatures get -1/-1 until end of turn.\n• Destroy target "
+            "enchantment.\n• Regenerate each creature you control."),
+    },
+    "Fiery Confluence": {
+        "type_line": "Sorcery",
+        "oracle_text": (
+            "Choose three. You may choose the same mode more than once.\n• Fiery Confluence deals "
+            "1 damage to each creature.\n• Fiery Confluence deals 2 damage to each opponent.\n• "
+            "Destroy target artifact."),
+    },
+    "Blight Grenade": {
+        "type_line": "Sorcery",
+        "oracle_text": "Destroy target creature.\nAll creatures get -3/-3 until end of turn.",
+    },
+    "Megaton's Fate": {
+        "type_line": "Sorcery",
+        "oracle_text": (
+            "Choose one —\n• Disarm — Destroy target artifact. Create four Treasure tokens.\n• "
+            "Detonate — Megaton's Fate deals 8 damage to each creature. Each player gets four rad"
+            " counters."),
+    },
+    "Winds of Abandon": {
+        "type_line": "Sorcery",
+        "oracle_text": (
+            "Exile target creature you don't control. For each creature exiled this way, its "
+            "controller searches their library for a basic land card. Those players put those "
+            "cards onto the battlefield tapped, then shuffle.\nOverload {4}{W}{W} (You may cast "
+            "this spell for its overload cost. If you do, change \"target\" in its text to \"each.\")"),
     },
     "Heartless Summoning": {
         "type_line": "Enchantment",
@@ -441,14 +524,27 @@ SLOTS = {
     "Chain Reaction": ["board wipes"],
     "Anger of the Gods": ["board wipes"],
     "Earthquake": ["board wipes"],
-    "Fiery Cannonade": ["board wipes"],
-    "Goblin Chainwhirler": ["board wipes"],
+    "Fiery Cannonade": [],
+    "Goblin Chainwhirler": [],
     "Toxic Deluge": ["board wipes"],
-    "Elesh Norn, Grand Cenobite": ["board wipes"],
+    "Elesh Norn, Grand Cenobite": [],
     "Hallowed Burial": ["board wipes"],
     "Dual Shot": [],
     "Battle-Scarred Goblin": [],
     "Thundering Raiju": [],
+    "End the Festivities": [],
+    "Pyroclasm": [],
+    "Mizzium Mortars": [],
+    "Mutilate": ["board wipes"],
+    "Call Forth the Tempest": ["board wipes"],
+    "Let the Galaxy Burn": ["board wipes"],
+    "Crux of Fate": ["board wipes"],
+    "Massacre Wurm": [],
+    "Golgari Charm": ["targeted interaction"],
+    "Fiery Confluence": ["targeted interaction"],
+    "Blight Grenade": ["targeted interaction", "board wipes"],
+    "Megaton's Fate": ["ramp", "targeted interaction", "board wipes"],
+    "Winds of Abandon": ["targeted interaction", "board wipes"],
     "Heartless Summoning": [],
     "Ruthless Disposal": [],
     "Swords to Plowshares": ["targeted interaction"],
@@ -505,6 +601,27 @@ def test_a_treasure_the_opponent_gets_is_no_ramp_tag(report):
     assert check_list.slot_tags(data) == {
         "An Offer You Can't Refuse": ["targeted disruption"], "Smothering Tithe": ["card advantage", "ramp"],
         "Treasure Cruise": ["card advantage"]}
+
+
+def test_a_card_can_be_a_wipe_and_targeted_interaction(report, monkeypatch):
+    """Counted in both slots, and tags.py --from-check gives it both tags beside the deck's own."""
+    names = ("Blight Grenade", "Golgari Charm", "Wrath of God")
+    data = report(*names)
+    slots = data["slots"]
+    assert (slots["board wipes"]["count"], slots["targeted interaction"]["count"]) == (2, 2)
+    both = ["mass disruption", "targeted disruption"]
+    assert check_list.slot_tags(data) == {
+        "Blight Grenade": both, "Golgari Charm": ["targeted disruption"], "Wrath of God": ["mass disruption"]}
+
+    listed = "Deck\n" + "".join(f"1 {name}\n" for name in names)
+    monkeypatch.setattr(tags._api, "get", lambda path: {"text": listed})
+    monkeypatch.setattr(check_list.scryfall, "fetch_collection", lambda idents: [
+        {"name": n, "color_identity": [], "cmc": 1, **CARDS[n]} for n in names])
+    deck = {"cards": [{"name": "Blight Grenade", "tags": ["engine", "targeted disruption"]},
+                      {"name": "Golgari Charm", "tags": ["targeted disruption"]},
+                      {"name": "Wrath of God", "tags": []}], "wants": []}
+    assert tags.from_check(1, deck) == [{"name": "Blight Grenade", "tags": ["engine", *both]},
+                                        {"name": "Wrath of God", "tags": ["mass disruption"]}]
 
 
 def test_spell_lands_are_counted_beside_the_lands(report):

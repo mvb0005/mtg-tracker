@@ -25,14 +25,14 @@ THEIR_TREASURE = (r"(controller|owner|opponents?|that player|attacking player) (
 DRAW = r"draws? (a|two|three|x|that many|\w+) cards?|draw cards"
 WIPE = (r"destroy all|exile all (attacking )?creatures|return all .{0,30}(creatures|nonland)"
         r"|each creature .{0,20}(destroy|exile)"
-        # damage to each (nonflying) creature, or to each player and each creature
-        r"|damage to each ((opponent|player) and each )?"
+        # 3+ or a variable amount of damage to each (nonflying) creature, or to each player and each creature
+        r"|(\b([3-9]|\d\d|x( plus \d)?|that much) damage|deals damage) to each ((opponent|player) and each )?"
         r"((?!of |opponent|player|planeswalker)[\w'-]+ ){0,3}creature\b"
         r"(?! (you control|blocking|it blocked))"
-        # all creatures get -X/-X, or everyone's but yours
+        # all creatures get -3/-3 or more, -X/-X or -1/-1 for each something, or everyone's but yours
         r"|(?<!target )creatures"
         r"( your opponents control| you don't control| (target|that|defending) (player|opponent) controls)?"
-        r" get -[\dx]+/-[1-9x]"
+        r" get -[\dx]+/-([3-9x]|\d\d|\d (until end of turn )?for each)"
         r"|put all creatures ")
 INTERACT = (r"(destroy|exile|return) (another )?target "
             r"(creature|nonland permanent|permanent|artifact|enchantment|attacking)(?! cards?\b)"
@@ -126,7 +126,7 @@ def report(counts: collections.Counter, names: dict, commander: str | None) -> d
             slots["card draw"].append(n)
         if re.search(WIPE, t):
             slots["board wipes"].append(n)
-        elif re.search(INTERACT, t):
+        if re.search(INTERACT, t):
             slots["targeted interaction"].append(n)
         if re.search(DEFENSE, t):
             slots["protection / defense"].append(n)
