@@ -86,8 +86,8 @@ class Table:
         self.send(full=True)
         self.lines.append({"ms": self.seq, "s": 1, "m": {"t": "notice", "title": "Rewound", "message": "x"}})
 
-    def end(self, winner="Bob"):
-        result = {"status": "finished", "winner": winner, "turn": self.turn,
+    def end(self, winner="Bob", status="finished"):
+        result = {"status": status, "winner": winner, "turn": self.turn,
                   "log": [e["message"] for e in self.log]}
         self.lines.append({"ms": self.seq, "snapshot": True, "result": result, "m": self.state(True)})
         return self.lines
@@ -319,6 +319,38 @@ def test_the_report_from_the_site(world, capsys):  # noqa: F811
         assert json.loads(capsys.readouterr().out)["you"] == "Bob"
     finally:
         _api.set_client(None, None)
+
+
+@pytest.mark.parametrize("status", ["abandoned", "ended"])
+def test_a_game_that_was_not_played_out_is_not_a_loss(world, capsys, status):  # noqa: F811
+    table = Table()
+    table.send(full=True)
+    conn = db.connect(world["db_path"])
+    games.record_start(conn, match_id=MATCH, host_id=1, format="commander", deck_id=None, deck_name="Dragons",
+                       opponents=[{"name": "Bob", "deck": "Bears"}], ticket=None)
+    games.record_result(conn, {
+        "matchId": MATCH, "status": status, "winner": "Bob", "turn": 0, "summary": "Bob won on turn 0",
+        "events": [], "seats": [{"index": 1, "person": "1"}]})
+    conn.close()
+    games.save_replay(world["db_path"], MATCH, None, replays.write(table.end(status=status)))
+    client = person(world, 1)
+    client.cookies.clear()
+    _api.set_client(client, _api.Config("http://testserver", "", "", "1", CLIENT_ID))
+    try:
+        replay.main([])
+        assert f"Dragons vs Bob: {status}\n" in capsys.readouterr().out
+        replay.main([MATCH])
+        assert capsys.readouterr().out.startswith(f"Game {MATCH} (commander, {status}): no result\n")
+        replay.main([MATCH, "--json"])
+        r = json.loads(capsys.readouterr().out)
+        assert (r["status"], r["winner"], r["won"]) == (status, None, None)
+    finally:
+        _api.set_client(None, None)
+
+
+def test_a_draw_is_a_result():
+    text = replay.render(replay.report(replays.project(a_game().end(winner=None), 1)))
+    assert "(commander, finished): nobody won" in text
 
 
 def test_a_downloaded_file_and_files_that_are_not_replays(tmp_path, capsys):

@@ -150,3 +150,26 @@ def test_signed_out_callers_get_nothing(played):
     for path in ("/games", f"/games/{SHARED}/replay"):
         resp = client.get(API + path)
         assert (resp.status_code, error(resp)["code"]) == (401, "unauthorized")
+
+
+@pytest.mark.parametrize("status", ["abandoned", "ended"])
+def test_a_game_that_was_not_played_out_has_no_winner(played, status):
+    """The server still names a winner when it stops a game early. The lobby page shows only the status."""
+    conn = db.connect(played["db_path"])
+    games.record_result(conn, {
+        "matchId": ON, "status": status, "winner": "Bot", "turn": 0, "summary": "Bot won on turn 0",
+        "seats": [{"index": 0, "kind": "human", "person": "1"}], "events": []})
+    stored = conn.execute("SELECT winner, summary FROM play_games WHERE match_id = ?", (ON,)).fetchone()
+    conn.close()
+    assert tuple(stored) == ("Bot", "Bot won on turn 0"), "what the server said is kept"
+    game = person(played).get(f"{API}/games").json()["games"][0]
+    assert (game["id"], game["status"], game["table_turns"]) == (ON, status, 0)
+    assert (game["winner"], game["won"], game["summary"]) == (None, None, None)
+
+
+def test_why_a_lost_game_has_no_result_is_kept(played):
+    conn = db.connect(played["db_path"])
+    games.record_result(conn, {"matchId": ON, "status": "abandoned", "summary": "The game server stopped"})
+    conn.close()
+    game = person(played).get(f"{API}/games").json()["games"][0]
+    assert (game["won"], game["summary"]) == (None, "The game server stopped")

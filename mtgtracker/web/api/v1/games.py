@@ -38,8 +38,9 @@ def list_games(
     deck is stored by id: from another seat `deck.id` is null, and such a game
     matches by the deck's current name. `table_turns` counts everyone's turns.
     `seat` is null until a result says who sat where; until then a game with
-    friends is told from its first seat's side. `won` is null when nobody won.
-    `replay` is the path of its replay, or null."""
+    friends is told from its first seat's side. `winner` and `won` are null
+    when nobody won, and for a game that is still on or was ended or abandoned
+    (see `status`). `replay` is the path of its replay, or null."""
     db_path = request.app.state.db_path
     return {"games": [
         _game_json(g, games.has_replay(db_path, g["match_id"]))

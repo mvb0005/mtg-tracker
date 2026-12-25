@@ -238,8 +238,10 @@ def history(
 ) -> list[dict]:
     """`recent` for the JSON API, without the seat ticket: each game also says the person's `seat` (None
     until a result says who sat where, so a game still on is told from its first seat's side) and whether
-    they `won` (None when nobody did). `deck_id` keeps the games they played with that deck. Only the first
-    seat's deck id is stored: from any other seat, a game counts when its deck has that deck's name."""
+    they `won` (None when nobody did). As on the lobby page, a game that was ended or abandoned has no result:
+    the winner the server names for one is left out, and so is its summary saying so. `deck_id` keeps the
+    games they played with that deck. Only the first seat's deck id is stored: from any other seat, a game
+    counts when its deck has that deck's name."""
     keys = person_keys(conn, person_id)
     sat_in, params = _sat_in(keys)
     deck = conn.execute("SELECT name FROM decks WHERE id = ?", (deck_id,)).fetchone()
@@ -254,6 +256,8 @@ def history(
         stored = dict(row)
         seats = json.loads(stored.pop("seats") or "[]")
         stored["opponents"] = json.loads(stored["opponents"])
+        if stored["status"] != "finished" and stored["winner"]:
+            stored |= {"winner": None, "summary": None}
         people = _people(seats)
         side = _side(stored, people, keys)
         game = seen_by(conn, stored, seats, person_id)

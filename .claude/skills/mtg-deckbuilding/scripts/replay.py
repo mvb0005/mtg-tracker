@@ -367,7 +367,8 @@ def report(lines: list[dict]) -> dict:
         by_turn = {0: before_first, **by_turn}
 
     seats = {s["name"]: s.get("deck") for s in header.get("seats") or []}
-    winner = result.get("winner")
+    # stopping a game early makes the server name a winner too, but that is no result
+    winner = result.get("winner") if result.get("status") == "finished" else None
     commander_damage = [
         {"commander": t["names"].get(d["cardId"], d.get("name")), "to": p["name"], "damage": d["damage"]}
         for i, p in players.items() if i != me
@@ -412,7 +413,8 @@ def _stay(s: dict) -> str:
 
 
 def render(r: dict) -> str:
-    end = {True: "you won", False: f"{r['winner']} won", None: "nobody won"}[r["won"]]
+    end = {True: "you won", False: f"{r['winner']} won",
+           None: "nobody won" if r["status"] == "finished" else "no result"}[r["won"]]
     out = [f"Game {r['game']} ({r['format']}, {r['status']}): {end}",
            f"You: {r['you']}, playing {r['deck']}. {r['your_turns']} turns of your own"
            f" ({r['table_turns']} at the table).",
