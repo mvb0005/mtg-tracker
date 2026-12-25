@@ -252,13 +252,26 @@ def _cache_single(card: dict) -> None:
     invalidate_cache()
 
 
-def _satisfies(card: dict, ident: dict) -> bool:
+def _find(cards: list[dict], ident: dict) -> dict | None:
+    """The card among `cards` that an identifier means; by name, the closest one (_name_rank)."""
     if "id" in ident:
-        return card["id"] == ident["id"]
+        return next((c for c in cards if c["id"] == ident["id"]), None)
     if "set" in ident:
-        return card["set"] == ident["set"] and card["collector_number"] == ident["collector_number"]
+        return next((c for c in cards if c["set"] == ident["set"]
+                     and c["collector_number"] == ident["collector_number"]), None)
     wanted = _normalize(ident["name"])
-    return wanted in _names(card)
+    return min((c for c in cards if wanted in _names(c)), key=lambda c: _name_rank(c, wanted), default=None)
+
+
+def _name_rank(card: dict, name: str) -> int:
+    """How surely one of a card's _names means this card: 0 for its whole
+    name, 1 for its front face, 2 when another card may have that name
+    ("Brainstorm" is also the back of Harmonized Trio // Brainstorm, and
+    tokens and art cards repeat names)."""
+    if name == _normalize(card["name"]):
+        return 0
+    front = name == _normalize(card["name"].split("//")[0])
+    return 1 if front and card.get("layout") not in ("double_faced_token", "art_series") else 2
 
 
 def _names(card: dict) -> set[str]:
@@ -308,8 +321,11 @@ def fetch_collection(identifiers: list[dict]) -> list[dict | None]:
     request, a short pause between batches, per Scryfall's guidelines).
     Each identifier is {"id": <scryfall id>}, {"set": ..., "collector_number":
     ...} or {"name": ...}. Anything already in the cache is answered from it
-    (a name matches the first cached printing, any one will do); only the rest
-    go to Scryfall. If the collection POST times out, fails to connect or
+    (a name matches the first cached printing, any one will do, of the card
+    with that whole name, else of one with that front face; a back face alone
+    isn't trusted, since the card with that whole name may just not be
+    cached, so it is asked for and only used if Scryfall has nothing). The
+    rest go to Scryfall. If the collection POST times out, fails to connect or
     returns a 5xx, that batch is resolved one card at a time instead (GET
     /cards/{id}, /cards/{set}/{number}, /cards/named?fuzzy=), paced by
     _send; if Scryfall can't be reached at all, the POST's own exception is
@@ -324,8 +340,10 @@ def fetch_collection(identifiers: list[dict]) -> list[dict | None]:
         by_id[card["id"]] = card
         by_number[(card["set"], card["collector_number"])] = card
         for name in _names(card):
-            by_name.setdefault(name, card)
+            if name not in by_name or _name_rank(card, name) < _name_rank(by_name[name], name):
+                by_name[name] = card
     results: list[dict | None] = []
+    carriers: dict[int, dict] = {}  # index -> a cached card that only has the name on a back face
     missing: list[int] = []
     for i, ident in enumerate(identifiers):
         if "id" in ident:
@@ -333,7 +351,11 @@ def fetch_collection(identifiers: list[dict]) -> list[dict | None]:
         elif "set" in ident:
             results.append(by_number.get((ident["set"], ident["collector_number"])))
         else:
-            results.append(by_name.get(_normalize(ident["name"])))
+            name = _normalize(ident["name"])
+            card = by_name.get(name)
+            if card is not None and _name_rank(card, name) == 2:
+                carriers[i], card = card, None
+            results.append(card)
         if results[-1] is None:
             missing.append(i)
 
@@ -351,14 +373,14 @@ def fetch_collection(identifiers: list[dict]) -> list[dict | None]:
                     resp.raise_for_status()
             except (httpx.TransportError, httpx.HTTPStatusError) as e:
                 for i, card in zip(batch, _fetch_each(client, idents, headers, e), strict=True):
-                    results[i] = card
+                    results[i] = card or carriers.get(i)
                 continue
             resp.raise_for_status()
             found = resp.json().get("data", [])
             for card in found:
                 _cache_single(card)
             for i in batch:
-                results[i] = next((c for c in found if _satisfies(c, identifiers[i])), None)
+                results[i] = _find(found, identifiers[i]) or carriers.get(i)
     return results
 
 

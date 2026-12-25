@@ -300,13 +300,6 @@ class ImportSummary:
         return " ".join(parts)
 
 
-def _name_keys(card: dict) -> set[str]:
-    """Normalized names a Scryfall card answers to (full name and faces)."""
-    keys = {scryfall._normalize(card["name"])}
-    keys |= {scryfall._normalize(face["name"]) for face in card.get("card_faces") or []}
-    return keys
-
-
 def _lot_keys(card_name: str) -> set[str]:
     return {scryfall._normalize(card_name), scryfall._normalize(card_name.split("//")[0])}
 
@@ -394,7 +387,7 @@ def import_list(conn: sqlite3.Connection, deck_id: int, text: str, *, commit: bo
         if card is None:
             summary.not_found.append(entry.name)
             continue
-        keys = _name_keys(card)
+        keys = _lot_keys(card["name"])
         have = max((in_deck.get(k, 0) for k in keys), default=0)
         pending = max((queued.get(k, 0) for k in keys), default=0)
         wanted = entry.qty - have - pending
@@ -489,7 +482,7 @@ def create_deck_from_list(
             continue
         if entry.commander and commander is None:
             commander = card["name"]
-        pool = next((free[k] for k in _name_keys(card) if k in free), [])
+        pool = next((free[k] for k in _lot_keys(card["name"]) if k in free), [])
         for _ in range(entry.qty):
             lot_id = next((lot for lot in pool if lot not in used), None)
             if lot_id is None:
