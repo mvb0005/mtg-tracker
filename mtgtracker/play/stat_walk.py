@@ -69,7 +69,8 @@ def is_full(events: list[dict], seat: int) -> bool:
 def walk(events: list[dict], seat: int, names: dict[str, str], kind_of: Callable[[str], Kind]) -> dict:
     """The facts of one game that `is_full` and ended. `names` is the seat's deck, by card key."""
     game = _Walk(seat, names, kind_of)
-    read = {"deck": game.deck, "hand": game.opening, "turn": game.turn, "draw": game.draw, "drawn": game.drawn,
+    read = {"deck": game.deck, "hand": game.opening, "turn": game.turn, "draw": game.draw,
+            "drawn": game.drawn,
             "drop": game.drop, "cast": game.cast, "counter": game.counter, "fizzle": game.fizzle,
             "enter": game.enter,
             "leave": game.leave, "damage": game.damage, "drain": game.drain}
@@ -139,7 +140,7 @@ class _Walk:
         self.decks.setdefault(event.get("seat"), set()).update(map(card_key, event.get("cards") or []))
 
     def owned_by(self, event: dict) -> int:
-        """The seat whose card this is. The event has the controller's, who may have taken it from a library."""
+        """The seat whose card this is. The event names the controller, who may have taken it."""
         card, seat, key = event.get("id"), event.get("seat"), _key(event)
         if card not in self.owner:
             others = [s for s, deck in self.decks.items() if key in deck]
