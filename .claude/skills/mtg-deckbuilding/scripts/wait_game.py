@@ -123,7 +123,8 @@ def main(argv: list[str]) -> None:
     ap.add_argument("--since", metavar="GAME_ID", help="report every game that ended after this one")
     ap.add_argument("--interval", type=int, default=60, metavar="SECONDS",
                     help=f"time between checks (default 60, at least {LEAST_INTERVAL})")
-    ap.add_argument("--timeout", type=float, default=12, metavar="HOURS", help="give up after this (default 12)")
+    ap.add_argument("--timeout", type=float, default=12, metavar="HOURS",
+                    help="give up after this (default 12)")
     ap.add_argument("--json", action="store_true", help="print JSON instead of text")
     args = ap.parse_args(argv)
     if args.interval < LEAST_INTERVAL:

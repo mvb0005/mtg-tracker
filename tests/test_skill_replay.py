@@ -28,7 +28,8 @@ class Table:
     """Records a game: the board changes between sends, and each `send` is the next state message."""
 
     def __init__(self):
-        self.players = {i: {"id": i, "name": name, "life": 40, "hasLost": False, "zones": {"hand": []}}
+        self.players = {i: {"id": i, "name": name, "life": 40, "libraryCount": 90, "hasLost": False,
+                            "zones": {"hand": []}}
                         for i, name in ((BOB, "Bob"), (ANN, "Ann"))}
         self.players[ANN]["commanders"] = [{"cardId": CMD, "casts": 0, "tax": 0}]
         self.cards = {}
@@ -426,6 +427,113 @@ def test_a_game_that_was_not_played_out_is_not_a_loss(world, capsys, status):  #
         assert (r["status"], r["winner"], r["won"]) == (status, None, None)
     finally:
         _api.set_client(None, None)
+
+
+def shown(capsys, tmp_path, table, *args):
+    """What the script prints of Ann's replay."""
+    file = tmp_path / "ann.jsonl.gz"
+    file.write_bytes(replays.write(replays.project(table.end(), 1)))
+    replay.main(["--file", str(file), *args])
+    return capsys.readouterr().out
+
+
+@pytest.mark.parametrize("filler", [0, 90])
+def test_the_log_of_some_turns_leaves_undone_plays_out(capsys, tmp_path, filler):
+    kinds = "stack_add,damage,LAND"
+    assert shown(capsys, tmp_path, a_game(filler), "--log", "2-4", "--type", kinds) == """\
+Your turn 1 (table turn 2)
+  LAND          Ann played Mountain (51)
+  STACK_ADD     Ann cast Test Dragon
+After your turn 1 (table turn 3)
+  STACK_ADD     Bob cast Doom targeting [Test Dragon (100)]
+Your turn 2 (table turn 4)
+  STACK_ADD     Ann cast Test Dragon
+  DAMAGE        Test Dragon (100) deals 5 combat damage to Bob.  [Ann's]
+  DAMAGE        Test Dragon (100) deals 4 damage to Bear (60).  [Ann's]
+  DAMAGE        Bear (60) deals 2 damage to Test Dragon (100).  [Bob's]
+"""
+
+
+def test_log_ranges_and_types(capsys, tmp_path):
+    def turns(*args):
+        found = json.loads(shown(capsys, tmp_path, a_game(), "--json", "--log", *args))["log"]
+        return sorted({e["table_turn"] for e in found})
+    assert turns() == [0, 1, 2, 3, 4, 5, 6, 7]
+    assert turns("6-") == [6, 7]
+    assert turns("0") == [0]  # the mulligans
+    assert shown(capsys, tmp_path, a_game(), "--log", "--type", "LIFE") == (
+        "no such entries; this game's log has DAMAGE, LAND, MULLIGAN, STACK_ADD, TURN, ZONE_CHANGE\n")
+
+
+def test_the_board_as_a_turn_began(capsys, tmp_path):
+    table = a_game()
+    assert shown(capsys, tmp_path, table, "--board", "5") == """\
+After your turn 2 (table turn 5), Bob's, at its start
+
+Bob: 35 life, 90 in library, 0 in hand
+  in play: Bear, Test Dragon Token
+
+Ann (you): 40 life, 90 in library, 2 in hand
+  in play: Test Dragon, Mountain
+  hand: Slow Wurm, Quick Bolt
+  exile: nothing
+"""
+    with pytest.raises(SystemExit, match="no table turn 8; the game had 7"):
+        shown(capsys, tmp_path, a_game(), "--board", "8")
+
+
+def test_a_turn_that_was_taken_back_and_began_again_shows_its_second_start(capsys, tmp_path):
+    t = Table()
+    t.send(full=True)
+    t.begin(1, "Bob")
+    before = t.saved()
+    t.card(70, "Undone Land", "battlefield")
+    t.begin(2, "Ann")
+    t.rewind(before)
+    t.card(71, "Kept Land", "battlefield")
+    t.begin(2, "Ann")
+    out = shown(capsys, tmp_path, t, "--board", "2")
+    assert "in play: Kept Land" in out
+    assert "Undone Land" not in out
+
+
+def test_the_board_never_names_what_the_seat_could_not_see(capsys, tmp_path):
+    t = Table()
+    t.send(full=True)
+    unseen = {"hidden": True, "name": ""}
+
+    def secret(id_, name, zone, owner, seen_by_ann, **more):
+        """The table's file has every name; a seat that may not see a card has its own version of it."""
+        t.card(id_, name, zone, owner)
+        t.cards[id_] |= more
+        if not seen_by_ann:
+            t.cards[id_]["as"] = {"1": {k: v for k, v in t.cards[id_].items() if k != "as"} | unseen}
+    secret(80, "Bob's Secret", "hand", BOB, False)
+    secret(81, "Bob's Revealed Card", "hand", BOB, True)  # seen, but still his hand
+    secret(82, "Bob's Morph", "battlefield", BOB, False, faceDown=True, power=2, toughness=2)
+    secret(83, "Bob's Named Morph", "battlefield", BOB, True, faceDown=True)
+    secret(84, "Bob's Exile", "exile", BOB, True)
+    secret(85, "Ann's Locked Card", "exile", ANN, False, faceDown=True)
+    secret(86, "Ann's Foretold Card", "exile", ANN, True, faceDown=True)
+    secret(87, "Ann's Suspended Card", "exile", ANN, True, counters={"time": 3})
+    t.begin(1, "Bob")
+    text = shown(capsys, tmp_path, t, "--board", "1")
+    assert "Bob: 40 life, 90 in library, 2 in hand\n" in text
+    assert "\n  in play: a face-down card 2/2, a face-down card\n" in text
+    assert "exile: a face-down card, Ann's Foretold Card, Ann's Suspended Card (3 time)\n" in text
+    data = shown(capsys, tmp_path, t, "--board", "1", "--json")
+    for name in ("Secret", "Revealed", "Morph", "Bob's Exile", "Locked"):
+        assert name not in text + data
+
+
+@pytest.mark.parametrize("args", [
+    ["--log"], ["--board", "2"], [MATCH, "--type", "LAND"], [MATCH, "--log", "x"], ["--log", MATCH],
+    [MATCH, "--log", "2", "--board", "2"],
+])
+def test_log_and_board_need_a_game_and_a_turn(args):
+    with pytest.raises(SystemExit) as exc:
+        replay.main(args)
+    assert exc.value.code == 2
 
 
 def test_a_draw_is_a_result():

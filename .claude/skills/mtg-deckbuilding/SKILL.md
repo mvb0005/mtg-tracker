@@ -219,6 +219,8 @@ The user can play a deck on the site's Play page, against AIs or friends, and ev
 ```
 python3 scripts/replay.py --deck DECK_ID     # that deck's games and their ids, newest first
 python3 scripts/replay.py GAME_ID            # one game: turns, commander, damage, hand
+python3 scripts/replay.py GAME_ID --log 12-15 --type STACK_ADD,STACK_RESOLVE,DAMAGE,LIFE   # those table turns, in order
+python3 scripts/replay.py GAME_ID --board 12 # as table turn 12 began: life, libraries, permanents, the user's hand and exile
 ```
 
 - **Turns:** the site's turn number counts everyone's turns. The report counts the user's own, and gives the table's beside it. Talk about their own turns.
@@ -231,6 +233,31 @@ python3 scripts/replay.py GAME_ID            # one game: turns, commander, damag
 - **AIs aren't people.** They block, attack and use removal differently, so a win against them says the deck runs, not how strong it is.
 - Write what a game showed in the deck notes in a line or two, with the game's id.
 - From a script, `GET /api/v1/games[?deck_id=]` is the list and `GET /api/v1/games/<id>/replay` the replay (`_api.download`).
+
+### Reviewing one game
+
+Start with the report, then answer these from `--log` and `--board`. Leave out what the game has nothing on.
+
+1. **Which list was it?** `GET /api/v1/decks/DECK_ID/efficiency?games=1` has each finished game's `version` under `game_facts`, and `GET /api/v1/decks/DECK_ID/versions/N` that list. For the latest version's new cards: what each one did, and which were never drawn (those say nothing yet).
+2. **Milestones, in the user's own turns:** commander cast, its first activation (`STACK_ADD`, "activated"), the first payoff, the first damage, and when each player went out (`--type LIFE`, or `out` on the next `--board`).
+3. **The winning turn, step by step:** what was in play before it (`--board`), what was cast and in which order, and the two or three cards it wouldn't have worked without.
+4. **Commander removed:** by what, and how many own turns until it was back and doing its job.
+5. **Whose damage won it?** In the log, `DAMAGE` ends with whose source it was. Say how much of it was opponents hitting each other.
+6. **Exile and suspend decks:** for each card, the own turn it was locked away, the own turn it came out, and the activations between. The log has neither most moves to exile nor counters: compare `--board` from turn to turn.
+
+Traps:
+
+- Table turns aren't own turns. `--log` and `--board` take table turns and print both.
+- A card can be cast from exile or the graveyard: "never cast from hand" isn't "never used".
+- A card left in exile may have been declined on purpose. Ask.
+- Say when a judgement is hindsight: the user didn't know the next draw or what the opponents held.
+
+**The format, for what the options don't cover.** `replay.read(_api.download("/games/GAME_ID/replay"))` is the lines, and `replay.track(lines)["log"]` the whole log without undone plays, as `{type, message}`.
+
+- Types: `TURN`, `PHASE`, `MULLIGAN`, `LAND`, `MANA`, `STACK_ADD` (cast, activated or triggered), `STACK_RESOLVE`, `COMBAT`, `DAMAGE`, `LIFE`, `DISCARD`, `ZONE_CHANGE` (only from the battlefield to the graveyard or exile), `EFFECT_REPLACED`, `INFORMATION`, `PLAYER_CONTROL`, `GAME_OUTCOME` and `MATCH_RESULTS` (both only at the very end; the "Turn N" there is half the table's number). Draws and counters aren't logged.
+- After the header, a line `x` with `x["m"]["t"] == "state"` changes the board. `cards` and `players` hold whole objects that replace the ones with the same `id`; `removedCards` are ids to drop; `full` means start over from this message. `logAppend` is the new log entries. With `logReset`, on every full state, it is the newest 200 instead. An undo sends such a state, but so do the start and the end.
+- A player's `zones` has lists of card ids (`hand`, `battlefield`, `graveyard`, `exile`, `command`). `exile` is the cards that player owns, whoever exiled them. Counters are on the card (`counters`, such as `{"time": 3}`).
+- A card with `hidden` has no name, text or counters: the seat couldn't see it. A face-down permanent has no name either, without being `hidden`. Never guess at one.
 
 ### When the user wants to hear about finished games
 
