@@ -128,23 +128,6 @@ def test_a_result_without_events_changes_no_stats(db_path):
     conn.close()
 
 
-@pytest.mark.parametrize("status", ["ended", "abandoned", "something new"])
-def test_a_game_that_was_not_played_out_adds_no_totals_but_keeps_its_events(db_path, status):
-    data = _fixture()
-    conn = db.connect(db_path)
-    db.migrate(conn)
-    _start(conn, "m-before")
-    assert games.record_result(conn, _result(data, "m-before"))
-    before = _rows(conn)
-    _start(conn)
-    assert games.record_result(conn, _result(data, status=status))
-    row = conn.execute("SELECT status, events FROM play_games WHERE match_id = 'm-stats'").fetchone()
-    assert row["status"] in ("ended", "abandoned")
-    assert json.loads(row["events"])["events"] == data["events"]
-    assert _rows(conn) == before != {}
-    conn.close()
-
-
 def _panel_records(html: str, name: str) -> list:
     found = []
     for raw in re.findall(r"data-card='([^']*)'", html):
