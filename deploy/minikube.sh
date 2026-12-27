@@ -13,6 +13,9 @@
 #   deploy/minikube.sh tunnel-down        stop the tunnel connector and delete its token
 #   deploy/minikube.sh agents-secret      store the Cloudflare API token that mints people's agent credentials (stdin, .env CF_API_TOKEN, or a prompt)
 #   deploy/minikube.sh anthropic-secret   store the Anthropic API key for Ask Claude (stdin, .env ANTHROPIC_API_KEY, or a prompt)
+#   deploy/minikube.sh telemetry          deploy the telemetry stores (deploy/telemetry/), write the watcher's kubeconfig, check
+#   deploy/minikube.sh telemetry-kubeconfig  print the read-only account's kubeconfig (holds its token)
+#   deploy/minikube.sh telemetry-down     stop the telemetry pods but keep their data and the read-only account
 #   deploy/minikube.sh down               delete the app but keep the data volume
 #   deploy/minikube.sh destroy            delete everything, including the data volume
 set -euo pipefail
@@ -352,6 +355,60 @@ cmd_tunnel_down() {
   "${KUBECTL[@]}" delete secret cloudflared-token --ignore-not-found
 }
 
+# Its own namespace and kustomization, so a site deploy never restarts the stores.
+cmd_telemetry() {
+  local t=("${KUBECTL_BASE[@]}" --namespace telemetry)
+  "${KUBECTL_BASE[@]}" apply -k deploy/telemetry
+  "${t[@]}" rollout status deployment/victoria-logs --timeout=180s
+  "${t[@]}" rollout status deployment/victoria-metrics --timeout=180s
+  "${t[@]}" rollout status daemonset/vlagent --timeout=180s
+
+  # Where the watcher looks for it (deploy/telemetry/watch/).
+  local state="$HOME/.local/state/mtg-watch"
+  mkdir -p "$state"
+  (umask 077 && cmd_telemetry_kubeconfig >"$state/kubeconfig.new")
+  mv "$state/kubeconfig.new" "$state/kubeconfig"
+  echo "Read-only account: $state/kubeconfig"
+  check_telemetry "$state/kubeconfig"
+}
+
+# Queries both stores as the read-only account, the way the watcher does.
+check_telemetry() {
+  local services=/api/v1/namespaces/telemetry/services metrics logs
+  local reader=("${KUBECTL_BASE[@]}" --kubeconfig "$1" get --raw)
+  for _ in {1..12}; do
+    metrics=$("${reader[@]}" "$services/victoria-metrics:8428/proxy/api/v1/query?query=count(up==1)by(job)" 2>&1 || true)
+    logs=$("${reader[@]}" "$services/victoria-logs:9428/proxy/select/logsql/query?query=_time:5m%20%7C%20count()%20lines" 2>&1 || true)
+    if [[ $metrics == *'"cadvisor"'* && $metrics == *'"cloudflared"'* && $logs =~ \"lines\":\"[1-9] ]]; then
+      echo "check: the node and cloudflared are scraped, and log lines arrive (last 5 minutes: $logs): ok"
+      return
+    fi
+    sleep 10
+  done
+  printf 'check: FAILED\n  metrics: %s\n  logs: %s\n' "$metrics" "$logs" >&2
+  return 1
+}
+
+# As JSON, which kubectl reads as well as YAML and Python reads without a YAML library.
+cmd_telemetry_kubeconfig() {
+  local secret=("${KUBECTL_BASE[@]}" --namespace telemetry get secret telemetry-reader-token) server ca token
+  server=$(docker port "$PROFILE" 8443/tcp | head -n 1)  # changes when the minikube container is recreated
+  ca=$("${secret[@]}" -o jsonpath='{.data.ca\.crt}')
+  token=$("${secret[@]}" -o jsonpath='{.data.token}' | base64 -d)
+  [[ -n $server && -n $ca && -n $token ]] || { echo "no API port, or the account has no token yet" >&2; exit 1; }
+  cat <<EOF
+{"apiVersion": "v1", "kind": "Config", "current-context": "$PROFILE",
+ "clusters": [{"name": "$PROFILE", "cluster": {"server": "https://$server", "certificate-authority-data": "$ca"}}],
+ "users": [{"name": "telemetry-reader", "user": {"token": "$token"}}],
+ "contexts": [{"name": "$PROFILE", "context": {"cluster": "$PROFILE", "user": "telemetry-reader", "namespace": "telemetry"}}]}
+EOF
+}
+
+cmd_telemetry_down() {
+  "${KUBECTL_BASE[@]}" --namespace telemetry delete --ignore-not-found \
+    daemonset/vlagent deployment/victoria-logs deployment/victoria-metrics
+}
+
 cmd_down() {
   "${KUBECTL[@]}" delete deployment/mtgtracker service/mtgtracker --ignore-not-found
 }
@@ -373,7 +430,10 @@ case ${1:-} in
   agents-secret) cmd_agents_secret ;;
   anthropic-secret) cmd_anthropic_secret ;;
   tunnel-down) cmd_tunnel_down ;;
+  telemetry) cmd_telemetry ;;
+  telemetry-kubeconfig) cmd_telemetry_kubeconfig ;;
+  telemetry-down) cmd_telemetry_down ;;
   down) cmd_down ;;
   destroy) cmd_destroy ;;
-  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

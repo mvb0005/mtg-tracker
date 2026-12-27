@@ -1,0 +1,117 @@
+# Follows every pod's log on the node and sends each line to VictoriaLogs within seconds, so a game's log
+# outlives its pod.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vlagent
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: telemetry-vlagent
+rules:
+  - apiGroups: [""]
+    resources: [pods, nodes, namespaces]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: telemetry-vlagent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: telemetry-vlagent
+subjects:
+  - kind: ServiceAccount
+    name: vlagent
+    namespace: telemetry
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: vlagent
+  labels:
+    app: vlagent
+spec:
+  selector:
+    matchLabels:
+      app: vlagent
+  template:
+    metadata:
+      labels:
+        app: vlagent
+    spec:
+      serviceAccountName: vlagent
+      enableServiceLinks: false
+      containers:
+        - name: vlagent
+          image: victoriametrics/vlagent:v1.57.0
+          args:
+            - -remoteWrite.url=http://victoria-logs:9428/insert/native
+            - -remoteWrite.maxDiskUsagePerURL=512MiB  # the smallest it takes
+            - -remoteWrite.queues=1  # reading in old logs over many connections at once nearly fills VictoriaLogs' limit
+            - -tmpDataPath=/var/lib/vlagent
+            - -memory.allowedBytes=24MiB
+            - -loggerFormat=json
+            - -kubernetesCollector
+            # Pod labels are read once and never refreshed: a table would say forge/state=spare all game.
+            - -kubernetesCollector.includePodLabels=false
+            # Left out: dev pods, two system pods that log a line per DNS query or lease and nothing we ask about
+            # (about 85,000 lines a day), and the app named in SKIP_APP below.
+            - >-
+              -kubernetesCollector.excludeFilter=kubernetes.pod_namespace:="forge-dev"
+              or kubernetes.container_name:in("coredns","storage-provisioner")
+              or kubernetes.pod_labels.app:="$(SKIP_APP)"
+          env:
+            # ROUTER SWITCH: "none" collects the router's log, "forge-router" leaves it out. Collected since the
+            # router stopped logging seat tickets (Forge 6b332fea4ce). After switching back to "none", replace the
+            # router pod first if it logged anything it shouldn't: vlagent reads a pod's log from its first line.
+            - name: SKIP_APP
+              value: none
+            - name: GOMEMLIMIT
+              value: 48MiB
+          ports:
+            - name: http
+              containerPort: 9429
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          # Root, because the log files are readable only by root. No capabilities, and the logs are mounted read-only.
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 64Mi
+          volumeMounts:
+            - name: varlog
+              mountPath: /var/log
+              readOnly: true
+            # /var/log/containers/*.log are links that end up here (the node runs Docker's json-file logs).
+            - name: containers
+              mountPath: /var/lib/docker/containers
+              readOnly: true
+            - name: state
+              mountPath: /var/lib/vlagent
+      volumes:
+        - name: varlog
+          hostPath:
+            path: /var/log
+        - name: containers
+          hostPath:
+            path: /var/lib/docker/containers
+        # Read positions and the send buffer: on the node, so a new vlagent pod carries on where the old one stopped.
+        - name: state
+          hostPath:
+            path: /var/lib/vlagent
+            type: DirectoryOrCreate

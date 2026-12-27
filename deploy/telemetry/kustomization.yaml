@@ -1,0 +1,16 @@
+# Telemetry for the live game and site: metrics, logs, and a read-only account for the watcher and the review.
+# Applied by `deploy/ship.sh --telemetry`, never by a site ship. See README.md here.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: telemetry
+resources:
+  - namespace.yaml
+  - victoria-metrics.yaml
+  - victoria-logs.yaml
+  - vlagent.yaml
+  - reader.yaml
+# Named with a hash of its contents, so a changed scrape config rolls the pod.
+configMapGenerator:
+  - name: victoria-metrics-scrape
+    files:
+      - scrape.yaml

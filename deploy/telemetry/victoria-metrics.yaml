@@ -1,0 +1,135 @@
+# Metrics store. It scrapes by itself (scrape.yaml); there is no separate agent.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: victoria-metrics
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: telemetry-victoria-metrics
+rules:
+  - apiGroups: [""]
+    resources: [nodes/metrics]  # the kubelet's /metrics/cadvisor
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods]  # to find cloudflared
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: telemetry-victoria-metrics
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: telemetry-victoria-metrics
+subjects:
+  - kind: ServiceAccount
+    name: victoria-metrics
+    namespace: telemetry
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: victoria-metrics-data
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: victoria-metrics
+spec:
+  selector:
+    app: victoria-metrics
+  ports:
+    - name: http
+      port: 8428
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: victoria-metrics
+  labels:
+    app: victoria-metrics
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # one process at a time may open the data directory
+  selector:
+    matchLabels:
+      app: victoria-metrics
+  template:
+    metadata:
+      labels:
+        app: victoria-metrics
+    spec:
+      serviceAccountName: victoria-metrics
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: victoria-metrics
+          image: victoriametrics/victoria-metrics:v1.159.0
+          args:
+            - -storageDataPath=/storage
+            - -retentionPeriod=90d
+            - -memory.allowedBytes=80MiB
+            - -promscrape.config=/etc/scrape/scrape.yaml
+            - -loggerFormat=json
+          env:
+            - name: GOMEMLIMIT
+              value: 150MiB
+            - name: NODE_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+          ports:
+            - name: http
+              containerPort: 8428
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 20m
+              memory: 80Mi
+            # The CPU limit keeps a big query off the games' cores, and sizes the store for 1 core instead of 16.
+            limits:
+              cpu: "1"
+              memory: 200Mi
+          volumeMounts:
+            - name: data
+              mountPath: /storage
+            - name: scrape
+              mountPath: /etc/scrape
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: victoria-metrics-data
+        - name: scrape
+          configMap:
+            name: victoria-metrics-scrape

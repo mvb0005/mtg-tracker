@@ -4,6 +4,7 @@
 #
 #   deploy/ship.sh               refuse uncommitted changes, run the tests, deploy, check
 #   deploy/ship.sh --rollback    put the previous build back (kubectl rollout undo) and check it
+#   deploy/ship.sh --telemetry   deploy only the telemetry stores (deploy/telemetry/) and check them; the site isn't touched
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -49,6 +50,13 @@ if [[ ${1:-} == --rollback ]]; then
 fi
 
 [[ -z $(git status --porcelain -uno) ]] || { echo "Uncommitted changes: commit first, so the build is a commit you can revert." >&2; exit 1; }
+if [[ ${1:-} == --telemetry ]]; then
+  in_wsl "bash deploy/minikube.sh telemetry"
+  echo
+  echo "Shipped telemetry from $(git log -1 --format='%h %s'). To undo: git revert, then deploy/ship.sh --telemetry."
+  echo "To stop it and keep its data: deploy/minikube.sh telemetry-down (in WSL)."
+  exit
+fi
 .venv/Scripts/python -m pytest -q -x -n auto
 prev=$(image)
 in_wsl "bash deploy/minikube.sh up"

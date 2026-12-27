@@ -1,0 +1,61 @@
+# The account the watcher and the review use from Windows. It can query the two stores through the apiserver and
+# list pods and events; no Secrets, no exec, no pod logs, no writes.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: telemetry-reader
+automountServiceAccountToken: false
+---
+# A token that doesn't expire. Delete this Secret to revoke it; the next `ship.sh --telemetry` makes a new one.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: telemetry-reader-token
+  annotations:
+    kubernetes.io/service-account.name: telemetry-reader
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: telemetry-reader
+rules:
+  - apiGroups: [""]
+    resources: [services/proxy]
+    resourceNames: ["victoria-metrics:8428", "victoria-logs:9428"]  # the port is part of the name
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: telemetry-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: telemetry-reader
+subjects:
+  - kind: ServiceAccount
+    name: telemetry-reader
+    namespace: telemetry
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: telemetry-reader
+rules:
+  - apiGroups: [""]
+    resources: [pods, events]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: telemetry-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: telemetry-reader
+subjects:
+  - kind: ServiceAccount
+    name: telemetry-reader
+    namespace: telemetry

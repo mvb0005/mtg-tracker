@@ -1,0 +1,40 @@
+# What VictoriaMetrics scrapes. %{NODE_IP} is filled in from the pod's environment.
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+scrape_configs:
+  # Straight from the kubelet, not through the apiserver, which stalls when the node does.
+  - job_name: cadvisor
+    scheme: https
+    metrics_path: /metrics/cadvisor
+    bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+    tls_config:
+      insecure_skip_verify: true  # the kubelet's certificate is self-signed
+    static_configs:
+      - targets: ["%{NODE_IP}:10250"]
+        labels:
+          instance: mtg
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        action: keep
+        regex: container_(cpu_usage_seconds_total|cpu_cfs_.+|memory_(rss|working_set_bytes|cache)|spec_memory_limit_bytes|oom_events_total|pressure_.+|network_(receive|transmit)_(bytes|packets_dropped)_total|fs_(reads|writes)_bytes_total)
+      # Pods, plus the whole node (id="/"); not the system slices. This cluster has no per-container series:
+      # `container` is always empty, so never filter on container!="".
+      - source_labels: [id, pod]
+        action: keep
+        regex: /;|.*;.+
+  - job_name: cloudflared
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [mtgtracker]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app, __meta_kubernetes_pod_container_port_name]
+        action: keep
+        regex: cloudflared;metrics
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        action: keep
+        regex: cloudflared_tunnel_(ha_connections|tunnel_register_success|request_errors|response_by_code)|quic_client_closed_connections|process_start_time_seconds
