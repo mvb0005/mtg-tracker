@@ -22,7 +22,7 @@ case "${1:-}" in
     rm -rf "$app"
     systemctl --user daemon-reload
     if [ -e "$lingered" ]; then
-      loginctl disable-linger
+      loginctl disable-linger "$(id -un)"
       rm -f "$lingered"
     fi
     echo "removed; its records are still in $state"
@@ -58,7 +58,7 @@ UNIT
 
 # Without lingering the user's services start only when WSL opens a login session, and stop with the last one.
 if [ "$(loginctl show-user "$(id -un)" --property=Linger --value 2>/dev/null)" != yes ]; then
-  loginctl enable-linger
+  loginctl enable-linger "$(id -un)"
   touch "$lingered"
 fi
 
