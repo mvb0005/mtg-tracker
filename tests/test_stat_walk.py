@@ -113,7 +113,7 @@ def test_the_hand_the_lands_and_the_mana():
     f = g.facts("Tower", "Rock", "Bear")
     assert f["full_events"] is True
     assert (f["own_turns"], f["mulligans"], f["lands_played"]) == (4, 1, [1, 2, 2, 2])
-    assert f["mana_turns"] == [[1, 0], [2, 1], [2, 0]], "the last turn has no next one"
+    assert f["mana_turns"] == [[1, 0, 1], [2, 1, 1], [2, 0, 2]], "the last turn has no next one"
     assert (f["hand"]["source"], f["hand"]["lands_in_hand"]) == ("events", [1, 0, 0])
     hand = f["hand"]["cards"]
     bear, wurm, rock = hand["bear"], hand["wurm"], hand["rock"]
@@ -260,7 +260,26 @@ def test_a_turn_whose_payment_is_missing_is_left_out_of_the_mana():
     g.turn(2)
     g.cast("Bolt", 1, mana=1)
     g.turn(2)
-    assert g.facts()["mana_turns"] == [[0, 1]]
+    assert g.facts()["mana_turns"] == [[0, 1, 0]]
+
+
+def test_a_rocks_mana_does_not_use_up_the_lands():
+    g = Play(("Tower", 1), ("Tower", 2), ("Tower", 3))
+    for land in (1, 2, 3):
+        g.enter("Tower", land)
+    g.cast("Captain", 5, mana=3, made={"12": 2, "1": 1})  # a Sol Ring and one land
+    g.turn(1)
+    g.cast("Bolt", 6, mana=1, made={"2": 1})  # on their turn, from the same lands
+    g.turn(1)
+    assert g.facts()["mana_turns"] == [[3, 4, 1]]
+
+
+def test_a_token_with_no_known_maker_does_not_come_to_the_hand():
+    """It has no `enter` to say it is a token, and its `leave` has no name."""
+    g = Play(("Tower", 1))
+    g.leave(None, 800, to="hand", why="effect", cause=by("Secret Plan", 90, 1))
+    g.turn(2)
+    assert g.facts()["hand"]["lands_in_hand"] == [1]
 
 
 def test_countered_and_fizzled():
@@ -379,7 +398,7 @@ def test_what_counts_as_a_land_drop():
     assert (f["cards"]["bear"]["played"], f["hand"]["cards"]["bear"]["in_play"]) == (False, True)
     g.events.pop()
     g.turn(1)
-    assert g.facts()["mana_turns"] == [[3, 0]]
+    assert g.facts()["mana_turns"] == [[3, 0, 3]]
 
 
 def test_a_card_the_site_has_no_data_on_is_not_known_rather_than_zero():
@@ -495,7 +514,7 @@ def test_a_report_mixes_games_of_every_kind_and_says_how_many(table):  # noqa: F
     said = seer["recorded"]
     assert (said["games"], said["casts"], said["cards_drawn"]) == (1, 1, 1)
     assert group["mana"]["spells"] == {"games": 1, "own_turns": 1, "lands_in_play": 3, "mana_spent": 3,
-                                       "unspent_at_most": 0}
+                                       "lands_no_spell_used": 3}
     again = read(table, games=1)
     recounted = efficiency.report(again["game_facts"], again["card_info"], again["commander_key"])
     assert json.loads(json.dumps(recounted["vs_bots"])) == group

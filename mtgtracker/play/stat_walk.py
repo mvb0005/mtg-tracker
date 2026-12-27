@@ -105,7 +105,9 @@ class _Walk:
         self.lands: set[int] = set()  # lands in play under my control
         self.lands_known = True
         self.drops: Counter = Counter()
-        self.mana_turns: list[list] = []  # [lands at my turn's end, mana spent on spells until my next turn]
+        self.mana_turns: list[list[int]] = []  # efficiency.py's, for each turn of mine another followed
+        self.lands_then: set[int] | None = None  # in play as my last turn ended; None: not known
+        self.tapped: set[str] = set()  # ids of what paid for my spells since my turn began
         self.spent: int | None = 0
 
         self.standing: dict[int, tuple[str, int]] = {}  # my permanents: id -> (key, own turn it entered)
@@ -137,14 +139,15 @@ class _Walk:
         self.table_turn, self.my_turn = event.get("turn"), self.mine(event)
         self.on_stack.clear()
         if self.my_turn:
-            if self.mana_turns:
-                self.mana_turns[-1][1] = self.spent
+            if self.lands_then is not None and self.spent is not None:
+                idle = sum(str(land) not in self.tapped for land in self.lands_then)
+                self.mana_turns.append([len(self.lands_then), self.spent, idle])
             self.own_turns += 1
-            self.spent = 0
+            self.spent, self.tapped = 0, set()
 
     def end_my_turn(self) -> None:
         lands = len(self.lands) if self.lands_known else None
-        self.mana_turns.append([lands, None])
+        self.lands_then = set(self.lands) if self.lands_known else None
         held = [stay["land"] for stay in self.hand.values()]
         if None in held:
             self.lands_in_hand = None
@@ -226,6 +229,7 @@ class _Walk:
             return
         if self.spent is not None:  # a payment the server couldn't read leaves the turn's total unknown
             self.spent = None if event.get("mana") is None else self.spent + event["mana"]
+        self.tapped |= set(_dict(event.get("by")))
         for source, made in _dict(event.get("by")).items():
             if (maker := self.name_of.get(int(source))) in self.names:
                 self.record(maker)["mana_made"] += made
@@ -329,7 +333,9 @@ class _Walk:
         stay = self.close(card, event) if card in self.standing else None
         if to == "exile" and cause and not token:
             self.exiled[card] = (cause.get("id"), self.table_turn, stay, take_back)
-        if to == "hand" and not token and self.owner.setdefault(card, event.get("seat")) == self.seat:
+        # a token whose maker isn't known has no `enter` and no name
+        if to == "hand" and not token and _key(event) \
+                and self.owner.setdefault(card, event.get("seat")) == self.seat:
             self.take(card, event)
 
     def removed(self, event: dict, source: str | None, token: bool) -> list[tuple[dict, str, float]]:
@@ -424,6 +430,6 @@ class _Walk:
             "own_turns": self.own_turns, "mulligans": self.mulligans, "cards": self.cards,
             "lands_played": [sum(n for turn, n in self.drops.items() if turn <= t)
                              for t in range(1, self.own_turns + 1)],
-            "mana_turns": [turn for turn in self.mana_turns if None not in turn],
+            "mana_turns": self.mana_turns,
             "hand": {"source": "events", "lands_in_hand": self.lands_in_hand or [], "cards": hand},
         }

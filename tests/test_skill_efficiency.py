@@ -230,7 +230,7 @@ def full_game(**recorded):
     said = {**dict.fromkeys(counting.RECORDED, 0), "removed": {}, **recorded}
     hand = held(3) | {"land": False, "mana_value": 2}
     g = game({"rock": played(recorded=said)}, {"rock": hand}, lands_in_hand=[0] * 6, full_events=True,
-             mana_turns=[[3, 2], [4, 6]], replay="x", id="f" * 16)
+             mana_turns=[[3, 2, 1], [4, 6, 0]], replay="x", id="f" * 16)
     g["hand"]["source"] = "events"
     return g
 
@@ -257,10 +257,19 @@ def test_the_text_of_games_of_both_kinds():
     assert "1 of them record hands, draws and mana; 1 are from before that." in text
     assert "What was in hand is known for 1 (0 from the replay)." in text
     assert "8 mana spent on spells over 2 own turns with 7 lands in play" in text
-    assert "at most 1 unspent" in text
+    assert "1 of those lands paid for no spell" in text
     text = efficiency.render(body(facts, info), card="rock")
     for line in ("in the deck for 2 games (what was in hand is known for 1), played in 2",
                  "in the 1 game(s) that record it: cards drawn 3", "mana paid 1 over 1 casts, 2 by the",
                  "of 1 casts, 1 countered, 0 left without a target", "destroyed 1, mana value 5 in all",
                  "removed or countered one 0 times (1 more died with no cause recorded)"):
         assert line in text
+
+
+def test_the_commanders_text_says_what_it_cost():
+    facts = [full_game(casts=2, priced_casts=2, mana_paid=8, mana_printed=6)]
+    counted = body(facts, {"rock": card("Rock")}) | counting.report(facts, {"rock": card("Rock")}, "rock")
+    assert "mana paid 8 over 2 casts, 6 by the printed cost" in efficiency.render(counted, card="rock")
+    old = [game({"rock": played()})]
+    counted = body(old, {"rock": card("Rock")}) | counting.report(old, {"rock": card("Rock")}, "rock")
+    assert "mana paid" not in efficiency.render(counted, card="rock")

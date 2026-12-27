@@ -252,7 +252,7 @@ python3 scripts/efficiency.py DECK_ID --card "Name"  # everything counted for on
   - that a card wins or loses games: the win rates are shown with their counts, and at this size the gaps are mostly luck
   - that a wipe, a counterspell or an X spell held in hand is dead
   - that a card with no recorded impact does nothing: static effects aren't recorded, cards drawn and life drained only in newer games, and null means "not recorded", not zero
-  - that "at most N unspent" mana was wasted: what abilities cost isn't recorded, and lands are counted without mana rocks
+  - that lands which "paid for no spell" were wasted: what abilities cost isn't recorded, and holding up an answer looks the same
   - that a spell aimed at an opponent's card failed when it removed nothing: an aura or a tap effect isn't meant to, and a creature that shrank to death shows no cause
   - that results against bots carry over to people: the two are separate reports, never added together
 - **Before proposing a cut,** open one or two of the games with `replay.py`, read the card's text, and check the deck notes: a card the user wants kept stays. The deck's plan and the card's text outrank these numbers.

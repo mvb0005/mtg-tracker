@@ -16,7 +16,8 @@ One game's facts:
     cards             key -> played, first_turn (own turn), and from events casts, impact, stays; with full
                       events also `recorded` (RECORDED, and `removed`: how it took opposing permanents away)
     mana_turns        with full events: [lands in play at the end of an own turn, mana spent on spells from
-                      that turn's start to the next one's] for every own turn that another followed
+                      that turn's start to the next one's, how many of those lands paid for none of them]
+                      for every own turn that another followed
     hand              None when nothing says, else {source ("events"; a replay's has none), lands_in_hand (at
                       the end of each own turn), cards: {key: one of `hand_cards`}}
 
@@ -185,7 +186,7 @@ def _replayed(game: dict) -> bool:
 
 def _mana(games: list[dict]) -> dict:
     """Lands for the whole deck, and the mana spent on spells. `lands_played` leaves out lands a spell put
-    into play. `unspent_at_most`: no event says what abilities cost, so some of it was spent on those."""
+    into play. `lands_no_spell_used`: some paid for abilities, which no event says."""
     by_four = [g["lands_played"][3] for g in games if g["lands_played"] and len(g["lands_played"]) >= 4]
     in_hand = [g["hand"]["lands_in_hand"] for g in games if g["hand"] is not None]
     by_six = [lands[5] for lands in in_hand if len(lands) >= 6]
@@ -198,8 +199,8 @@ def _mana(games: list[dict]) -> dict:
         "flooded": share(sum(n >= 4 for n in by_six), len(by_six)) if in_hand else None,
         "mulligans": sum(known) if known else None,
         "spells": {"games": len(paid), "own_turns": len(turns),
-                   "lands_in_play": sum(lands for lands, _ in turns), "mana_spent": sum(n for _, n in turns),
-                   "unspent_at_most": sum(max(0, lands - n) for lands, n in turns)} if turns else None,
+                   "lands_in_play": sum(t[0] for t in turns), "mana_spent": sum(t[1] for t in turns),
+                   "lands_no_spell_used": sum(t[2] for t in turns)} if turns else None,
     }
 
 

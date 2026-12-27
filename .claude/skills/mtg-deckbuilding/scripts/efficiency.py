@@ -227,8 +227,7 @@ def _card(c: dict) -> list[str]:
         done = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in done.items())
         out.append(f"  {c['casts']} casts in {c['impact']['games']} games with events; recorded:"
                    f" {done or 'nothing (static effects are not recorded)'}")
-    if c["recorded"]:
-        out += _recorded(c["recorded"])
+    out += _recorded(c["recorded"])
     if c["left"]:
         out.append(f"  left play: {_left(c['left'])}; own turns in play, median {c['turns_in_play_median']}")
     if c["win"]:
@@ -238,8 +237,10 @@ def _card(c: dict) -> list[str]:
     return out + [f"  LOOK AT THE REPLAYS:{_flag(c, f)[1:]}" for f in c["flags"]]
 
 
-def _recorded(r: dict) -> list[str]:
+def _recorded(r: dict | None) -> list[str]:
     """What only the newer games say about a card, with how many of them there are."""
+    if r is None:
+        return []
     said = {"cards drawn": r["cards_drawn"], "cards put into your hand": r["cards_fetched"],
             "tokens made": r["tokens"], "life drained": r["drained"],
             "mana it made that was spent on spells": r["mana_made"], "spells countered": r["counters"]}
@@ -275,7 +276,7 @@ def _group(title: str, g: dict, slot: str | None, card: str | None) -> list[str]
             + (f", drew {games['drawn']}" if games["drawn"] else ""))
     if card:
         if g["commander"] and key(card) == key(g["commander"]["name"]):
-            return [head, _commander(g["commander"])]
+            return [head, _commander(g["commander"]), *_recorded(g["commander"]["recorded"])]
         lines = [line for c in g["cards"] for line in _card(c)]
         return [head, *(lines or ["not in the deck in these games"])]
     out = [head]
@@ -306,8 +307,9 @@ def _group(title: str, g: dict, slot: str | None, card: str | None) -> list[str]
                           if mana["flooded"] and mana["flooded"]["n"] else ""))
         if spells := mana["spells"]:
             out.append(f"  {spells['mana_spent']} mana spent on spells over {spells['own_turns']} own turns"
-                       f" with {spells['lands_in_play']} lands in play, counted once a turn: at most"
-                       f" {spells['unspent_at_most']} unspent (abilities aren't recorded)")
+                       f" with {spells['lands_in_play']} lands in play, counted once a turn;"
+                       f" {spells['lands_no_spell_used']} of those lands paid for no spell (abilities aren't"
+                       " recorded)")
         if games["hand_known"]:
             flagged = [_flag(c, f) for c in nonland for f in c["flags"]]
             out.append("\nLOOK AT THESE (a reason to open the replays, not a verdict)")
