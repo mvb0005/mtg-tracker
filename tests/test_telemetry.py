@@ -14,6 +14,7 @@ from mtgtracker import db, users
 from mtgtracker.web import telemetry
 from mtgtracker.web.app import create_app
 from mtgtracker.web.auth import AuthConfig
+from tests.test_play import forge  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = {"ev": "fe.page", "route": "/decks/{deck_id}", "load_ms": 812, "first_byte_ms": 95}
@@ -282,6 +283,11 @@ def app_version() -> str:
     from mtgtracker.web.app import static_version
 
     return static_version("telemetry.js")
+
+
+def test_the_lobby_says_what_is_recorded(browser, forge):  # noqa: F811
+    html = browser.get("/play").text  # goes to a new lobby
+    assert "lost connections, errors and window size per seat, for 30 days." in html
 
 
 def test_the_script(tmp_path):
