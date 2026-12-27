@@ -8,7 +8,7 @@ Your reader looks after the site, has already seen the numbers in summary.json, 
 In time order, times in UTC. If nothing did, say so in one line.
 
 ### What it cost players
-How long the site was unreachable, which games were hit and how it felt. Say "nothing" if it cost nothing, and "not known" if the data can't tell. If there were no games, no player was in one.
+How long the site was unreachable, which games were hit and how it felt. Say "nothing" if it cost nothing, and "not known" if the data can't tell. If tables.json lists no game and has no warning, no player was in one.
 
 ### Most likely cause
 For each thing that happened: the cause, labelled "shown", "likely" or "unknown", then the evidence for it and the evidence against it, each as a file and a value. Two things at the same time are not a cause by themselves. For an outage, say which layer failed first: internet, Windows/WSL, node, tunnel, router, tracker, table or browser.

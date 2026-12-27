@@ -17,7 +17,7 @@ running; the existing "WSL Keepalive" task does.
 ## Being told
 
 **It pages nobody**, by choice: no push, toast, mail or message. `notify_matt()` in `watch.py` is empty. An outage is told
-by its incident record, and by its report once the review job exists (`start_review()` is also still empty).
+by its incident record and its report.
 
 A Claude session that looks after the site waits for the next incident instead:
 
@@ -31,6 +31,38 @@ again with `--since` and the last id it printed. Exit status: 0 incidents, 2 bad
 if that happens during the wait, but not if it happened between two runs, so look at the last record's `open` first. A
 stalled node often wakes it twice: as `stall:node`, then as an outage.
 
+## The review
+
+`review.py` collects a period's numbers into a folder, a **bundle**, and writes a **report** from it. A report starts with
+five lines: the verdict, players, system, missing data, and who wrote it.
+
+- **Every morning at 09:00** (`mtg-review.timer`): the last 24 hours. A morning when WSL was off is made up for when it
+  starts, after up to 15 minutes' wait for the stores.
+- **Once for each outage**, when it closes or has been open for 30 minutes, in a unit of its own (`mtg-review-<id>`). Not for
+  one during a deploy, nor past 3 a day; those, and degraded periods, are only in the daily.
+- **By hand**, for any period or incident:
+
+```
+cd ~/.local/share/mtg-watch
+python3 review.py [--since 2026-12-27T03:00 --until 2026-12-27T04:00] [--claude [--model haiku]]
+python3 review.py --incident INCIDENT_ID [--again]    # without --again, an incident that has a report is left alone
+systemctl --user start mtg-review.service             # the daily one, now
+```
+
+With `--claude` (both automatic ones), headless Claude Code reads the bundle and adds its judgement: `prompt.txt`, Opus, at
+most $2. It has only Read, Grep and Glob, in that one folder; `review.py` writes the report. The numbers are written
+first, so if Claude fails they stay, and the fifth line says why.
+
+**Signing in.** It uses the normal login of `claude` in WSL, which expires. For one that lasts, run `claude setup-token` and put
+`CLAUDE_CODE_OAUTH_TOKEN=...` in `~/.local/state/mtg-watch/claude.env` (mode 600).
+
+**What leaves this machine:** the bundle, to Anthropic. Tickets, tokens, cookies, emails, query strings and lobby codes are
+taken out of everything written. It is at most 200 KB; what a cap cut is listed in its `README.txt` and the report.
+
+**Read a 0 with its coverage.** Each number comes with how much of the period its source recorded, and "not recorded" is never
+0. A store that doesn't answer is a finding. Lost tunnel connections are followed one by one through cloudflared's log, so
+they don't equal the count of its "Connection terminated" lines, which it also prints for failed retries.
+
 ## Files, in `~/.local/state/mtg-watch/`
 
 | File | What |
@@ -41,6 +73,9 @@ stalled node often wakes it twice: as `stall:node`, then as an outage.
 | `pods.jsonl`, `events.jsonl` | pods when they change, Kubernetes events |
 | `host.jsonl` | starts (with how long nobody was watching), clock gaps, outages, and checks that began or stopped working |
 | `heartbeat`, `state.json` | touched every round; what a restart picks up |
+| `reports/<UTC date and time>-daily.md`, `reports/<incident id>.md` | the reviews, kept 90 days |
+| `bundles/`, same names | the numbers behind each, kept 30 days |
+| `claude.env` | optional, you put it here: Claude's token for the reviews |
 | `kubeconfig` | **you put it here** (mode 600): the `telemetry-reader` account's. Without it, pods, events and the stores say "not configured" in `host.jsonl` and only the probes and the node are watched |
 
 A `.jsonl` file rotates at 10 MB and keeps 4 old ones: over two weeks of probes, at most 250 MB in all.
@@ -68,5 +103,6 @@ by Cloudflare's sign-in page and look fine with the tunnel down. They don't cove
 
 ## Testing it
 
-`pytest tests/test_watch.py`; the `install.sh` test only runs on Linux. By hand, in WSL, with a scratch folder:
-`python3 watch.py --state-dir /tmp/w --seconds 60 --router-path /healthz` makes one outage.
+`pytest tests/test_watch.py tests/test_review.py`; the `install.sh` test only runs on Linux. By hand, in WSL, with a scratch folder:
+`python3 watch.py --state-dir /tmp/w --seconds 60 --router-path /healthz` makes one outage, and
+`python3 review.py --out /tmp/r` a daily review that touches no real report.

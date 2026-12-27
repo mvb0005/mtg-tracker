@@ -72,6 +72,12 @@ def test_live_probes_and_node(live):
     assert 25 <= summary["coverage_of_the_period"]["probes"]["pct"] <= 35
 
 
+def test_minutes_lists_the_bad_ones(tmp_path):
+    lines = bundle(tmp_path / "b", Recorded("live.json", *LIVE))[2]["minutes.csv"].splitlines()
+    assert [x[:17] for x in lines[2:]] == [f"2026-12-27T06:{m}Z" for m in (30, 32, 33, 38, 42, 43, 48)] + [
+        "2026-12-27T07:01Z"]  # the slow check of the node
+
+
 def test_live_pods_and_deploys(live):
     _, _, files = live
     pods = {p["pod"]: p for p in files["pods.json"]["pods"]}
@@ -94,6 +100,7 @@ def test_live_site(live):
     assert summary["numbers"]["tracker_requests"] == 32  # without the probes
     assert files["router.json"]["by_status"][0]["upstream_status"] == "none"
     assert files["tables.json"]["games"] == []  # the waiting tables aren't games
+    assert "warning" not in files["tables.json"]
     assert "failed to run the datagram handler" in files["logs.txt"]
 
 
@@ -117,6 +124,7 @@ def test_a_game_with_trouble_and_one_without(game):
     assert good["sockets"]["closed_why"] == {"after the game": 2}
     assert good["browser"]["click_p95_ms_typical"] == 150  # minutes without a click don't count
     assert good["flags"] == []
+    assert "only 0% of the period" in files["tables.json"]["warning"]
     assert (c.numbers["sockets_lost"], c.numbers["sockets_lost_to_tunnel"]) == (3, 2)
 
 

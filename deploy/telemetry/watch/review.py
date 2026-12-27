@@ -971,7 +971,9 @@ def tables_file(c):
         sockets_lost_to_tunnel=by_tunnel,
         table_js_errors=sum(x["n"] for r in out for x in r["js_errors"]),
     )
-    return {"about": about, "games": out}
+    seen = c.coverage["router log"]["pct"]  # tables print nothing when nobody plays, so they can't tell
+    note = {"warning": f"the log store has only {seen}% of the period: earlier games are missing"}
+    return {"about": about, **(note if seen < 90 else {}), "games": out}
 
 
 # ---- The site -------------------------------------------------------------------------------------------
@@ -1220,6 +1222,7 @@ def minutes_lines(c, every):
             m["pings_lost"] += r.get("lost", 0)
         elif r["ok"]:
             m["node_ms"] = max(m["node_ms"], r["ms"])
+            m["node_slow"] += r["ms"] > 2000
             if last and r["io_full_us"] >= last["io_full_us"]:
                 m["io_stall_ms"] += (r["io_full_us"] - last["io_full_us"]) // 1000
                 m["cpu_stall_ms"] += (r["cpu_full_us"] - last["cpu_full_us"]) // 1000
@@ -1243,6 +1246,7 @@ def minutes_lines(c, every):
         "udp_failed",
         "api_failed",
         "node_failed",
+        "node_slow",
         "pings_lost",
         "gap_s",
         "tunnel_lost",
@@ -1330,16 +1334,16 @@ def build(folder, root, stores, start, end, title, incident=None, earlier=()):
     """Writes every file of the bundle and returns the Period and what summary.json says."""
     c, b = Period(root, stores, start, end), Bundle(folder)
     c.pods = pod_history(c)
-    # tables_file needs the drops and the pods, minutes.csv the probes and the node.
+    # tables_file needs the drops, the pods and the router's coverage, minutes.csv the probes and the node.
     for name, make in (
         ("incidents.json", incidents_file),
         ("probes.json", probes_file),
         ("tunnel.json", tunnel_file),
         ("node.json", node_file),
         ("pods.json", pods_file),
+        ("router.json", router_file),
         ("tables.json", tables_file),
         ("tracker.json", tracker_file),
-        ("router.json", router_file),
         ("deploys.json", deploys_file),
     ):
         try:
