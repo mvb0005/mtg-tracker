@@ -223,3 +223,44 @@ def test_people_are_a_separate_report():
     text = efficiency.render(body(facts, info))
     assert "2 FINISHED GAMES against bots: won 2, lost 0" in text
     assert "1 FINISHED GAMES with other people: won 0, lost 1" in text
+
+
+def full_game(**recorded):
+    """A game whose events say what was in hand; its replay, if any, isn't needed."""
+    said = {**dict.fromkeys(counting.RECORDED, 0), "removed": {}, **recorded}
+    hand = held(3) | {"land": False, "mana_value": 2}
+    g = game({"rock": played(recorded=said)}, {"rock": hand}, lands_in_hand=[0] * 6, full_events=True,
+             mana_turns=[[3, 2], [4, 6]], replay="x", id="f" * 16)
+    g["hand"]["source"] = "events"
+    return g
+
+
+def test_a_game_that_records_hands_needs_no_replay(monkeypatch):
+    asked = []
+    facts = {"people": 1, "lands_in_hand": [9], "cards": {}}
+    monkeypatch.setattr(efficiency, "_cached", lambda g: asked.append(g["id"]) or facts)
+    new, old, unsure = full_game(), game(replay="x", id="old"), full_game() | {"id": "unsure"}
+    unsure["hand"]["cards"]["rock"]["land"] = None  # a card the site has no data on
+    assert efficiency.add_replays([new, old, unsure]) == []
+    assert asked == ["old", "unsure"]
+    assert new["hand"]["source"] == "events"
+    assert unsure["hand"]["lands_in_hand"] == [9]
+
+
+def test_the_text_of_games_of_both_kinds():
+    info = {"rock": card("Rock", "ramp")}
+    facts = [full_game(casts=1, priced_casts=1, mana_paid=1, mana_printed=2, cards_drawn=3, countered=1,
+                       aimed=1, unclear=1, removed={"destroyed": 1}, removed_priced=1,
+                       removed_mana_value=5.0),
+             game({"rock": played()})]
+    text = efficiency.render(body(facts, info))
+    assert "1 of them record hands, draws and mana; 1 are from before that." in text
+    assert "What was in hand is known for 1 (0 from the replay)." in text
+    assert "8 mana spent on spells over 2 own turns with 7 lands in play" in text
+    assert "at most 1 unspent" in text
+    text = efficiency.render(body(facts, info), card="rock")
+    for line in ("in the deck for 2 games (what was in hand is known for 1), played in 2",
+                 "in the 1 game(s) that record it: cards drawn 3", "mana paid 1 over 1 casts, 2 by the",
+                 "of 1 casts, 1 countered, 0 left without a target", "destroyed 1, mana value 5 in all",
+                 "removed or countered one 0 times (1 more died with no cause recorded)"):
+        assert line in text

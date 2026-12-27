@@ -5,7 +5,8 @@ often each was seen, cast, or stuck in hand, next to the rest of its slot.
     python3 scripts/efficiency.py DECK_ID --slot ramp     # one slot, every card of it
     python3 scripts/efficiency.py DECK_ID --card "Name"   # one card, everything counted
     python3 scripts/efficiency.py DECK_ID --since-version N   # only games with that list or a later one
-    python3 scripts/efficiency.py DECK_ID --no-replays    # skip the downloads: no seen, cast rate or stuck
+    python3 scripts/efficiency.py DECK_ID --no-replays    # skip the downloads: older games then say no more
+                                                          # than what was cast and what it did
     python3 scripts/efficiency.py DECK_ID ... --json      # the same, as JSON
 
 A singleton turns up in about one game in five, so most cards have been seen a
@@ -15,8 +16,10 @@ with people are separate reports. Games that were ended or abandoned have no
 result and don't count.
 
 Slots are the deck's tags (tags.py), or check_list.py's guess when it has none.
-The first run downloads each game's replay; what it says about your hand is
-kept in .scryfall_cache/efficiency/. It only reads.
+Newer games record hands, draws and mana themselves. For an older one the first
+run downloads the replay; what it says about your hand is kept in
+.scryfall_cache/efficiency/, and draws, tokens, drains and mana stay unknown.
+The report says how many games of each kind it has. It only reads.
 """
 import argparse
 import json
@@ -44,29 +47,12 @@ FLAGS = {"stuck": "stuck in hand", "too_early": "in the opening hand, not cast i
 def hand_facts(r: dict, people: int) -> dict:
     """A game's `hand` facts (mtgtracker/efficiency.py) from replay.report(), one entry per card name, and
     how many people sat at the table."""
-    stays: dict[str, list[dict]] = {}
-    for stay in r["hand"]:
-        stays.setdefault(key(stay["card"]), []).append(stay)
-    in_play = {key(name) for name in r["cards_in_play"]}
-    cards = {}
-    for name, mine in stays.items():
-        playable = max(s["your_turns_playable"] for s in mine)
-        cast = next((s for s in mine if s["left"] == "played"), None)
-        since = cast["playable_since_your_turn"] if cast else None
-        cards[name] = {
-            "land": mine[0]["land"], "mana_value": mine[0]["mana_value"], "in_hand": True,
-            "in_play": name in in_play,
-            "opening": any(s["opening_hand"] for s in mine), "lands_needed": mine[0]["lands_needed"],
-            "seen_turn": min(s["drawn_your_turn"] for s in mine),
-            "playable": None if mine[0]["land"] else playable,
-            "unresolved": all(s["left"] is None for s in mine) and playable < counting.STUCK_TURNS,
-            "delay": None if cast is None or cast["land"]
-            else 0 if since is None else max(0, cast["left_your_turn"] - since),
-        }
-    for name in in_play:  # put there or cast from somewhere else
-        cards.setdefault(name, {"land": None, "mana_value": None, "in_hand": False, "in_play": True,
-                                "opening": False, "lands_needed": None, "seen_turn": None, "playable": None,
-                                "unresolved": False, "delay": None})
+    stays = [{"key": key(s["card"]), "land": s["land"], "mana_value": s["mana_value"],
+              "lands_needed": s["lands_needed"], "opening": s["opening_hand"],
+              "seen_turn": s["drawn_your_turn"], "playable": s["your_turns_playable"],
+              "playable_since": s["playable_since_your_turn"],
+              "left": s["left"], "left_turn": s["left_your_turn"]} for s in r["hand"]]
+    cards = counting.hand_cards(stays, {key(name) for name in r["cards_in_play"]})
     return {"people": people, "lands_in_hand": r["lands_in_hand"], "cards": cards}
 
 
@@ -92,12 +78,18 @@ def _cached(game: dict) -> dict:
     return facts
 
 
+def needs_replay(game: dict) -> bool:
+    """Whether the site couldn't say what was in hand: an older game, or a card it has no data on."""
+    hand = game["hand"]
+    return hand is None or any(c["in_hand"] and c["land"] is None for c in hand["cards"].values())
+
+
 def add_replays(games: list[dict]) -> list[str]:
-    """Fill each game's `hand` from its replay, and say who an old game was against. The ids of the games
-    whose replay couldn't be read."""
+    """Fill the `hand` of each game that needs it from its replay, and say who an old game was against. The
+    ids of the games whose replay couldn't be read."""
     failed = []
     for game in games:
-        if not game["replay"]:
+        if not game["replay"] or not needs_replay(game):
             continue
         try:
             facts = _cached(game)
@@ -216,7 +208,7 @@ def _card(c: dict) -> list[str]:
     """Everything counted for one card."""
     out = [f"{c['name']}" + (f" (mana value {c['mana_value']:g})" if c["mana_value"] is not None else "")
            + f": {', '.join(c['tags']) or 'no tags'}{'' if c['on_list'] else '; no longer on the list'}",
-           f"  in the deck for {c['listed']} games ({c['replays']} with a replay),"
+           f"  in the deck for {c['listed']} games (what was in hand is known for {c['hand_known']}),"
            f" played in {c['played_games']}"]
     if c["seen"] is not None:
         out.append(f"  seen in {c['seen']}; cast in {_of(c['cast'])} where it could be [{c['confidence']}]")
@@ -231,10 +223,12 @@ def _card(c: dict) -> list[str]:
     if c["delay_own_turns_median"] is not None:
         out.append(f"  cast {c['delay_own_turns_median']} own turn(s) after it could be, in the median")
     if c["impact"]:
-        done = {k: v for k, v in c["impact"].items() if v and k != "games"}
+        done = {k: v for k, v in c["impact"].items() if v and k not in ("games", "cards_drawn")}
         done = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in done.items())
         out.append(f"  {c['casts']} casts in {c['impact']['games']} games with events; recorded:"
-                   f" {done or 'nothing (static effects and cards drawn are not recorded)'}")
+                   f" {done or 'nothing (static effects are not recorded)'}")
+    if c["recorded"]:
+        out += _recorded(c["recorded"])
     if c["left"]:
         out.append(f"  left play: {_left(c['left'])}; own turns in play, median {c['turns_in_play_median']}")
     if c["win"]:
@@ -242,6 +236,29 @@ def _card(c: dict) -> list[str]:
         out.append(f"  won {seen['k']} of {seen['n']} when seen, {unseen['k']} of {unseen['n']} when not"
                    " (mostly luck at this size: not a reason to cut or keep it)")
     return out + [f"  LOOK AT THE REPLAYS:{_flag(c, f)[1:]}" for f in c["flags"]]
+
+
+def _recorded(r: dict) -> list[str]:
+    """What only the newer games say about a card, with how many of them there are."""
+    said = {"cards drawn": r["cards_drawn"], "cards put into your hand": r["cards_fetched"],
+            "tokens made": r["tokens"], "life drained": r["drained"],
+            "mana it made that was spent on spells": r["mana_made"], "spells countered": r["counters"]}
+    out = [f"  in the {r['games']} game(s) that record it: "
+           + (", ".join(f"{what} {n}" for what, n in said.items() if n) or "no cards drawn, tokens or drain")]
+    if r["priced_casts"]:
+        out.append(f"  mana paid {r['mana_paid']} over {r['priced_casts']} casts, {r['mana_printed']} by the"
+                   " printed cost")
+    if r["countered"] or r["fizzled"]:
+        out.append(f"  of {r['casts']} casts, {r['countered']} countered, {r['fizzled']} left without a"
+                   " target")
+    if r["removed"]:
+        worth = f", mana value {r['removed_mana_value']:g} in all" if r["removed_priced"] else ""
+        out.append(f"  took opposing permanents off the battlefield: {_left(r['removed'])}{worth}")
+    if r["aimed"]:
+        unclear = f" ({r['unclear']} more died with no cause recorded)" if r["unclear"] else ""
+        out.append(f"  aimed at an opponent's card {r['aimed']} times; it removed or countered one"
+                   f" {r['answered']} times{unclear}")
+    return out
 
 
 def _commander(c: dict) -> str:
@@ -264,16 +281,21 @@ def _group(title: str, g: dict, slot: str | None, card: str | None) -> list[str]
     out = [head]
     if games["own_turns_median"] is not None:
         out[0] += f". About {games['own_turns_median']} of your own turns a game"
+    if games["full_events"]:
+        out.append(f"{games['full_events']} of them record hands, draws and mana; {games['old_events']} are"
+                   " from before that.")
     if games["log_only"]:
         out.append(f"{games['log_only']} of them are from before card events: no damage or kills.")
-    if games["with_replay"]:
-        chances = sum(c["replays"] for c in nonland)
+    if games["hand_known"]:
+        chances = sum(c["hand_known"] for c in nonland)
         if chances and not slot:
-            seen = sum(c["seen"] for c in nonland)
-            out.append(f"{games['with_replay']} have a replay. A card was seen in {seen / chances:.0%} of the"
+            seen = sum(c["seen"] or 0 for c in nonland)
+            out.append(f"What was in hand is known for {games['hand_known']} ({games['with_replay']} from the"
+                       f" replay). A card was seen in {seen / chances:.0%} of the"
                        " games it was in the deck, so most lines below are anecdotes.")
     else:
-        out.append("No replay was read, so nothing below says how often a card was seen.")
+        out.append("No replay was read and no game records hands, so nothing below says how often a card"
+                   " was seen.")
     if not slot:
         if g["commander"]:
             out.append(_commander(g["commander"]))
@@ -282,7 +304,11 @@ def _group(title: str, g: dict, slot: str | None, card: str | None) -> list[str]
                        f" {_of(mana['screwed'])}"
                        + (f"; 4+ lands in hand at the end of own turn 6 in {_of(mana['flooded'])}"
                           if mana["flooded"] and mana["flooded"]["n"] else ""))
-        if games["with_replay"]:
+        if spells := mana["spells"]:
+            out.append(f"  {spells['mana_spent']} mana spent on spells over {spells['own_turns']} own turns"
+                       f" with {spells['lands_in_play']} lands in play, counted once a turn: at most"
+                       f" {spells['unspent_at_most']} unspent (abilities aren't recorded)")
+        if games["hand_known"]:
             flagged = [_flag(c, f) for c in nonland for f in c["flags"]]
             out.append("\nLOOK AT THESE (a reason to open the replays, not a verdict)")
             out += flagged or [f"  none clearly worse than its slot in {counting.FLAG_SIGHTINGS}+ sightings"]
@@ -299,9 +325,9 @@ def _group(title: str, g: dict, slot: str | None, card: str | None) -> list[str]
                        f" stuck {_of(s['stuck'])}; {s['seen_after_turn_6']} drawn after own turn 6")
         shown = [c for c in rows if slot or (c["seen"] or 0) >= counting.ENOUGH]
         out += [_line(c) for c in sorted(shown, key=lambda c: (-(c["seen"] or 0), c["name"]))]
-    if games["with_replay"] and not slot:
-        few = [c for c in nonland if c["seen"] < counting.ENOUGH]
-        never = [c["name"] for c in few if not c["seen"] and c["on_list"]]
+    if games["hand_known"] and not slot:
+        few = [c for c in nonland if (c["seen"] or 0) < counting.ENOUGH]
+        never = [c["name"] for c in few if c["seen"] == 0 and c["on_list"]]
         out.append(f"\nNOT ENOUGH DATA (under {counting.ENOUGH} sightings): {len(few)} cards;"
                    " --slot TAG lists them")
         if never:

@@ -27,6 +27,8 @@ from pathlib import Path
 import _api
 from _common import emit_json
 
+from mtgtracker.efficiency import mana_value
+
 LOG_WINDOW = 200  # a full state carries at most this many log entries, the newest ones
 WAITED = 3  # own turns in hand before a card that did leave is worth listing
 
@@ -75,15 +77,6 @@ def merge(log: list[dict], window: list[dict]) -> tuple[list[dict], int]:
 def _id_of(entity: str) -> int | None:
     match = ENTITY.fullmatch(entity)
     return int(match[2]) if match and match[2].isdigit() else None
-
-
-def mana_value(cost: str, x: int = 0) -> int:
-    """A mana cost's value: "{2}{W/U}{B}" is 4, an X is `x`. Of a split card, its first half."""
-    total = 0
-    for symbol in re.findall(r"\{([^}]+)\}", cost.split(" // ")[0]):
-        number = re.match(r"\d+", symbol)  # {2/W} counts as 2
-        total += int(number[0]) if number else x if symbol in ("X", "Y", "Z") else 1
-    return total
 
 
 def track(lines: list[dict]) -> dict:
