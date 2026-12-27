@@ -1,5 +1,6 @@
 """What the newer game server's events say of one seat's game. The games are written by hand, event for event
-in the shapes Forge's CardStatsTest asserts and docs/CARD-STATS.md gives; test_real_game.py has a recorded one."""
+in the shapes Forge's CardStatsTest asserts and docs/CARD-STATS.md gives. test_real_game.py
+has a recorded one."""
 
 import json
 from itertools import count

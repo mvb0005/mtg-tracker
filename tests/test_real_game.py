@@ -1,6 +1,6 @@
 """A real game's events (fixtures/efficiency_real_game.json) against its text log and its replay. It was
-played on a Forge dev server at 23f16954cf3 by a script and a bot: a deck built to blink and bounce, and a stock one.
-`replay_hands` is what the skill's efficiency.py made of the replay of the same game, a seat at a time."""
+played on a Forge dev server at 23f16954cf3 by a script and a bot: a deck built to blink and bounce, and a
+stock one. `replay_hands` is what the skill's efficiency.py made of the same game's replay, seat by seat."""
 
 import json
 from pathlib import Path
@@ -63,7 +63,7 @@ def test_a_blinked_permanent_comes_back_by_the_card_that_exiled_it():
 
 
 def test_a_bounced_commander_left_by_nobody_known():
-    """Grixis Charm returned Brago "to its owner's hand"; it went to the command zone, and nothing says why."""
+    """Grixis Charm returned Brago "to its owner's hand"; it went to the command zone, no cause given."""
     bounced = next(e for e in EVENTS if e["t"] == "leave" and e["to"] == "command")
     assert (bounced["card"], bounced["why"], bounced["cause"]) == ("Brago, King Eternal", "effect", None)
     _, mine = facts(0)
