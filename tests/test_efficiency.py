@@ -1,6 +1,7 @@
 """How a deck has played: the facts one game gives, the statistics over them, and who may read them."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -11,6 +12,7 @@ from tests.test_api import API, error, person, snapshot, system, two_users, worl
 from tests.test_card_stats import _fixture
 
 DECK = ["Captain", "Wurm", "Wipe", "Idle", "Tower", "Delver"]
+OLD_ANSWER = Path(__file__).parent / "fixtures" / "efficiency_old_game.json"
 LATER = "2999-01-01T00:00:0{}+00:00"  # after the deck's versions
 
 
@@ -488,3 +490,25 @@ def test_more_games_than_a_page_of_history(table):
         games.record_result(conn, {"matchId": f"many-{n}", "status": "ended"})
     conn.close()
     assert read(table)["excluded"]["not_finished"] == 60
+
+
+def within(old, new, path=""):
+    """Everything `old` says, `new` still says; it may say more."""
+    if isinstance(old, dict):
+        for key, value in old.items():
+            assert key in new, f"{path}.{key} is gone"
+            within(value, new[key], f"{path}.{key}")
+    elif isinstance(old, list) and old and isinstance(old[0], dict):
+        assert len(old) == len(new), path
+        for i, value in enumerate(old):
+            within(value, new[i], f"{path}[{i}]")
+    else:
+        assert old == new, path
+
+
+def test_a_game_from_before_the_new_events_is_answered_as_it_always_was(table):
+    """The whole answer for one old game, recorded before the server's new events were read."""
+    table["play"]()
+    out = json.loads(json.dumps(read(table, games=1)))
+    golden = OLD_ANSWER.read_text(encoding="utf-8")
+    within(json.loads(golden), out)

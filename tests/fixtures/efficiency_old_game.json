@@ -1,0 +1,873 @@
+{
+ "card_info": {
+  "adaptive omnitool": {
+   "land": null,
+   "mana_value": null,
+   "name": "Adaptive Omnitool",
+   "on_list": true,
+   "tags": []
+  },
+  "aether spellbomb": {
+   "land": null,
+   "mana_value": null,
+   "name": "Aether Spellbomb",
+   "on_list": true,
+   "tags": []
+  },
+  "aetherize": {
+   "land": null,
+   "mana_value": null,
+   "name": "Aetherize",
+   "on_list": true,
+   "tags": []
+  },
+  "all is dust": {
+   "land": null,
+   "mana_value": null,
+   "name": "All Is Dust",
+   "on_list": true,
+   "tags": []
+  },
+  "arcane signet": {
+   "land": null,
+   "mana_value": null,
+   "name": "Arcane Signet",
+   "on_list": true,
+   "tags": []
+  },
+  "broodstar": {
+   "land": null,
+   "mana_value": null,
+   "name": "Broodstar",
+   "on_list": true,
+   "tags": []
+  },
+  "buried ruin": {
+   "land": null,
+   "mana_value": null,
+   "name": "Buried Ruin",
+   "on_list": true,
+   "tags": []
+  },
+  "captain": {
+   "land": null,
+   "mana_value": null,
+   "name": "Captain",
+   "on_list": false,
+   "tags": []
+  },
+  "chief of the foundry": {
+   "land": null,
+   "mana_value": null,
+   "name": "Chief of the Foundry",
+   "on_list": true,
+   "tags": []
+  },
+  "counterspell": {
+   "land": null,
+   "mana_value": null,
+   "name": "Counterspell",
+   "on_list": true,
+   "tags": []
+  },
+  "cultivators caravan": {
+   "land": null,
+   "mana_value": null,
+   "name": "Cultivator's Caravan",
+   "on_list": true,
+   "tags": []
+  },
+  "darksteel citadel": {
+   "land": null,
+   "mana_value": null,
+   "name": "Darksteel Citadel",
+   "on_list": true,
+   "tags": []
+  },
+  "darksteel juggernaut": {
+   "land": null,
+   "mana_value": null,
+   "name": "Darksteel Juggernaut",
+   "on_list": true,
+   "tags": []
+  },
+  "delver": {
+   "land": null,
+   "mana_value": null,
+   "name": "Delver",
+   "on_list": false,
+   "tags": []
+  },
+  "duplicant": {
+   "land": null,
+   "mana_value": null,
+   "name": "Duplicant",
+   "on_list": true,
+   "tags": []
+  },
+  "etherium sculptor": {
+   "land": null,
+   "mana_value": null,
+   "name": "Etherium Sculptor",
+   "on_list": true,
+   "tags": []
+  },
+  "fall from favor": {
+   "land": null,
+   "mana_value": null,
+   "name": "Fall from Favor",
+   "on_list": true,
+   "tags": []
+  },
+  "forsaken monument": {
+   "land": null,
+   "mana_value": null,
+   "name": "Forsaken Monument",
+   "on_list": true,
+   "tags": []
+  },
+  "foundry inspector": {
+   "land": null,
+   "mana_value": null,
+   "name": "Foundry Inspector",
+   "on_list": true,
+   "tags": []
+  },
+  "foundry of the consuls": {
+   "land": null,
+   "mana_value": null,
+   "name": "Foundry of the Consuls",
+   "on_list": true,
+   "tags": []
+  },
+  "graaz unstoppable juggernaut": {
+   "land": null,
+   "mana_value": null,
+   "name": "Graaz, Unstoppable Juggernaut",
+   "on_list": true,
+   "tags": []
+  },
+  "hedron archive": {
+   "land": null,
+   "mana_value": null,
+   "name": "Hedron Archive",
+   "on_list": true,
+   "tags": []
+  },
+  "ichor wellspring": {
+   "land": null,
+   "mana_value": null,
+   "name": "Ichor Wellspring",
+   "on_list": true,
+   "tags": []
+  },
+  "idle": {
+   "land": null,
+   "mana_value": null,
+   "name": "Idle",
+   "on_list": false,
+   "tags": []
+  },
+  "island": {
+   "land": true,
+   "mana_value": 0.0,
+   "name": "Island",
+   "on_list": true,
+   "tags": []
+  },
+  "kappa cannoneer": {
+   "land": null,
+   "mana_value": null,
+   "name": "Kappa Cannoneer",
+   "on_list": true,
+   "tags": []
+  },
+  "launch mishap": {
+   "land": null,
+   "mana_value": null,
+   "name": "Launch Mishap",
+   "on_list": true,
+   "tags": []
+  },
+  "lonely sandbar": {
+   "land": null,
+   "mana_value": null,
+   "name": "Lonely Sandbar",
+   "on_list": true,
+   "tags": []
+  },
+  "master of etherium": {
+   "land": null,
+   "mana_value": null,
+   "name": "Master of Etherium",
+   "on_list": true,
+   "tags": []
+  },
+  "master transmuter": {
+   "land": null,
+   "mana_value": null,
+   "name": "Master Transmuter",
+   "on_list": true,
+   "tags": []
+  },
+  "mazemind tome": {
+   "land": null,
+   "mana_value": null,
+   "name": "Mazemind Tome",
+   "on_list": true,
+   "tags": []
+  },
+  "memory guardian": {
+   "land": null,
+   "mana_value": null,
+   "name": "Memory Guardian",
+   "on_list": true,
+   "tags": []
+  },
+  "meteor golem": {
+   "land": null,
+   "mana_value": null,
+   "name": "Meteor Golem",
+   "on_list": true,
+   "tags": []
+  },
+  "mind stone": {
+   "land": null,
+   "mana_value": null,
+   "name": "Mind Stone",
+   "on_list": true,
+   "tags": []
+  },
+  "minds eye": {
+   "land": null,
+   "mana_value": null,
+   "name": "Mind's Eye",
+   "on_list": true,
+   "tags": []
+  },
+  "misleading signpost": {
+   "land": null,
+   "mana_value": null,
+   "name": "Misleading Signpost",
+   "on_list": true,
+   "tags": []
+  },
+  "myr battlesphere": {
+   "land": null,
+   "mana_value": null,
+   "name": "Myr Battlesphere",
+   "on_list": true,
+   "tags": []
+  },
+  "myr retriever": {
+   "land": null,
+   "mana_value": null,
+   "name": "Myr Retriever",
+   "on_list": true,
+   "tags": []
+  },
+  "negate": {
+   "land": null,
+   "mana_value": null,
+   "name": "Negate",
+   "on_list": true,
+   "tags": []
+  },
+  "nettlecyst": {
+   "land": null,
+   "mana_value": null,
+   "name": "Nettlecyst",
+   "on_list": true,
+   "tags": []
+  },
+  "nevinyrrals disk": {
+   "land": null,
+   "mana_value": null,
+   "name": "Nevinyrral's Disk",
+   "on_list": true,
+   "tags": []
+  },
+  "ornithopter of paradise": {
+   "land": null,
+   "mana_value": null,
+   "name": "Ornithopter of Paradise",
+   "on_list": true,
+   "tags": []
+  },
+  "padeem consul of innovation": {
+   "land": null,
+   "mana_value": null,
+   "name": "Padeem, Consul of Innovation",
+   "on_list": true,
+   "tags": []
+  },
+  "palladium myr": {
+   "land": null,
+   "mana_value": null,
+   "name": "Palladium Myr",
+   "on_list": true,
+   "tags": []
+  },
+  "propaganda": {
+   "land": null,
+   "mana_value": null,
+   "name": "Propaganda",
+   "on_list": true,
+   "tags": []
+  },
+  "psychosis crawler": {
+   "land": null,
+   "mana_value": null,
+   "name": "Psychosis Crawler",
+   "on_list": true,
+   "tags": []
+  },
+  "pull from tomorrow": {
+   "land": null,
+   "mana_value": null,
+   "name": "Pull from Tomorrow",
+   "on_list": true,
+   "tags": []
+  },
+  "remote isle": {
+   "land": null,
+   "mana_value": null,
+   "name": "Remote Isle",
+   "on_list": true,
+   "tags": []
+  },
+  "research thief": {
+   "land": null,
+   "mana_value": null,
+   "name": "Research Thief",
+   "on_list": true,
+   "tags": []
+  },
+  "sai master thopterist": {
+   "land": null,
+   "mana_value": null,
+   "name": "Sai, Master Thopterist",
+   "on_list": true,
+   "tags": []
+  },
+  "scrawling crawler": {
+   "land": null,
+   "mana_value": null,
+   "name": "Scrawling Crawler",
+   "on_list": true,
+   "tags": []
+  },
+  "shimmer dragon": {
+   "land": null,
+   "mana_value": null,
+   "name": "Shimmer Dragon",
+   "on_list": true,
+   "tags": []
+  },
+  "shimmer myr": {
+   "land": null,
+   "mana_value": null,
+   "name": "Shimmer Myr",
+   "on_list": true,
+   "tags": []
+  },
+  "silver myr": {
+   "land": null,
+   "mana_value": null,
+   "name": "Silver Myr",
+   "on_list": true,
+   "tags": []
+  },
+  "skysovereign consul flagship": {
+   "land": null,
+   "mana_value": null,
+   "name": "Skysovereign, Consul Flagship",
+   "on_list": true,
+   "tags": []
+  },
+  "sol ring": {
+   "land": null,
+   "mana_value": null,
+   "name": "Sol Ring",
+   "on_list": true,
+   "tags": []
+  },
+  "soulguide lantern": {
+   "land": null,
+   "mana_value": null,
+   "name": "Soul-Guide Lantern",
+   "on_list": true,
+   "tags": []
+  },
+  "spire golem": {
+   "land": null,
+   "mana_value": null,
+   "name": "Spire Golem",
+   "on_list": true,
+   "tags": []
+  },
+  "steel hellkite": {
+   "land": null,
+   "mana_value": null,
+   "name": "Steel Hellkite",
+   "on_list": true,
+   "tags": []
+  },
+  "steel overseer": {
+   "land": null,
+   "mana_value": null,
+   "name": "Steel Overseer",
+   "on_list": true,
+   "tags": []
+  },
+  "tamiyos logbook": {
+   "land": null,
+   "mana_value": null,
+   "name": "Tamiyo's Logbook",
+   "on_list": true,
+   "tags": []
+  },
+  "thirst for knowledge": {
+   "land": null,
+   "mana_value": null,
+   "name": "Thirst for Knowledge",
+   "on_list": true,
+   "tags": []
+  },
+  "thopter fabricator": {
+   "land": null,
+   "mana_value": null,
+   "name": "Thopter Fabricator",
+   "on_list": true,
+   "tags": []
+  },
+  "thopter spy network": {
+   "land": null,
+   "mana_value": null,
+   "name": "Thopter Spy Network",
+   "on_list": true,
+   "tags": []
+  },
+  "thought monitor": {
+   "land": null,
+   "mana_value": null,
+   "name": "Thought Monitor",
+   "on_list": true,
+   "tags": []
+  },
+  "thought vessel": {
+   "land": null,
+   "mana_value": null,
+   "name": "Thought Vessel",
+   "on_list": true,
+   "tags": []
+  },
+  "thoughtcast": {
+   "land": null,
+   "mana_value": null,
+   "name": "Thoughtcast",
+   "on_list": true,
+   "tags": []
+  },
+  "tower": {
+   "land": null,
+   "mana_value": null,
+   "name": "Tower",
+   "on_list": false,
+   "tags": []
+  },
+  "vedalken archmage": {
+   "land": null,
+   "mana_value": null,
+   "name": "Vedalken Archmage",
+   "on_list": true,
+   "tags": []
+  },
+  "war room": {
+   "land": null,
+   "mana_value": null,
+   "name": "War Room",
+   "on_list": true,
+   "tags": []
+  },
+  "whirler rogue": {
+   "land": null,
+   "mana_value": null,
+   "name": "Whirler Rogue",
+   "on_list": true,
+   "tags": []
+  },
+  "wipe": {
+   "land": null,
+   "mana_value": null,
+   "name": "Wipe",
+   "on_list": false,
+   "tags": []
+  },
+  "wurm": {
+   "land": null,
+   "mana_value": null,
+   "name": "Wurm",
+   "on_list": false,
+   "tags": []
+  }
+ },
+ "commander_key": "sai master thopterist",
+ "deck": {
+  "commander": "Sai, Master Thopterist",
+  "id": 2,
+  "name": "Keen Engineering",
+  "version": 1
+ },
+ "excluded": {
+  "incomplete_events": 0,
+  "no_data": 0,
+  "not_finished": 0,
+  "older_version": 0,
+  "other_pilot": 0
+ },
+ "game_facts": [
+  {
+   "cards": {
+    "captain": {
+     "casts": 1,
+     "damage_permanents": 0,
+     "damage_players": 0,
+     "first_turn": 3,
+     "kills": 0,
+     "life": 0,
+     "own_creatures_lost": 0,
+     "played": true,
+     "stays": [
+      {
+       "left": "still_there",
+       "turns": 0
+      }
+     ]
+    },
+    "tower": {
+     "casts": 0,
+     "damage_permanents": 0,
+     "damage_players": 0,
+     "first_turn": 1,
+     "kills": 0,
+     "life": 0,
+     "own_creatures_lost": 0,
+     "played": true,
+     "stays": []
+    },
+    "wipe": {
+     "casts": 1,
+     "damage_permanents": 0,
+     "damage_players": 0,
+     "first_turn": 2,
+     "kills": 1,
+     "life": 0,
+     "own_creatures_lost": 1,
+     "played": true,
+     "stays": []
+    },
+    "wurm": {
+     "casts": 1,
+     "damage_permanents": 3,
+     "damage_players": 6,
+     "first_turn": 2,
+     "kills": 1,
+     "life": 0,
+     "own_creatures_lost": 0,
+     "played": true,
+     "stays": [
+      {
+       "left": "own_card",
+       "turns": 0
+      }
+     ]
+    }
+   },
+   "group": "vs_bots",
+   "hand": null,
+   "id": "0000000000000001",
+   "lands_played": [
+    1,
+    2,
+    2
+   ],
+   "listed": [
+    "captain",
+    "delver",
+    "idle",
+    "tower",
+    "wipe",
+    "wurm"
+   ],
+   "mulligans": 1,
+   "opponent_decks": [
+    "Rebels",
+    "Iron"
+   ],
+   "own_turns": 3,
+   "replay": null,
+   "seat": 0,
+   "source": "events",
+   "started_at": "2999-01-01T00:00:01+00:00",
+   "table_turns": 6,
+   "version": 1,
+   "won": true
+  }
+ ],
+ "since_version": null,
+ "slot_source": null,
+ "unknown": null,
+ "vs_bots": {
+  "cards": [
+   {
+    "cast": null,
+    "casts": 1,
+    "confidence": "not enough data",
+    "delay_own_turns_median": null,
+    "first_played_own_turn_median": 3,
+    "flags": [],
+    "impact": {
+     "cards_drawn": null,
+     "damage_permanents": 0,
+     "damage_players": 0,
+     "games": 1,
+     "kills": 0,
+     "life": 0,
+     "own_creatures_lost": 0
+    },
+    "land": null,
+    "left": {
+     "still_there": 1
+    },
+    "listed": 1,
+    "mana_value": null,
+    "name": "Captain",
+    "on_list": false,
+    "played_games": 1,
+    "put_into_play": null,
+    "replays": 0,
+    "seen": null,
+    "seen_after_turn_6": null,
+    "stuck": null,
+    "tags": [],
+    "too_early": null,
+    "turns_in_play_median": 0,
+    "win": null
+   },
+   {
+    "cast": null,
+    "casts": 0,
+    "confidence": "not enough data",
+    "delay_own_turns_median": null,
+    "first_played_own_turn_median": null,
+    "flags": [],
+    "impact": {
+     "cards_drawn": null,
+     "damage_permanents": 0,
+     "damage_players": 0,
+     "games": 1,
+     "kills": 0,
+     "life": 0,
+     "own_creatures_lost": 0
+    },
+    "land": null,
+    "left": {},
+    "listed": 1,
+    "mana_value": null,
+    "name": "Delver",
+    "on_list": false,
+    "played_games": 0,
+    "put_into_play": null,
+    "replays": 0,
+    "seen": null,
+    "seen_after_turn_6": null,
+    "stuck": null,
+    "tags": [],
+    "too_early": null,
+    "turns_in_play_median": null,
+    "win": null
+   },
+   {
+    "cast": null,
+    "casts": 0,
+    "confidence": "not enough data",
+    "delay_own_turns_median": null,
+    "first_played_own_turn_median": null,
+    "flags": [],
+    "impact": {
+     "cards_drawn": null,
+     "damage_permanents": 0,
+     "damage_players": 0,
+     "games": 1,
+     "kills": 0,
+     "life": 0,
+     "own_creatures_lost": 0
+    },
+    "land": null,
+    "left": {},
+    "listed": 1,
+    "mana_value": null,
+    "name": "Idle",
+    "on_list": false,
+    "played_games": 0,
+    "put_into_play": null,
+    "replays": 0,
+    "seen": null,
+    "seen_after_turn_6": null,
+    "stuck": null,
+    "tags": [],
+    "too_early": null,
+    "turns_in_play_median": null,
+    "win": null
+   },
+   {
+    "cast": null,
+    "casts": 0,
+    "confidence": "not enough data",
+    "delay_own_turns_median": null,
+    "first_played_own_turn_median": 1,
+    "flags": [],
+    "impact": {
+     "cards_drawn": null,
+     "damage_permanents": 0,
+     "damage_players": 0,
+     "games": 1,
+     "kills": 0,
+     "life": 0,
+     "own_creatures_lost": 0
+    },
+    "land": null,
+    "left": {},
+    "listed": 1,
+    "mana_value": null,
+    "name": "Tower",
+    "on_list": false,
+    "played_games": 1,
+    "put_into_play": null,
+    "replays": 0,
+    "seen": null,
+    "seen_after_turn_6": null,
+    "stuck": null,
+    "tags": [],
+    "too_early": null,
+    "turns_in_play_median": null,
+    "win": null
+   },
+   {
+    "cast": null,
+    "casts": 1,
+    "confidence": "not enough data",
+    "delay_own_turns_median": null,
+    "first_played_own_turn_median": 2,
+    "flags": [],
+    "impact": {
+     "cards_drawn": null,
+     "damage_permanents": 0,
+     "damage_players": 0,
+     "games": 1,
+     "kills": 1,
+     "life": 0,
+     "own_creatures_lost": 1
+    },
+    "land": null,
+    "left": {},
+    "listed": 1,
+    "mana_value": null,
+    "name": "Wipe",
+    "on_list": false,
+    "played_games": 1,
+    "put_into_play": null,
+    "replays": 0,
+    "seen": null,
+    "seen_after_turn_6": null,
+    "stuck": null,
+    "tags": [],
+    "too_early": null,
+    "turns_in_play_median": null,
+    "win": null
+   },
+   {
+    "cast": null,
+    "casts": 1,
+    "confidence": "not enough data",
+    "delay_own_turns_median": null,
+    "first_played_own_turn_median": 2,
+    "flags": [],
+    "impact": {
+     "cards_drawn": null,
+     "damage_permanents": 3,
+     "damage_players": 6,
+     "games": 1,
+     "kills": 1,
+     "life": 0,
+     "own_creatures_lost": 0
+    },
+    "land": null,
+    "left": {
+     "own_card": 1
+    },
+    "listed": 1,
+    "mana_value": null,
+    "name": "Wurm",
+    "on_list": false,
+    "played_games": 1,
+    "put_into_play": null,
+    "replays": 0,
+    "seen": null,
+    "seen_after_turn_6": null,
+    "stuck": null,
+    "tags": [],
+    "too_early": null,
+    "turns_in_play_median": 0,
+    "win": null
+   }
+  ],
+  "commander": {
+   "cast_games": {
+    "ci95": null,
+    "k": 0,
+    "n": 0
+   },
+   "casts_per_game": null,
+   "first_cast_own_turn_median": null,
+   "impact": null,
+   "left": null,
+   "name": "Sai, Master Thopterist",
+   "turns_in_play_median": null
+  },
+  "games": {
+   "counted": 1,
+   "drawn": 0,
+   "log_only": 0,
+   "lost": 0,
+   "own_turns_median": 3,
+   "with_replay": 0,
+   "won": 1
+  },
+  "mana": {
+   "flooded": null,
+   "lands_played_by_turn_4": null,
+   "mulligans": 1,
+   "screwed": {
+    "ci95": null,
+    "k": 0,
+    "n": 0
+   }
+  },
+  "slots": [
+   {
+    "cards": 6,
+    "cast": null,
+    "first_played_own_turn_median": 2,
+    "listed": 6,
+    "seen_after_turn_6": null,
+    "sightings": null,
+    "stuck": null,
+    "tag": "untagged",
+    "too_early": null
+   }
+  ]
+ },
+ "with_humans": null
+}
