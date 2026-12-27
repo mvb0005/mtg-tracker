@@ -40,7 +40,7 @@ def has_table_replay(db_path: str | Path, match_id: str) -> bool:
     return path is not None and path.exists()
 
 
-def save_replay(db_path: str | Path, match_id: str, seat: int | None, data: bytes) -> Path:
+def save_replay(db_path: str | Path, match_id: str, seat: int | None, data: bytes | bytearray) -> Path:
     """A seat's replay (the old per-seat files), or with seat None the game's one replay."""
     path = table_replay_path(db_path, match_id) if seat is None else replay_path(db_path, match_id, seat)
     if path is None:

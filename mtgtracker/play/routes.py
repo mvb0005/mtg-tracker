@@ -801,6 +801,23 @@ async def play_results(request: Request):
     return Response(status_code=204)
 
 
+async def _replay_body(request: Request) -> bytearray:
+    """An uploaded replay. One over MAX_REPLAY raises ValueError and is never held in memory: the pod has
+    256 MB. It is still read to its end, since a server that answers and hangs up mid-upload can look like a
+    broken connection to the table, which then sends it all again."""
+    too_large = int(request.headers.get("content-length") or 0) > games.MAX_REPLAY
+    body = bytearray()
+    async for chunk in request.stream():
+        too_large = too_large or len(body) + len(chunk) > games.MAX_REPLAY
+        if too_large:
+            body = bytearray()
+        else:
+            body += chunk
+    if too_large:
+        raise ValueError("Replay too large")
+    return body
+
+
 @router.post(REPLAYS_PATH + "/{match_id}/{seat}")
 async def play_replay_upload(match_id: str, seat: int, request: Request):
     """One seat's replay of a match (forge-gui-web PROTOCOL.md "Replays"), gzipped JSON lines, kept as a
@@ -809,7 +826,7 @@ async def play_replay_upload(match_id: str, seat: int, request: Request):
     if refused:
         return refused
     try:
-        games.save_replay(request.app.state.db_path, match_id, seat, await request.body())
+        games.save_replay(request.app.state.db_path, match_id, seat, await _replay_body(request))
     except ValueError as exc:
         return JSONResponse({"error": {"code": "bad_request", "message": str(exc)}}, status_code=400)
     return Response(status_code=204)
@@ -823,7 +840,7 @@ async def play_table_replay_upload(match_id: str, request: Request):
     if refused:
         return refused
     try:
-        games.save_replay(request.app.state.db_path, match_id, None, await request.body())
+        games.save_replay(request.app.state.db_path, match_id, None, await _replay_body(request))
     except ValueError as exc:
         return JSONResponse({"error": {"code": "bad_request", "message": str(exc)}}, status_code=400)
     return Response(status_code=204)

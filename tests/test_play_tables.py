@@ -1,8 +1,10 @@
 """Play with a game server per game (mtgtracker/play/tables.py, FORGE_TABLES=kube): table pods on a fake
 Kubernetes API, the warm spare, the cap, a deploy swapping the spare, and finished tables cleared away."""
 
+import asyncio
 import json
 import sqlite3
+import tracemalloc
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -693,3 +695,50 @@ def test_end_frees_a_table_that_has_another_control_secret(client, cluster, db_p
     _sweeper(db_path)
     assert f"forge-table-{table}" not in cluster.pods
     assert _row(db_path, table) == CLOSED
+
+
+# --- a replay that is too large ---
+
+
+@pytest.mark.parametrize("seat", ["", "/0"])
+@pytest.mark.parametrize("how", ["its length says so", "no length", "a length that lies"])
+def test_a_replay_that_is_too_large_is_refused_for_good(client, cluster, db_path, monkeypatch, seat, how):
+    """400 is the answer a table doesn't send it again after."""
+    monkeypatch.setattr(games, "MAX_REPLAY", len(REPLAY))
+    path = f"/play/replays/{'a' * 16}{seat}"
+    headers = {"Authorization": f"Bearer {SECRET}"}
+    body = REPLAY + b"x"
+    if how == "no length":
+        body = iter([REPLAY, b"x"])
+    elif how == "a length that lies":
+        headers["Content-Length"] = "5"
+    res = client.post(path, content=body, headers=headers)
+    assert (res.status_code, res.json()["error"]["message"]) == (400, "Replay too large")
+    assert not list(db_path.parent.glob("replays/*"))
+    exact = iter([REPLAY]) if how == "no length" else REPLAY
+    headers.pop("Content-Length", None)
+    assert client.post(path, content=exact, headers=headers).status_code == 204
+
+
+@pytest.mark.parametrize("length", [None, str(64 << 20)])
+def test_a_replay_that_is_too_large_is_never_in_memory(monkeypatch, length):
+    monkeypatch.setattr(games, "MAX_REPLAY", 1 << 20)
+    read = []
+
+    class Upload:
+        headers = {"content-length": length} if length else {}
+
+        async def stream(self):
+            for _ in range(64):
+                read.append(1)
+                yield bytes(1 << 20)
+
+    tracemalloc.start()
+    try:
+        with pytest.raises(ValueError, match="too large"):
+            asyncio.run(play._replay_body(Upload()))
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 6 << 20
+    assert len(read) == 64, "read to the end, so the table hears the answer"
