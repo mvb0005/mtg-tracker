@@ -1463,6 +1463,8 @@ def five_lines(c, summary, writer):
             f" in the {seen}% recorded" if n.get(k) is not None and seen < 90 else ""
         )
 
+    # "down" needs several failed rounds; a shorter failure is said too, so 0 s doesn't hide it
+    blips = f", {many(n['probe_failures'], 'probe')} of the site failed" if n.get("probe_failures") else ""
     games = f"games {say('games')}"
     if n.get("games"):
         games += (
@@ -1475,7 +1477,8 @@ def five_lines(c, summary, writer):
         f"1. **{verdict}:** "
         + ("; ".join(top) or "nothing stands out")
         + (f" (and {more} more)" if more > 0 else ""),
-        f"2. **Players:** site down {say('site_down_s', ' s')}; {games}; tracker 5xx {say('tracker_5xx')}",
+        f"2. **Players:** site down {say('site_down_s', ' s')}{blips}; {games}; tracker 5xx "
+        f"{say('tracker_5xx')}",
         f"3. **System:** tunnel losses {say('tunnel_losses')} ({known(n.get('tunnel_zero_s'), ' s')} with "
         "no connection); "
         f"pod restarts {say('pod_restarts')}; OOM kills on the node {say('node_oom_kills')}; deploys "

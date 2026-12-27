@@ -385,6 +385,17 @@ def test_report_starts_with_five_lines(root, tmp_path):
     assert "numbers only: Claude wasn't asked" in lines[6]
 
 
+def test_one_failed_round_is_said_beside_the_0_s(root, tmp_path):
+    """As on 2026-12-27 07:16:54: too short to count as down, but players got a 502."""
+    f = root / "probes.jsonl"
+    rows = [json.loads(x) for x in f.read_text().splitlines()]
+    for k in ("router", "tracker"):
+        rows[20][k] = {"ok": False, "ms": 4800, "err": "wrong answer", "status": 502}
+    f.write_text("".join(json.dumps(x, separators=(",", ":")) + "\n" for x in rows))
+    line = make(root, tmp_path / "out").read_text(encoding="utf-8").splitlines()[3]
+    assert "site down 0 s in the 1% recorded, 2 probes of the site failed;" in line
+
+
 def test_claude_is_added_to_the_numbers(root, tmp_path):
     out, asked = tmp_path / "out", []
 
