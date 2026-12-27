@@ -128,6 +128,15 @@ def test_a_card_put_into_play_was_seen_but_could_not_have_been_cast():
             {"a": card("A")}, "A")
     assert (a["seen"], a["put_into_play"]) == (3, 2)
     assert (a["cast"]["k"], a["cast"]["n"], a["stuck"]["n"]) == (1, 2, 1)
+    five = row([game({}, cheated)] * 5, {"a": card("A")}, "A")
+    assert (five["seen"], five["confidence"]) == (5, "not enough data"), "none says how often it is cast"
+
+
+def test_a_slots_turn_is_over_every_play():
+    info = {"a": card("A", "ramp"), "b": card("B", "ramp")}
+    facts = [game({"a": played(2)}), game({"a": played(2)}), game({"a": played(2), "b": played(9)})]
+    assert bots(facts, info)["slots"][0]["first_played_own_turn_median"] == 2
+    assert "turns" not in bots(facts, info)["cards"][0]
 
 
 def test_a_card_with_no_replay_is_not_recorded_rather_than_zero():
@@ -414,6 +423,42 @@ def test_an_old_game_with_a_friend_by_name(table):
     table["play"](events=None, log=log, opponents=[{"name": "Owner", "deck": "Blue"}])  # Alex had the deck
     out = read(table)
     assert (out["with_humans"]["games"]["counted"], out["excluded"]["other_pilot"]) == (1, 1)
+
+
+def test_an_old_row_spells_its_opponents_another_way_than_its_winner(table):
+    log = ["Turn: Turn 1 (Owner)", "Turn: Turn 2 (Neyali)"]
+    old = [{"name": "Neyali (go-wide aggro)", "deck": None}]
+    table["play"](events=None, log=log, opponents=old, winner="Neyali")
+    table["play"](events=None, log=log, opponents=old, winner="Owner")
+    counted = read(table)["unknown"]["games"]
+    assert (counted["won"], counted["lost"]) == (1, 1)
+
+
+def test_the_owner_in_another_seat(table):
+    """Owner started the game and sat first. Alex's deck is matched by name, and counts from Alex's side."""
+    friend, deck = table["friend"].id, table["friend_deck"]
+    conn = db.connect(table["db_path"])
+    name = conn.execute("SELECT name FROM decks WHERE id = ?", (deck,)).fetchone()[0]
+    conn.close()
+    log = ["Turn: Turn 1 (Owner)", "Land: Owner played Tower (1)", "Turn: Turn 2 (Alex)",
+           "Land: Alex played Tower (2)", "Turn: Turn 3 (Owner)", "Turn: Turn 4 (Alex)"]
+    table["play"](people=("1", str(friend)), opponents=[{"name": "Alex", "deck": name}], winner="Alex",
+                  log=log,
+                  events=[event("deck", seat=0, cards=["Wurm"]),
+                          event("deck", seat=1, cards=["Bolt", "Tower"]),
+                          event("cast", turn=1, seat=0, card="Wurm", id=1),
+                          event("cast", turn=4, seat=1, card="Bolt", id=2),
+                          event("end", winner=1, battlefield=[])])
+    resp = person(table, friend).get(f"{API}/decks/{deck}/efficiency", params={"games": 1})
+    group = resp.json()["with_humans"]
+    assert (group["games"]["won"], group["games"]["own_turns_median"]) == (1, 2)
+    cards = {c["name"]: c for c in group["cards"]}
+    assert set(cards) == {"Bolt", "Tower"}
+    assert (cards["Bolt"]["casts"], cards["Bolt"]["first_played_own_turn_median"]) == (1, 2)
+    [facts] = resp.json()["game_facts"]
+    assert (facts["seat"], facts["lands_played"], facts["won"]) == (1, [1, 1], True)
+    mine = read(table)["with_humans"]["games"]
+    assert (mine["won"], mine["lost"]) == (0, 1)
 
 
 def test_a_list_edited_between_games(table):

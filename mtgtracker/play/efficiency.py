@@ -252,6 +252,8 @@ def _facts(
         # only a replay's header says which seats were people
         group = "with_humans" if any(o["name"] in people for o in stored) else "unknown"
     won = game["won"]
+    if game["winner"] and log.name:
+        won = game["winner"] == log.name  # an old row's opponents may be spelled another way than its winner
     if won is None and (game["summary"] or "") != DRAW:
         won = False  # the last person was out, and the bots didn't play on
     return {

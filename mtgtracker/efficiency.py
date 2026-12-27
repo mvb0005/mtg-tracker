@@ -72,6 +72,7 @@ def gap(k1: int, n1: int, k2: int, n2: int) -> list[int] | None:
 
 
 def confidence(n: int) -> str:
+    """What n sightings that could have ended in a cast are worth."""
     return "not enough data" if n < ENOUGH else "hint" if n < USABLE else "usable"
 
 
@@ -138,9 +139,10 @@ def _play(key: str, games: list[dict]) -> dict:
     for s in stays:
         left[s["left"]] = left.get(s["left"], 0) + 1
     played = [g["cards"][key] for g in games if key in g["cards"] and g["cards"][key]["played"]]
+    turns = [row["first_turn"] for row in played if row["first_turn"] is not None]
     return {
         "played_games": len(played), "casts": sum(row["casts"] for row in rows) if evented else None,
-        "first_played_own_turn_median": _median(row["first_turn"] for row in played),
+        "first_played_own_turn_median": _median(turns), "turns": turns,
         "turns_in_play_median": _median(s["turns"] for s in stays), "left": left if evented else None,
         "impact": {"games": len(evented), **{what: sum(row[what] for row in rows) for what in IMPACT},
                    "cards_drawn": None} if evented else None,
@@ -220,7 +222,7 @@ def _slots(tallies: dict[str, dict], info: dict[str, dict]) -> tuple[list[dict],
             "tag": tag, "cards": len(mine), "listed": sum(t["listed"] for t in mine),
             "sightings": sum(t["seen"] for t in mine) if watched else None,
             **{rate: share(*totals[tag][rate]) if watched else None for rate in RATES},
-            "first_played_own_turn_median": _median(t["play"]["first_played_own_turn_median"] for t in mine),
+            "first_played_own_turn_median": _median(turn for t in mine for turn in t["play"]["turns"]),
             "seen_after_turn_6": sum(t["late"] for t in mine) if watched else None,
         })
     return rows, totals
@@ -228,8 +230,9 @@ def _slots(tallies: dict[str, dict], info: dict[str, dict]) -> tuple[list[dict],
 
 def _row(t: dict, info: dict, totals: dict) -> dict:
     row = {**{k: info[k] for k in ("name", "mana_value", "land", "tags", "on_list")},
-           "listed": t["listed"], "replays": t["replays"], **t["play"],
-           "seen": None, "confidence": confidence(t["seen"]), "put_into_play": None,
+           "listed": t["listed"], "replays": t["replays"],
+           **{k: v for k, v in t["play"].items() if k != "turns"},
+           "seen": None, "confidence": confidence(t["cast"][1]), "put_into_play": None,
            "cast": None, "stuck": None, "too_early": None,
            "delay_own_turns_median": None, "seen_after_turn_6": None, "win": None, "flags": []}
     if not t["replays"]:

@@ -219,7 +219,7 @@ def _card(c: dict) -> list[str]:
            f"  in the deck for {c['listed']} games ({c['replays']} with a replay),"
            f" played in {c['played_games']}"]
     if c["seen"] is not None:
-        out.append(f"  seen in {c['seen']} [{c['confidence']}]; cast in {_of(c['cast'])} where it could be")
+        out.append(f"  seen in {c['seen']}; cast in {_of(c['cast'])} where it could be [{c['confidence']}]")
         if c["put_into_play"]:
             out.append(f"  put into play by something else in {c['put_into_play']}")
     late = f"in the opening hand, uncast {counting.GRACE} own turns after it could be"
@@ -290,11 +290,13 @@ def _group(title: str, g: dict, slot: str | None, card: str | None) -> list[str]
                 out.append(closest)
     for s in g["slots"]:
         rows = [c for c in nonland if s["tag"] in (c["tags"] or [counting.UNTAGGED])]
+        turn = s["first_played_own_turn_median"]
+        when = f", median own turn {turn}" if turn is not None else ""
         if s["sightings"] is None:
-            out.append(f"\n{s['tag'].upper()}  {s['cards']} cards")
+            out.append(f"\n{s['tag'].upper()}  {s['cards']} cards{when}")
         else:
-            out.append(f"\n{s['tag'].upper()}  {s['sightings']} sightings: cast {_of(s['cast'])},"
-                       f" stuck {_of(s['stuck'])}")
+            out.append(f"\n{s['tag'].upper()}  {s['sightings']} sightings: cast {_of(s['cast'])}{when},"
+                       f" stuck {_of(s['stuck'])}; {s['seen_after_turn_6']} drawn after own turn 6")
         shown = [c for c in rows if slot or (c["seen"] or 0) >= counting.ENOUGH]
         out += [_line(c) for c in sorted(shown, key=lambda c: (-(c["seen"] or 0), c["name"]))]
     if games["with_replay"] and not slot:

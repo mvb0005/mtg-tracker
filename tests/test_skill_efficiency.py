@@ -214,6 +214,7 @@ def test_the_text_with_twenty_games_flags_and_quotes_counts():
     assert "  Bad: stuck in hand 20 of 20, the rest of ramp 0 of 20" in text
     assert "  Bad: seen 20, cast 0, stuck 20 of 20   [usable]" in text
     assert "not a verdict" in text
+    assert "RAMP  40 sightings: cast 20 of 40 (35-65%), median own turn 3, stuck 20 of 40 (35-65%);" in text
 
 
 def test_people_are_a_separate_report():
