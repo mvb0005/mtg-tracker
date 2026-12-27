@@ -10,6 +10,7 @@ What the events don't say, and what is done about it:
   but not since when, so that stay says nothing about waiting. A bounce is a `leave` to the hand, so it does.
 - a player who is out takes their cards along without a `leave`: `out_of_game`, at their last own turn.
 - a creature that died of -X/-X has no cause: it left by "other", and a spell aimed at it is `unclear`.
+  So is a commander that a bounce sent to the command zone: that `leave` doesn't name the card that did it.
 """
 
 from __future__ import annotations
