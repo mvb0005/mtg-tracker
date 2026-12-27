@@ -32,7 +32,7 @@ from mtgtracker.cardinfo import BASIC_LAND_NAMES, SECTION_ORDER
 from mtgtracker.discord import routes as discord_routes
 from mtgtracker.money import format_cents
 from mtgtracker.play import routes as play_routes
-from mtgtracker.web import filters, middleware, queries
+from mtgtracker.web import filters, middleware, queries, telemetry
 from mtgtracker.web.api import v1 as api_v1
 from mtgtracker.web.auth import DEV_COOKIE, AccessVerifier, AuthConfig
 from mtgtracker.web.deps import require_person
@@ -253,12 +253,15 @@ def create_app(
     deckagent.settle_interrupted(conn)
     conn.close()
 
-    app = FastAPI(title="mtgtracker", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(
+        title="mtgtracker", docs_url=None, redoc_url=None, openapi_url=None, lifespan=telemetry.lifespan,
+    )
     # What request handlers and middleware need from setup (web/deps.py reads these).
     app.state.db_path = db_path
     app.state.auth = auth
     app.state.verifier = AccessVerifier(auth, jwks_client) if auth.mode == "cloudflare" else None
     app.state.templates = templates
+    app.state.telemetry = telemetry.Telemetry()
     # Mints people's own agent credentials (mtgtracker/cloudflare.py); None when not set up.
     app.state.agent_issuer = cloudflare.issuer_from_env(auth.mode) if agent_issuer is _ENV else agent_issuer
     # Signs the confirm tokens system actors need for risky actions
@@ -296,13 +299,16 @@ def create_app(
             return response
 
     app.state.agent_spawn = deckagent.spawn  # tests swap in their own
-    for module in (
+    modules = [
         pages, decks, people, modify, assemble, exports, printings, purchases, suggestions, ask, values,
-    ):
-        app.include_router(module.router)
+    ]
     if scan.enabled():  # the on-device card scanner prototype, off by default
-        app.include_router(scan.router)
-    app.include_router(play_routes.router)
+        modules.append(scan)
+    modules.append(play_routes)
+    for module in modules:
+        app.include_router(module.router)
+    app.include_router(telemetry.router)
+    app.state.telemetry.pages = frozenset(route.path for module in modules for route in module.router.routes)
     discord_routes.install(app)
     api_v1.install(app)
 

@@ -470,10 +470,12 @@ def serve(
     """Serve the web UI."""
     import uvicorn
 
+    from mtgtracker.web.telemetry import log_config
+
     if reload:
         os.environ["MTGTRACKER_DB"] = str(db_path)
         uvicorn.run("mtgtracker.web.app:app_from_env", factory=True, host=host, port=port, reload=True,
-                    proxy_headers=False)
+                    proxy_headers=False, log_config=log_config())
     else:
         from mtgtracker.play.routes import settle_games
         from mtgtracker.play.tables import start_sweeper
@@ -484,7 +486,7 @@ def serve(
         start_sweeper(lambda where: settle_games(db_path, where))
         # proxy_headers=False: never trust X-Forwarded-For, so a request can't
         # pose as a loopback client (which cloudflare auth treats as the owner).
-        uvicorn.run(web, host=host, port=port, proxy_headers=False)
+        uvicorn.run(web, host=host, port=port, proxy_headers=False, log_config=log_config())
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
 from mtgtracker import audit, db
-from mtgtracker.web import deps
+from mtgtracker.web import deps, telemetry
 from mtgtracker.web.auth import ActForError, NotSignedIn
 from mtgtracker.web.auth import resolve as resolve_user
 
@@ -78,15 +78,15 @@ def install(app: FastAPI) -> None:
     async def identify(request: Request, call_next):
         """Who's asking (web/auth.py): request.state.user is the principal,
         request.state.actor who really asks. Static files, the kubelet's
-        /healthz probe, the game server's /play/results and /play/replays/, and the Discord Activity
-        (/discord, which signs people in through Discord itself) need no identity. After the response, a
-        successful write is audited."""
+        /healthz probe, the game server's /play/results and /play/replays/, the Discord Activity
+        (/discord, which signs people in through Discord itself) and /telemetry (web/telemetry.py) need no
+        identity. After the response, a successful write is audited."""
         # /play/results and /play/replays/ are the game server posting results and replays with its
         # shared secret (mtgtracker/play).
         path = request.url.path
         if not (
             path.startswith(("/static/", "/play/replays/", "/discord/"))
-            or path in ("/healthz", "/play/results", "/discord")
+            or path in ("/healthz", "/play/results", "/discord", telemetry.PATH)
         ):
             state = request.app.state
             conn = db.connect(state.db_path, check_same_thread=False)
@@ -139,3 +139,5 @@ def install(app: FastAPI) -> None:
                     return api_error(403, "cross_origin", "Cross-origin request rejected")
                 return PlainTextResponse("Cross-origin request rejected", status_code=403)
         return await call_next(request)
+
+    app.add_middleware(telemetry.Middleware, telemetry=app.state.telemetry)  # last, so it times all of it
