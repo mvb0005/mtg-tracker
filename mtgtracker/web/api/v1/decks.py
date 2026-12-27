@@ -7,10 +7,11 @@ from __future__ import annotations
 import sqlite3
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from mtgtracker import deckmods, decktags, users, values
+from mtgtracker.play import efficiency, games
 from mtgtracker.printings import default_json
 from mtgtracker.services import decks as deck_service
 from mtgtracker.services import exports as export_service
@@ -340,6 +341,37 @@ def set_tags(deck_id: int, body: Tags, request: Request, conn: sqlite3.Connectio
                 "notice": notice}
 
     return write(request, conn, save)
+
+
+# --- how it has played ----------------------------------------------------------------
+
+@router.get("/decks/{deck_id}/efficiency")
+def get_efficiency(
+    deck_id: int, request: Request, since_version: int | None = None,
+    games_detail: bool = Query(False, alias="games"),
+    conn: sqlite3.Connection = Depends(get_conn),
+):
+    """How the deck's cards have played in its finished games: counts, rates
+    with 95% intervals (percent) and a few flags, never one score. Owner
+    only, like notes. `vs_bots` and `with_humans` are separate reports that
+    are never added together (`unknown`: old games that don't say who sat
+    there); one with no games is null. A game that was ended or abandoned has
+    no result and is only counted in `excluded`, like a game someone else
+    piloted the deck in. In each report: `games`, `mana`, `commander`,
+    `slots` (by the deck's tags) and `cards`. null means "not recorded",
+    never zero: what only a replay knows (`seen`, `cast`, `stuck`,
+    `too_early`, the delay, `win`, `flooded`) is null here, and the skill's
+    `efficiency.py` fills it in from the replays. `?since_version=N` keeps the
+    games played with that version of the list or a later one. `?games=1` adds
+    `game_facts` (one entry per game, with its `replay` path or null),
+    `card_info` and `commander_key`, which that script counts again from."""
+    deck = require_own_deck(conn, deck_id, me(request))
+    out = efficiency.for_deck(
+        conn, deck["owner_id"], deck, since_version=since_version, detail=games_detail)
+    for game in out.get("game_facts", ()):
+        kept = games.has_replay(request.app.state.db_path, game["id"])
+        game["replay"] = f"/api/v1/games/{game['id']}/replay" if kept else None
+    return out
 
 
 # --- exports and versions (readable by friends) ---------------------------------------

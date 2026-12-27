@@ -817,7 +817,7 @@ def apply_changes(
 
 # --- history ------------------------------------------------------------------
 
-def _version_names(conn: sqlite3.Connection, version_id: int) -> Counter:
+def version_names(conn: sqlite3.Connection, version_id: int) -> Counter:
     """Card-name multiset of one version: owned copies plus wanted cards."""
     names = Counter(r[0] for r in conn.execute(
         "SELECT lots.card_name FROM deck_version_cards JOIN lots ON lots.id = deck_version_cards.lot_id"
@@ -844,7 +844,7 @@ def versions(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
     result = []
     previous: Counter | None = None
     for row in rows:
-        names = _version_names(conn, row["id"])
+        names = version_names(conn, row["id"])
         result.append({
             **dict(row),
             "card_count": sum(names.values()),

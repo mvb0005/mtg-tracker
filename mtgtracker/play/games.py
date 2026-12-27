@@ -234,7 +234,7 @@ def recent(
 
 
 def history(
-    conn: sqlite3.Connection, person_id: int, *, deck_id: int | None = None, limit: int = 50
+    conn: sqlite3.Connection, person_id: int, *, deck_id: int | None = None, limit: int | None = 50
 ) -> list[dict]:
     """`recent` for the JSON API, without the seat ticket: each game also says the person's `seat` (None
     until a result says who sat where, so a game still on is told from its first seat's side) and whether
