@@ -31,6 +31,7 @@ class FakeCluster:
         self.ready = True  # whether new pods come up ready
         self.stuck: set[str] = set()  # tables that accept an end and play on
         self.quiet: set[str] = set()  # tables that don't answer
+        self.old_secret: set[str] = set()  # tables started before the control secret changed
 
     def template(self) -> dict:
         return {
@@ -80,7 +81,10 @@ class FakeCluster:
             return httpx.Response(200, json={})
         if method == "PATCH":
             assert request.headers["content-type"] == "application/merge-patch+json"
-            pod["metadata"]["labels"].update(json.loads(request.content)["metadata"]["labels"])
+            for label, value in json.loads(request.content)["metadata"]["labels"].items():
+                pod["metadata"]["labels"].pop(label, None)
+                if value is not None:  # a merge patch's null takes it off
+                    pod["metadata"]["labels"][label] = value
             return httpx.Response(200, json=pod)
         return httpx.Response(405, json={})
 
@@ -88,6 +92,8 @@ class FakeCluster:
         path, method = request.url.path, request.method
         if table in self.quiet:
             raise httpx.ConnectTimeout("quiet", request=request)
+        if table in self.old_secret:
+            return httpx.Response(401, json={"error": "Wrong secret"})
         match = self.matches.get(table)
         if path == "/opponents":
             return httpx.Response(200, json={"opponents": ROSTER})
@@ -348,6 +354,11 @@ def _asked_long_ago(cluster, match_id, seconds=tables.END_GRACE + 1):
     labels[tables.END_ASKED] = str(int(labels[tables.END_ASKED]) - int(seconds))
 
 
+def _missed_a_sweep_ago(cluster, match_id):
+    labels = _labels(cluster, match_id)
+    labels[tables.QUIET_SINCE] = str(int(labels[tables.QUIET_SINCE]) - int(tables.SWEEP_EVERY))
+
+
 def _settle(db_path):
     """The sweeper's settling: no page load."""
     play.settle_games(db_path, tables.Pods.from_env())
@@ -367,6 +378,12 @@ def test_a_table_that_doesnt_end_its_game_is_closed_after_the_grace(client, clus
     assert f"forge-table-{table}" in cluster.pods
     _asked_long_ago(cluster, table)
     _settle(db_path)
+    if how == "quiet":
+        _settle(db_path)
+        assert _row(db_path, table)[0] == "playing", "one miss, however often it is asked in that moment"
+        assert f"forge-table-{table}" in cluster.pods
+        _missed_a_sweep_ago(cluster, table)
+        _settle(db_path)
     assert f"forge-table-{table}" not in cluster.pods
     assert _row(db_path, table) == CLOSED
     assert _row(db_path, other)[0] == "playing"
@@ -483,8 +500,11 @@ def test_the_lobby_says_what_happens_to_a_game_that_doesnt_end(client, cluster, 
     res = client.post("/play/end", data={"match_id": table}, follow_redirects=False)
     page = client.get(res.headers["location"]).text
     assert "The game is ending." in page
-    assert "it will be closed in a minute or two" in page
+    assert "it will be closed in a few minutes" in page
     _asked_long_ago(cluster, table)
+    if how == "quiet":
+        assert "The game is ending." in client.get(res.headers["location"]).text, "one miss isn't enough"
+        _missed_a_sweep_ago(cluster, table)
     page = client.get(res.headers["location"]).text  # the same address, reloaded
     assert "The game is over." in page
     assert "The game is ending." not in page
@@ -502,6 +522,10 @@ def test_end_from_discord_closes_a_table_that_doesnt_end(client, cluster, db_pat
     assert _row(db_path, table)[0] == "playing"
     _asked_long_ago(cluster, table)
     _settle(db_path)
+    if how == "quiet":
+        assert _row(db_path, table)[0] == "playing", "one miss isn't enough"
+        _missed_a_sweep_ago(cluster, table)
+        _settle(db_path)
     assert _row(db_path, table) == CLOSED
 
 
@@ -633,3 +657,39 @@ def test_a_table_with_a_game_is_never_swept_as_a_spare(client, cluster, db_path,
     where.sweep()
     assert _labels(cluster, table)[tables.STATE] == ("done" if over else "playing")
     assert len(cluster.pods) == 1 + where.spares, "the real spares are still swapped and trimmed"
+
+
+def test_a_table_out_of_reach_for_a_moment_keeps_its_replay(client, cluster, db_path):
+    """Asked to end, over, its replay not delivered: two misses with an answer between aren't in a row."""
+    table = _table_of(client, db_path)
+    _end(client, table)
+    _asked_long_ago(cluster, table)
+    for _ in range(2):
+        cluster.quiet.add(table)
+        _settle(db_path)
+        _missed_a_sweep_ago(cluster, table)
+        cluster.quiet.clear()
+        _settle(db_path)
+        assert tables.QUIET_SINCE not in _labels(cluster, table)
+    assert _upload(client, f"/play/replays/{table}").status_code == 204
+    assert _row(db_path, table)[0] == "ended"
+    assert f"forge-table-{table}" in cluster.pods
+
+
+def test_end_frees_a_table_that_has_another_control_secret(client, cluster, db_path):
+    """Over or not, it can neither deliver nor be asked: End from the page closes it, without its result."""
+    table = _table_of(client, db_path)
+    _game_over(cluster, table)
+    cluster.old_secret.add(table)
+    _sweeper(db_path)
+    page = client.get("/play").text
+    assert "The table isn't answering." in page
+    assert "End this game" in page
+    assert _end(client, table)["notice"] == ["The game is ending."]
+    _asked_long_ago(cluster, table)
+    _sweeper(db_path)
+    assert f"forge-table-{table}" in cluster.pods
+    _missed_a_sweep_ago(cluster, table)
+    _sweeper(db_path)
+    assert f"forge-table-{table}" not in cluster.pods
+    assert _row(db_path, table) == CLOSED

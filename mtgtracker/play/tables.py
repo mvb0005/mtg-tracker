@@ -38,6 +38,10 @@ STATE = "forge/state"  # spare | playing | done (over, the pod closes itself soo
 END_ASKED = "forge/end-asked"
 # How long a table has to end its game. The game server closes a stuck one itself after about 30 s.
 END_GRACE = 60.0
+# When a table asked to end first didn't answer, in epoch seconds; gone again once it answers.
+QUIET_SINCE = "forge/quiet-since"
+# A second miss counts this long after the first: a page load settles too, seconds after the sweeper.
+QUIET_APART = 15.0
 READY_WAIT = 60.0
 SWEEP_EVERY = 30.0
 # How often the sweeper looks at the table template between sweeps: a deploy (a new image there) is
@@ -207,7 +211,8 @@ class Pods:
             return False
         return table.get("state") in ("playing", "finished")
 
-    def _label(self, pod: dict, value: str, label: str = STATE) -> int:
+    def _label(self, pod: dict, value: str | None, label: str = STATE) -> int:
+        """Sets a label on the pod, or with None takes it off."""
         status, _ = self.kube.call(
             "PATCH", f"/pods/{pod['metadata']['name']}", {"metadata": {"labels": {label: value}}}, patch=True
         )
@@ -323,7 +328,9 @@ class Pods:
 
     def close_stuck(self) -> set[str]:
         """Deletes the tables that were asked to end more than END_GRACE ago and still say they are playing,
-        or don't answer. Returns their matches. One that couldn't be deleted is tried again next time."""
+        or didn't answer twice in a row, QUIET_APART or more apart: one that is only out of reach for a moment
+        may be over and hold the only copy of its replay. Returns their matches. One that couldn't be deleted
+        is tried again next time."""
         closed = set()
         for pod in self._asked_to_end():
             labels = pod["metadata"]["labels"]
@@ -333,11 +340,19 @@ class Pods:
                 continue  # it ended by itself: the sweep clears it
             match_id = labels["forge/table"]
             try:
-                if self.server_at(match_id).status().get("state") != "playing":
-                    continue
+                state = self.server_at(match_id).status().get("state")
             except UpstreamError:
-                pass
+                state = None
+            quiet = labels.get(QUIET_SINCE)
             try:
+                if state is None and quiet is None:
+                    self._label(pod, str(int(time.time())), QUIET_SINCE)
+                elif state is not None and quiet is not None:
+                    self._label(pod, None, QUIET_SINCE)
+                if state is None and (quiet is None or time.time() - int(quiet) < QUIET_APART):
+                    continue
+                if state not in (None, "playing"):
+                    continue
                 status, _ = self.kube.call("DELETE", f"/pods/{pod['metadata']['name']}")
             except UpstreamError:
                 continue
