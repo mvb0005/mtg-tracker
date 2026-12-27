@@ -359,10 +359,15 @@ def get_efficiency(
     no result and is only counted in `excluded`, like a game someone else
     piloted the deck in. In each report: `games`, `mana`, `commander`,
     `slots` (by the deck's tags) and `cards`. null means "not recorded",
-    never zero: what only a replay knows (`seen`, `cast`, `stuck`,
-    `too_early`, the delay, `win`, `flooded`) is null here, and the skill's
-    `efficiency.py` fills it in from the replays. `?since_version=N` keeps the
-    games played with that version of the list or a later one. `?games=1` adds
+    never zero. `games` says how many of each kind there are: `full_events`
+    (the game server recorded hands, draws and mana), `old_events` (casts,
+    damage, life and what left play) and `log_only`. What was in hand (`seen`,
+    `cast`, `stuck`, `too_early`, the delay, `win`, `flooded`) is counted over
+    the `hand_known` games, and `recorded` (cards drawn, mana paid, countered,
+    removed) and `mana.spells` over their own `games`; both are null without
+    any. For older games the skill's `efficiency.py` fills in the hand from
+    the replays. Nothing here names another seat's cards.
+    `?since_version=N` keeps the games played with that version of the list or a later one. `?games=1` adds
     `game_facts` (one entry per game, with its `replay` path or null),
     `card_info` and `commander_key`, which that script counts again from."""
     deck = require_own_deck(conn, deck_id, me(request))

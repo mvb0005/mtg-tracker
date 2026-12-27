@@ -351,7 +351,8 @@ def test_the_answer(table):
     assert out["deck"]["id"] == table["keen"]
     assert (out["with_humans"], out["unknown"], out["since_version"]) == (None, None, None)
     group = out["vs_bots"]
-    assert group["games"] == {"counted": 1, "won": 1, "lost": 0, "drawn": 0, "log_only": 0, "with_replay": 0,
+    assert group["games"] == {"counted": 1, "won": 1, "lost": 0, "drawn": 0, "full_events": 0,
+                              "old_events": 1, "log_only": 0, "hand_known": 0, "with_replay": 0,
                               "own_turns_median": 3}
     wurm = next(c for c in group["cards"] if c["name"] == "Wurm")
     assert (wurm["casts"], wurm["impact"]["damage_players"]) == (1, 6)

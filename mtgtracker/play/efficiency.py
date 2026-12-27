@@ -1,7 +1,7 @@
 """One deck's finished games as the per-game facts mtgtracker/efficiency.py reports on, from what is already
-stored: each game's events (card_stats) and text log. Reads only, one game at a time, and never a replay:
-what only a replay knows (which cards were drawn) stays None here, and the skill's efficiency.py adds it on
-the caller's machine."""
+stored: each game's events (card_stats) and text log. Reads only, one game at a time, and never a replay.
+A newer game server's events say what was in hand (stat_walk.py). For a game from before them `hand` stays
+None here, and the skill's efficiency.py adds it from the replay on the caller's machine."""
 
 from __future__ import annotations
 
@@ -10,10 +10,12 @@ import re
 import sqlite3
 from collections import Counter
 from datetime import UTC, datetime
+from functools import cache
 
 from mtgtracker import cardinfo, deckmods, decktags, efficiency
 from mtgtracker.decktags import card_key
-from mtgtracker.play import card_stats, games
+from mtgtracker.play import card_stats, games, stat_walk
+from mtgtracker.play.stat_walk import Kind, blank, played
 
 _TURN = re.compile(r"Turn: Turn (\d+) \((.*)\)\s*")
 _LAND = re.compile(r"(.*) \((\d+)\)")
@@ -79,23 +81,20 @@ class _Log:
         return max((own for turn, own in self.starts if turn <= table_turn), default=0)
 
 
-def _blank() -> dict:
-    return {"played": False, "first_turn": None, "casts": 0, "stays": [],
-            **dict.fromkeys(efficiency.IMPACT, 0)}
+def _kind(name: str) -> Kind:
+    card = cardinfo.lookup(None, name)
+    if not card.type_line:
+        return Kind()
+    cost = card.faces[0]["mana_cost"] if card.faces else ""  # an uncached basic has no faces
+    return Kind("Land" in card.type_line.split("//")[0], "Land" in card.type_line, cost, card.cmc)
 
 
-def _played(cards: dict[str, dict], key: str, turn: int | None) -> dict:
-    card = cards.setdefault(key, _blank())
-    if not card["played"]:
-        card |= {"played": True, "first_turn": turn}
-    elif turn is not None and card["first_turn"] is not None:
-        card["first_turn"] = min(card["first_turn"], turn)
-    return card
-
-
-def from_events(events: list[dict], seat: int, log: _Log, fronts: dict[str, str]) -> dict | None:
-    """{listed, names, cards} for one seat of a game; None when the events don't say what was in its deck, or
-    never got to the end. A stolen card isn't in the thief's deck, so what they did with it is left out."""
+def from_events(
+    events: list[dict], seat: int, log: _Log, fronts: dict[str, str], kind_of=_kind
+) -> dict | None:
+    """{listed, names, cards} for one seat of a game, and from a newer server's events also its turns, mana
+    and hand; None when the events don't say what was in its deck, or never got to the end. A stolen card
+    isn't in the thief's deck, so what they did with it is left out."""
     names: dict[str, str] = {}
     for event in events:
         if event.get("t") == "deck" and event.get("seat") == seat:
@@ -103,6 +102,27 @@ def from_events(events: list[dict], seat: int, log: _Log, fronts: dict[str, str]
     end = next((e for e in reversed(events) if e.get("t") == "end"), None)
     if not names or end is None:
         return None
+    if full := stat_walk.is_full(events, seat):
+        said = stat_walk.walk(events, seat, names, kind_of)
+    else:
+        said = {"cards": _old_events(events, seat, log, names, end)}
+        for name, turn in log.lands:
+            if (key := _front(name, fronts)) in names:
+                played(said["cards"], key, turn)
+    totals = card_stats.fold([{"index": seat, "person": "me"}], events).get("me", {})
+    for name, stats in totals.items():
+        if card_key(name) in names and (stats.get("kills") or stats.get("life")):
+            card = said["cards"].setdefault(card_key(name), blank())
+            card["kills"] += stats.get("kills", 0)
+            card["life"] += stats.get("life", 0)
+    return {"listed": sorted(names), "names": names, "full_events": full, **said}
+
+
+def _old_events(
+    events: list[dict], seat: int, log: _Log, names: dict[str, str], end: dict
+) -> dict[str, dict]:
+    """What each card did, from the events every server has written. Nothing in them says that a card entered,
+    so a stay in play starts at the cast, and one that nothing ends is left out."""
     cards: dict[str, dict] = {}
     standing = {card_key(name) for row in end.get("battlefield") or [] if row.get("seat") == seat
                 for name in row.get("cards") or []}
@@ -122,22 +142,23 @@ def from_events(events: list[dict], seat: int, log: _Log, fronts: dict[str, str]
             if target.get("kind") == "card":
                 hurt[target.get("id")] = event.get("turn")
             elif mine and key in names and target.get("seat") != seat:
-                cards.setdefault(key, _blank())["damage_players"] += event.get("amount") or 0
+                cards.setdefault(key, blank())["damage_players"] += event.get("amount") or 0
             if mine and key in names and target.get("kind") == "card":
-                cards.setdefault(key, _blank())["damage_permanents"] += event.get("amount") or 0
+                cards.setdefault(key, blank())["damage_permanents"] += event.get("amount") or 0
         elif kind == "cast" and mine and key in names:
             turn = log.own_turn(event.get("turn"))
-            _played(cards, key, turn)["casts"] += 1
+            played(cards, key, turn)["casts"] += 1
             stays[event.get("id")] = (key, turn)
         elif kind == "leave":
             cause = event.get("cause")
-            if cause and mine and event.get("creature") and cause.get("seat") == seat:
+            if cause and mine and event.get("creature") and cause.get("seat") == seat \
+                    and event.get("to") in stat_walk.LOST:
                 source = card_key(cause.get("card") or "")
                 if source in names:
-                    cards.setdefault(source, _blank())["own_creatures_lost"] += 1
+                    cards.setdefault(source, blank())["own_creatures_lost"] += 1
             if event.get("id") in stays:
                 if cause:
-                    how = "own_card" if cause.get("seat") == seat else "opponent_card"
+                    how = stat_walk.moved_by(cause.get("seat") == seat, event.get("to"))
                 else:
                     how = "damage" if hurt.get(event["id"]) == event.get("turn") else "other"
                 close(event["id"], how, log.own_turn(event.get("turn")))
@@ -145,16 +166,7 @@ def from_events(events: list[dict], seat: int, log: _Log, fronts: dict[str, str]
         if stays[card][0] in standing:
             standing.discard(stays[card][0])
             close(card, "still_there", log.own_turns)
-    totals = card_stats.fold([{"index": seat, "person": "me"}], events).get("me", {})
-    for name, stats in totals.items():
-        if card_key(name) in names and (stats.get("kills") or stats.get("life")):
-            card = cards.setdefault(card_key(name), _blank())
-            card["kills"] += stats.get("kills", 0)
-            card["life"] += stats.get("life", 0)
-    for name, turn in log.lands:
-        if (key := _front(name, fronts)) in names:
-            _played(cards, key, turn)
-    return {"listed": sorted(names), "names": names, "cards": cards}
+    return cards
 
 
 def from_log(log: _Log, names: dict[str, str], fronts: dict[str, str]) -> dict:
@@ -163,7 +175,7 @@ def from_log(log: _Log, names: dict[str, str], fronts: dict[str, str]) -> dict:
     cards: dict[str, dict] = {}
     for name, turn in (*log.casts, *log.lands):
         if (key := _front(name, fronts)) in names:
-            _played(cards, key, turn)
+            played(cards, key, turn)
     return {"listed": sorted(names), "names": names, "cards": cards}
 
 
@@ -201,6 +213,7 @@ def deck_games(
 
     left_out = dict.fromkeys(EXCLUDED, 0)
     facts: list[dict] = []
+    kind_of = cache(_kind)  # the same names turn up in every game
     for game in games.history(conn, person_id, deck_id=deck["id"], limit=None):
         if game["status"] != "finished":
             left_out["not_finished"] += 1
@@ -209,7 +222,8 @@ def deck_games(
         if since_version is not None and (version is None or version[1] < since_version):
             left_out["older_version"] += 1
             continue
-        found = _facts(conn, game, keys, people, lists[version[2]] if version else None, fronts)
+        found = _facts(conn, game, keys, people, lists[version[2]] if version else None, fronts,
+                       kind_of)
         if isinstance(found, str):
             left_out[found] += 1
             continue
@@ -224,7 +238,8 @@ def deck_games(
 
 
 def _facts(
-    conn: sqlite3.Connection, game: dict, keys: list[str], people: set[str], deck_list, fronts: dict[str, str]
+    conn: sqlite3.Connection, game: dict, keys: list[str], people: set[str], deck_list,
+    fronts: dict[str, str], kind_of,
 ) -> dict | str:
     """One finished game's facts, or why it can't be used."""
     row = conn.execute(
@@ -238,7 +253,7 @@ def _facts(
             return "other_pilot"
         log = _Log(lines, stored, games._side({"opponents": stored}, seats, keys))
         events = [event for event in body["events"] if isinstance(event, dict)]
-        found = from_events(events, game["seat"], log, fronts)
+        found = from_events(events, game["seat"], log, fronts, kind_of)
         if found is None:
             return "incomplete_events"
         group = "with_humans" if any(who not in keys for who in seats.values()) else "vs_bots"
@@ -261,7 +276,7 @@ def _facts(
         "source": "events" if body is not None else "log", "won": won,
         "opponent_decks": [o.get("deck") for o in game["opponents"]], "own_turns": log.own_turns,
         "table_turns": game["turn"], "mulligans": log.mulligans, "lands_played": log.lands_played,
-        **found, "hand": None,
+        "full_events": False, "mana_turns": None, "hand": None, **found,
     }
 
 
