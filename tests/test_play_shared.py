@@ -243,27 +243,31 @@ def test_ending_a_game_alone_or_as_an_admin_asks_too(client, forge, db_path):  #
     assert "This ends the game for Alex." in _end_step(game)
 
 
-@pytest.mark.parametrize("ended_in", ["the tracker", "Discord"])
-def test_a_result_the_server_kept_still_says_who_sat_down(client, forge, db_path, ended_in):  # noqa: F811
+@pytest.mark.parametrize(("ended_in", "status"), [
+    ("the tracker", "ended"), ("Discord", "ended"), ("the tracker", "finished"),
+])
+def test_a_result_the_server_kept_still_says_who_sat_down(client, forge, db_path, ended_in, status):  # noqa: F811
     """The post never came. What GET /match keeps has the seats beside the result, not in it."""
     alex, friend, alex_deck = _friend(db_path)
     match = _shared_game(client, alex, alex_deck, db_path)
     forge.match = None
     forge.result = {
-        "matchId": match, "status": "ended", "summary": "Ended on turn 4", "turn": 4,
+        "matchId": match, "status": status, "summary": "Ended on turn 4", "turn": 4,
         "events": [{"t": "deck", "seat": 1, "cards": ["Sol Ring"]}],
     }
     if ended_in == "Discord":
         conn = db.connect(db_path)
         assert activity._end_match(conn, match) is None
         conn.close()
-    assert _history(alex) == _cells(("Alex&#39;s deck", "Owner, Neyali", "Ended"))
+    shown = "Ended on turn 4" if status == "finished" else "Ended"
+    assert _history(alex) == _cells(("Alex&#39;s deck", "Owner, Neyali", shown))
     conn = db.connect(db_path)
     seats = json.loads(conn.execute("SELECT events FROM play_games").fetchone()["events"])["seats"]
     stats = [tuple(r) for r in conn.execute("SELECT person, card_name, games FROM card_stats")]
     conn.close()
     assert [s["person"] for s in seats] == ["1", str(friend.id), "deck:Rebellion Rising"]
-    assert stats == [(str(friend.id), "Sol Ring", 1)], "and the cards count for them"
+    counted = [(str(friend.id), "Sol Ring", 1)] if status == "finished" else []
+    assert stats == counted, "and the cards count for them, when the game was played out"
 
 
 def test_a_namesake_only_spectates(client, forge, db_path):  # noqa: F811

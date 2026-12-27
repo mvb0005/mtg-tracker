@@ -179,7 +179,8 @@ def record_start(
 def record_result(conn: sqlite3.Connection, result: dict, *, commit: bool = True) -> bool:
     """Complete a playing game from the game server's result. Idempotent: a game already completed, or a
     match this tracker never started, changes nothing (False). The ticket is dropped: the seat is gone.
-    Card stats are folded here, in this same transaction, and only when the update matches."""
+    Card stats are folded here, in this same transaction, and only when the update matches. A game that was
+    ended or abandoned keeps its events but adds no totals: it has no result (see `history`)."""
     status = result.get("status")
     if status not in STATUSES:
         status = "abandoned"
@@ -200,7 +201,7 @@ def record_result(conn: sqlite3.Connection, result: dict, *, commit: bool = True
         ),
     )
     changed = cur.rowcount > 0
-    if changed and events is not None:
+    if changed and events is not None and status == "finished":
         body = json.loads(events)
         card_stats.apply(conn, body["seats"], body["events"])
     if commit:
