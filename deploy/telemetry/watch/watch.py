@@ -390,10 +390,23 @@ def notify_matt(incident):
     incident record and its report. Called once for each outage, so a notifier would go here."""
 
 
-def start_review(incident):
-    """Called once when an outage's review is due (its record says review: due). Starts nothing yet: the
-    review job isn't built. It should get its own unit, out of reach of this one's memory limit and restarts:
-    systemd-run --user --collect python3 review.py incident <id>"""
+def start_review(incident, root):
+    """Called once when an outage's review is due (its record says review: due). review.py runs in its own
+    unit, out of reach of this one's memory limit and restarts, and does nothing for an incident that has
+    a report. In a thread, because the probes must not wait for systemd."""
+    name = f"mtg-review-{incident['id']}"
+    cmd = ["systemd-run", "--user", "--collect", "--quiet", f"--unit={name}",
+           "-p", f"EnvironmentFile=-{root / 'claude.env'}", "-p", "MemoryMax=2G", "-p", "RuntimeMaxSec=30min",
+           sys.executable, str(Path(__file__).with_name("review.py")), "--claude",
+           "--state-dir", str(root), "--incident", incident["id"]]
+
+    def start():
+        try:
+            run(cmd, 30)
+        except Exception as e:
+            print(f"cannot start the review of {incident['id']}: {brief(e)}", file=sys.stderr, flush=True)
+
+    threading.Thread(target=start, daemon=True).start()
 
 
 class NotConfigured(Exception):
@@ -703,7 +716,7 @@ class Watcher:
         if "opened" in did:
             notify_matt(out)
         if "review" in did:
-            start_review(out)
+            start_review(out, self.store.root)
 
     def save(self):
         state = {**self.d.saved(), "t": self.clock.t, "wall": self.clock.wall, "boot_id": self.boot_id,

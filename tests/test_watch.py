@@ -481,7 +481,7 @@ class Rig:
 def told(monkeypatch):
     calls = []
     monkeypatch.setattr(watch, "notify_matt", lambda rec: calls.append(("notify", rec["id"])))
-    monkeypatch.setattr(watch, "start_review", lambda rec: calls.append(("review", rec["id"])))
+    monkeypatch.setattr(watch, "start_review", lambda rec, root: calls.append(("review", rec["id"])))
     return calls
 
 
@@ -742,6 +742,11 @@ def test_install_twice_and_uninstall(tmp_path, lingering):
         assert got.returncode == 0, got.stderr
     assert (app / "watch.py").read_bytes() == (HERE / "watch.py").read_bytes()
     assert (app / "wait_incident.py").exists()
+    assert (app / "prompt.txt").read_bytes() == (HERE / "prompt.txt").read_bytes()
+    review, timer = unit.with_name("mtg-review.service"), unit.with_name("mtg-review.timer")
+    assert "review.py --claude" in review.read_text()
+    assert "OnCalendar=*-*-* 09:00:00" in timer.read_text()
+    assert log.read_text().count("enable mtg-review.timer") == 2
     assert "/mnt/" not in unit.read_text()
     assert linger.exists()
     assert log.read_text().count("restart mtg-watch.service") == 2
@@ -752,7 +757,7 @@ def test_install_twice_and_uninstall(tmp_path, lingering):
     for _ in range(2):
         assert install("--uninstall").returncode == 0
     assert not app.exists()
-    assert not unit.exists()
+    assert not list(unit.parent.iterdir())
     assert record.exists()
     assert linger.exists() is lingering
     assert install("--nope").returncode == 1
