@@ -103,7 +103,7 @@ class Detector:
         self.s = {"outage": None, "degraded": {}, "reviews": [], "deploys": {}, "stamp": 0}
         self.t, self.wall, self.grace_until = t, wall, grace_until
         self.streaks = {n: [] for n in (*SITE, "api")}  # the (t, wall) of the failures in a row
-        self.marks = []  # (t, time, what) of failed or slow node checks
+        self.marks = {}  # what: the (t, time, why) of its latest failed or slow checks
         self.net_bad_t = None
         self.changed = {}
         if saved:
@@ -139,7 +139,7 @@ class Detector:
             return
         for s in self.streaks.values():
             s.clear()
-        self.marks.clear()
+        self.marks.pop("stall:node", None)
         if self.s["outage"]:
             self.s["outage"]["clean_t"] = None
         if lost >= PAUSE:
@@ -158,7 +158,7 @@ class Detector:
         if not p["net"]["ok"]:
             self.net_bad_t = t
         if not p["api"]["ok"] or p["api"]["ms"] > SLOW_MS:
-            self.mark(t, wall, "api_slow" if p["api"]["ok"] else "api_failed")
+            self.mark(t, wall, "stall:node", "api_slow" if p["api"]["ok"] else "api_failed")
         self._expire(t)
 
         did = []
@@ -246,17 +246,17 @@ class Detector:
             self._change(out)
         return bool(apps)
 
-    def mark(self, t, wall, why, n=1):
-        """A failed or slow check of the node. Two within 2 minutes are a stall."""
+    def mark(self, t, wall, what, why):
+        """A failed or slow check of the node, or a gap of WSL's. Two within 2 minutes are a stall."""
         if t < self.grace_until:
             return
-        new = [(t, iso(wall), why)] * n
-        self.marks = [m for m in self.marks if t - m[0] <= STALL_WITHIN] + new
-        if len(self.marks) >= 2:
-            known = self.s["degraded"].get("stall:node")
+        new = [(t, iso(wall), why)]
+        marks = self.marks[what] = [m for m in self.marks.get(what, []) if t - m[0] <= STALL_WITHIN] + new
+        if len(marks) >= 2:
+            known = self.s["degraded"].get(what)
             if not known or t - known["last_t"] > REOPEN_WITHIN:
-                new = self.marks
-            self.note(t, wall, "stall:node", Counter(m[2] for m in new), start=new[0][1])
+                new = marks
+            self.note(t, wall, what, Counter(m[2] for m in new), start=new[0][1])
 
     def note(self, t, wall, what, why, start=None):
         """Degraded: start or extend the incident of this kind. `why` counts the reasons."""
@@ -682,8 +682,8 @@ class Watcher:
         t, wall = self.clock.t, self.clock.wall
         self.store.line("host", wall, ev="gap", **gap)
         self.d.gap(t, gap["lost_s"])
-        if LATE < gap["lost_s"] < PAUSE and t >= self.d.grace_until:
-            self.d.note(t, wall, "stall:wsl", {"gap": 1})
+        if LATE < gap["lost_s"] < PAUSE:
+            self.d.mark(t, wall, "stall:wsl", "gap")
 
     def round(self, probes, void=False):
         """`void`: WSL itself stalled during this round, so its failures say nothing about the site."""
@@ -725,11 +725,11 @@ class Watcher:
         if name == "node":
             self.store.line("node", wall, ev="node", **result)
             if not result["ok"] or result["ms"] > SLOW_MS:
-                self.d.mark(t, wall, "node_slow" if result["ok"] else "node_failed")
+                self.d.mark(t, wall, "stall:node", "node_slow" if result["ok"] else "node_failed")
         elif name == "ping":
             self.store.line("node", wall, ev="ping", **result)
             if not result["ok"] and (self.d.net_bad_t is None or t - self.d.net_bad_t > 40):
-                self.d.mark(t, wall, "node_ping_lost", result.get("lost", 1))
+                self.d.mark(t, wall, "stall:node", "node_ping_lost")
         elif name == "pods":
             self._pods(t, wall, result)
         elif name == "events":

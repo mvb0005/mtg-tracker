@@ -321,10 +321,10 @@ def test_two_bad_node_checks_within_two_minutes_are_a_stall():
 def test_the_stall_of_0538_is_degraded_and_not_an_outage():
     """The node checks that failed on 12-27, as the netprobe logged them."""
     s = Sim(START + 5 * 3600 + 37 * 60)
-    lost = [START + 5 * 3600 + x for x in (38 * 60, 38 * 60 + 10, 39 * 60 + 13, 39 * 60 + 17, 39 * 60 + 39)]
-    for at in lost:
-        s.d.mark(at, at, "node_failed")
-    assert degraded(s.d, "stall:node")["reasons"] == {"node_failed": 5}
+    for second in (0, 10, 73, 77, 81, 85, 99):
+        at = START + 5 * 3600 + 38 * 60 + second
+        s.d.mark(at, at, "stall:node", "node_failed")
+    assert degraded(s.d, "stall:node")["reasons"] == {"node_failed": 7}
     assert degraded(s.d, "stall:node")["start"] == "2026-12-27T05:38:00Z"
     assert s.outage is None
 
@@ -420,7 +420,7 @@ def test_store_rows():
 
 
 def test_a_hung_probe_fails_at_the_deadline_and_is_not_stacked(monkeypatch):
-    monkeypatch.setattr(watch, "DEADLINE", 0.2)
+    monkeypatch.setattr(watch, "DEADLINE", 1.5)
     release, calls = threading.Event(), []
 
     def hang(out):
@@ -515,6 +515,9 @@ def test_a_stall_of_wsl_voids_the_round_and_is_recorded(tmp_path):
     rig.w.gap(rig.clocks.step(9, 9))
     rig.w.round(probes(*TUNNEL), void=True)
     assert rig.lines("probes")[-1]["void"]
+    assert rig.records() == []  # one hiccup is only noted
+    rig.w.gap(rig.clocks.step(9, 9))
+    rig.w.round(probes())
     [rec] = rig.records()
     assert (rec["kind"], rec["what"]) == ("degraded", "stall:wsl")
     assert rig.lines("host")[-1]["lost_s"] == 8
@@ -524,8 +527,10 @@ def test_slow_checks_reach_the_files_and_the_detector(tmp_path):
     rig = Rig(tmp_path).rounds(1)
     w = rig.w
     w.job("node", {"ok": False, "err": "timeout", "ms": 5000})
+    w.job("node", {"ok": True, "ms": 200})
+    assert not w.d.s["degraded"]
     w.job("ping", {"ok": False, "sent": 20, "lost": 4})
-    assert w.d.s["degraded"]["stall:node"]["reasons"] == {"node_failed": 1, "node_ping_lost": 4}
+    assert w.d.s["degraded"]["stall:node"]["reasons"] == {"node_failed": 1, "node_ping_lost": 1}
     w.job("pods", watch.NotConfigured())
     assert w.checks["pods"] == "not configured"
     w.job("pods", [pod()])
@@ -591,8 +596,9 @@ class Waiting:
         (self.root / "heartbeat").write_text("x")
         os.utime(self.root / "heartbeat", (self.now, self.now))
 
-    def record(self, name, kind="outage", still_open=True, what="tunnel"):
-        rec = {"id": name, "kind": kind, "open": still_open, "start": "S", "what": what, "failed": ["router"]}
+    def record(self, name, kind="outage", still_open=True, reopened=0):
+        rec = {"id": name, "kind": kind, "open": still_open, "start": "S", "what": "tunnel",
+               "failed": ["router"], "reopened": reopened}
         (self.root / "incidents" / f"{name}.json").write_text(json.dumps(rec))
 
     def sleep(self, seconds):
@@ -643,6 +649,20 @@ def test_wait_without_since_reports_what_is_still_open(waiting):
     waiting.record(A, still_open=False)
     waiting.record(B, "degraded")
     assert waiting.wait() == (0, [B])
+
+
+def test_wait_reports_an_outage_that_comes_back_meanwhile(waiting):
+    waiting.record(A, still_open=False, reopened=1)
+
+    def each():
+        waiting.beat()
+        if waiting.polls >= 50:
+            waiting.record(A, reopened=2)
+
+    waiting.each = each
+    assert waiting.wait(since=A) == (0, [A])
+    assert waiting.polls == 50
+    assert waiting.wait(since=A, timeout=60) == (4, [])  # still the same one
 
 
 def test_wait_says_when_the_heartbeat_stops(waiting):

@@ -27,7 +27,9 @@ python3 ~/.local/share/mtg-watch/wait_incident.py [--since INCIDENT_ID] [--timeo
 
 It prints nothing until an incident opens, then one line for each, and exits. Run it in the background, then start it
 again with `--since` and the last id it printed. Exit status: 0 incidents, 2 bad arguments, 3 the watcher isn't running
-(no heartbeat for 90 s), 4 timeout. An outage that comes back within 30 minutes is the same incident and does not wake it.
+(no heartbeat for 90 s), 4 timeout. An outage that comes back within 30 minutes is the same incident: it is reported again
+if that happens during the wait, but not if it happened between two runs, so look at the last record's `open` first. A
+stalled node often wakes it twice: as `stall:node`, then as an outage.
 
 ## Files, in `~/.local/state/mtg-watch/`
 
@@ -47,8 +49,8 @@ A `.jsonl` file rotates at 10 MB and keeps 4 old ones: over two weeks of probes,
 
 - **Outage:** the router or tracker probe fails twice in a row, or the node's apiserver three times. It closes after 5
   clean minutes; a failure within 30 minutes of the last one reopens it. `what` is the layer that failed.
-- **Degraded:** two failed or slow node checks within 2 minutes (`stall:node`), a stall of WSL (`stall:wsl`), a tracker
-  restart, and what the stores show about tables, clicks and the tunnel (`RULES`). Periods within 30 minutes are one.
+- **Degraded:** two failed or slow node checks within 2 minutes (`stall:node`; a run of pings that lost any is one), two
+  stalls of WSL itself within 2 minutes (`stall:wsl`), a tracker restart, and what the stores show about tables, clicks and the tunnel (`RULES`). Periods within 30 minutes are one.
 - Nothing opens in the first 10 minutes after WSL starts, or in the first 2 after a pause of a minute or more.
 - A rollout in the 2 minutes before an outage marks it `deploy`, and it gets no review.
 
