@@ -73,6 +73,10 @@ def pct(part, whole):
     return round(100 * part / whole, 1) if whole else None
 
 
+def many(n, thing):
+    return f"{n} {thing}" + ("" if n == 1 else "s")
+
+
 def quantile(values, q):
     values = sorted(values)
     return values[min(len(values) - 1, int(q * len(values)))] if values else None
@@ -349,16 +353,16 @@ def tunnel_file(c):
     if dark:
         c.find(
             2,
-            f"the tunnel had no connection for {sum(dark):.0f} s in {len(dark)} windows of 20 s or more, "
-            "so nobody could reach the site",
+            f"the tunnel had no connection for {sum(dark):.0f} s in {many(len(dark), 'window')} of 20 s or "
+            "more, so nobody could reach the site",
             "tunnel.json",
         )
     if losses:
         longest = max((b - a for a, b in zero), default=0)
         c.find(
             1,
-            f"the tunnel lost {len(losses)} connections in {len(drops)} drops; none was left for "
-            f"{seconds:.0f} s in all, {longest:.0f} s at the longest",
+            f"the tunnel lost {many(len(losses), 'connection')} in {many(len(drops), 'drop')}; none was left "
+            f"for {seconds:.0f} s in all, {longest:.0f} s at the longest",
             "tunnel.json",
         )
     return {
@@ -470,12 +474,12 @@ def probes_file(c):
     if down:
         c.find(
             2,
-            f"players could not reach the site for about {seconds:.0f} s in {len(down)} periods",
+            f"players could not reach the site for about {seconds:.0f} s in {many(len(down), 'period')}",
             "probes.json",
         )
     api = [x for x in failures(good, lambda r: not r["api"]["ok"]) if x["rounds"] >= 2]
     if api:
-        c.find(1, f"the node's apiserver did not answer in {len(api)} periods", "probes.json")
+        c.find(1, f"the node's apiserver did not answer in {many(len(api), 'period')}", "probes.json")
 
     def told(x):
         why = Counter(
@@ -522,6 +526,7 @@ def node_file(c):
     checks = [r for r in recs if r["ev"] == "node"]
     good = [r for r in checks if r["ok"]]
     pings = [r for r in recs if r["ev"] == "ping" and "sent" in r]
+    unfinished = [r for r in recs if r["ev"] == "ping" and "sent" not in r]
     host = c.host = [r for r in records(c.root, "host", c.start, c.end) if r["ev"] in ("gap", "start")]
     c.cover(
         "node checks",
@@ -580,7 +585,7 @@ def node_file(c):
                 "over_2_s": len(slow),
                 "p95_ms": quantile([r["ms"] for r in good], 0.95),
             },
-            "pings_from_the_node": {"sent": sent, "lost": lost},
+            "pings_from_the_node": {"sent": sent, "lost": lost, "runs_that_never_finished": len(unfinished)},
             "stalled_seconds": stall,
             "oom_kills": kills,
             "times_at_the_memory_cap": rise(good, "max"),
@@ -598,7 +603,10 @@ def node_file(c):
             "bad_checks": [
                 {"at": r["at"], "ms": r["ms"], "error": r.get("err", "slow")} for r in [*bad, *slow]
             ],
-            "lost_pings": [{"at": r["at"], "lost": r["lost"], "of": r["sent"]} for r in pings if r["lost"]],
+            "lost_pings": [
+                *({"at": r["at"], "error": r["err"]} for r in unfinished),
+                *({"at": r["at"], "lost": r["lost"], "of": r["sent"]} for r in pings if r["lost"]),
+            ],
         }
     )
     return out
@@ -771,7 +779,7 @@ def incidents_file(c):
         deploy = f", during a deploy of {', '.join(r['deploy'])}" if r.get("deploy") else ""
         c.find(2, f"outage from {r['start']} to {r['end']} ({r['what']}{deploy})", "incidents.json")
     for what, n in Counter(r["what"] for r in out if r["kind"] == "degraded").items():
-        c.find(1, f"degraded: {what}" + (f" ({n} periods)" if n > 1 else ""), "incidents.json")
+        c.find(1, f"the watcher recorded {what}" + (f" ({n} periods)" if n > 1 else ""), "incidents.json")
     return {
         "about": "What the watcher recorded. `what` is the layer that failed, judged from the other "
                  "probes of the same "
@@ -1219,7 +1227,7 @@ def minutes_lines(c, every):
     for r in c.node:
         m = at(r["t"])
         if r["ev"] == "ping":
-            m["pings_lost"] += r.get("lost", 0)
+            m["pings_lost"] += r.get("lost", 20)  # a run that never finished lost them all
         elif r["ok"]:
             m["node_ms"] = max(m["node_ms"], r["ms"])
             m["node_slow"] += r["ms"] > 2000

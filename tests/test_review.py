@@ -355,6 +355,18 @@ def test_a_restart_and_an_oom_kill_count_from_the_period_on(tmp_path):
     assert (c.numbers["pod_restarts"], c.numbers["pods_oom_killed"]) == (1, 1)
 
 
+def test_a_ping_run_that_never_finished_is_told(tmp_path):
+    """As on 2026-12-27 07:17, when docker exec hung."""
+    good = {"at": "2026-12-27T06:59:00Z", "ev": "ping", "ok": True, "sent": 20, "lost": 0}
+    hung = {"at": "2026-12-27T07:00:00Z", "ev": "ping", "ok": False, "err": "timeout"}
+    lines = [json.loads(x) for x in (FIXTURES / "state/node.jsonl").read_text().splitlines()[:1]]
+    (tmp_path / "node.jsonl").write_text(
+        "".join(json.dumps(x, separators=(",", ":")) + "\n" for x in [*lines, good, hung]))
+    node = bundle(tmp_path / "b", Recorded("live.json", *LIVE), root=tmp_path)[2]["node.json"]
+    assert node["pings_from_the_node"]["runs_that_never_finished"] == 1
+    assert node["lost_pings"] == [{"at": "2026-12-27T07:00:00Z", "error": "timeout"}]
+
+
 def test_counters_that_start_again():
     recs = [{"n": 5}, {"n": 7}, {}, {"n": 1}, {"n": 4}]
     assert review.rise(recs, "n") == 2 + 1 + 3
