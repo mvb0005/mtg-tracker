@@ -126,11 +126,13 @@ def _server_wants_act_for(client: httpx.Client, cfg: Config) -> bool:
         if "X-Act-For" not in headers_for(cfg):
             _act_for = False
         else:
+            resp = client.get(PREFIX + "/me", headers=probe)
+            if resp.status_code == 429 or resp.status_code >= 500:
+                _parse(resp)  # raises: the site is down, which says nothing about who it sees
             try:
-                resp = client.get(PREFIX + "/me", headers=probe)
                 is_json = resp.headers.get("content-type", "").startswith("application/json")
                 body = resp.json() if is_json else {}
-            except (httpx.HTTPError, ValueError):
+            except ValueError:
                 body = {}
             code = (body.get("error") or {}).get("code") if isinstance(body, dict) else None
             actor = (body.get("actor") or {}) if isinstance(body, dict) else {}
@@ -176,6 +178,8 @@ def _setup() -> tuple[httpx.Client, Config]:
     if not _config.base_url:
         raise ApiError(0, "config", "no site set: save the token file from your profile page as"
                        f" {SKILL_DIR / '.env'} (or set MTG_BASE_URL and the rest in the environment)")
+    if not _config.base_url.startswith(("https://", "http://")):
+        raise ApiError(0, "config", "MTG_BASE_URL must start with https:// (or http://)")
     if _client is None:
         _client = httpx.Client(base_url=_config.base_url, follow_redirects=False, timeout=90)
     return _client, _config

@@ -556,6 +556,15 @@ def render(r: dict) -> str:
 
 # --- the list -----------------------------------------------------------------
 
+def game_line(g: dict) -> str:
+    """One game of `GET /api/v1/games`."""
+    end = {True: "won", False: f"lost to {g['winner']}", None: g["status"]}[g["won"]]
+    turns = f", {g['table_turns']} table turns" if g["table_turns"] else ""
+    against = ", ".join(o["name"] for o in g["opponents"])
+    replay = "" if g["replay"] else "  (no replay)"
+    return f"{g['id']}  {g['started_at'][:10]}  {g['deck']['name']} vs {against}: {end}{turns}{replay}"
+
+
 def list_games(deck_id: int | None, limit: int, as_json: bool) -> None:
     body = _api.get("/games", limit=limit, **({"deck_id": deck_id} if deck_id is not None else {}))
     if as_json:
@@ -564,11 +573,7 @@ def list_games(deck_id: int | None, limit: int, as_json: bool) -> None:
     if not body["games"]:
         print("no games")
     for g in body["games"]:
-        end = {True: "won", False: f"lost to {g['winner']}", None: g["status"]}[g["won"]]
-        turns = f", {g['table_turns']} table turns" if g["table_turns"] else ""
-        against = ", ".join(o["name"] for o in g["opponents"])
-        replay = "" if g["replay"] else "  (no replay)"
-        print(f"{g['id']}  {g['started_at'][:10]}  {g['deck']['name']} vs {against}: {end}{turns}{replay}")
+        print(game_line(g))
 
 
 def main(argv: list[str]) -> None:

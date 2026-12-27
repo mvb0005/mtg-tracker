@@ -19,6 +19,7 @@ import efficiency  # noqa: E402
 import replay  # noqa: E402
 import search  # noqa: E402
 import suggest  # noqa: E402
+import wait_game  # noqa: E402
 import who_owns  # noqa: E402
 
 from tests.test_api import (  # noqa: E402
@@ -296,6 +297,32 @@ def test_x_act_for_only_when_the_server_sees_a_system_user(me_answer, sends_act_
     assert seen == [sends_act_for, sends_act_for]
 
 
+@pytest.mark.parametrize("blip", [httpx.ConnectError("down"), httpx.Response(502, text="<html>"),
+                                  httpx.Response(503, json={"error": {"code": "busy", "message": "x"}})])
+def test_a_site_that_is_down_is_not_an_answer_to_who_it_sees(blip):
+    """The first /me failing must not settle X-Act-For: the next call asks again, and a person's agent
+    acts for its person, not for MTG_ACT_FOR."""
+    answers, acted_for = [blip], []
+
+    def handler(request):
+        if answers:
+            answer = answers.pop()
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        if request.url.path.endswith("/me"):
+            return httpx.Response(200, json={"actor": {"kind": "system", "agent_of": 7}})
+        acted_for.append(request.headers.get("X-Act-For"))
+        return httpx.Response(200, json={"decks": []})
+    _api.set_client(_client_answering(handler), _api.Config("https://h.example", "id", SECRET, "1", ""))
+    with pytest.raises(_api.ApiError) as exc:
+        _api.get("/decks")
+    assert exc.value.code == "network" or exc.value.status >= 500
+    assert acted_for == []
+    _api.get("/decks")
+    assert acted_for == ["7"]
+
+
 # --- prices: the daily bulk file first, then a paced search -----------------------------------
 
 def test_prices_come_from_the_bulk_index_full_names_first(monkeypatch, cache_dir):
@@ -451,7 +478,7 @@ def test_every_script_has_help_and_never_calls_out_for_it(monkeypatch, capsys):
     install_transport(monkeypatch, httpx.MockTransport(no_network))
     who_owns.main(["--help"])
     assert "Who owns each card" in capsys.readouterr().out
-    for module in (decks, cards, search, apply_list, suggest, replay, efficiency):
+    for module in (decks, cards, search, apply_list, suggest, replay, efficiency, wait_game):
         with pytest.raises(SystemExit) as exc:
             module.main(["--help"])
         assert exc.value.code == 0

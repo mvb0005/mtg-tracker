@@ -232,6 +232,19 @@ python3 scripts/replay.py GAME_ID            # one game: turns, commander, damag
 - Write what a game showed in the deck notes in a line or two, with the game's id.
 - From a script, `GET /api/v1/games[?deck_id=]` is the list and `GET /api/v1/games/<id>/replay` the replay (`_api.download`).
 
+### When the user wants to hear about finished games
+
+Only when they ask for it ("tell me when my game ends", "review my games as I play"), run this **as a background command**. It waits without output, so it costs nothing until it exits, and its exit is the news:
+
+```
+python3 scripts/wait_game.py --deck DECK_ID    # or without --deck: any of their games
+```
+
+- **Exit 0:** one line per finished game. Review each one with `replay.py GAME_ID`, add what it showed to the deck notes, tell the user, and start it again with `--since` and the last id it printed, so a game that ended meanwhile isn't missed.
+- **A game marked `ended` or `abandoned`** has no result: say so, and don't count it. `(no replay)` means there is nothing to review.
+- **Any other exit** has one line saying why. 5 means no game ended in time (`--timeout HOURS`, 12 by default): start it again with the `--since` it names if the user still wants it. After 3 (the site refused the token, deck or game id) or 4 (the site is down), tell the user instead of starting it again.
+- Never poll the site yourself, and never run two at once.
+
 ### Reading how a deck has played
 
 When you tune a deck that has several finished games, count over all of them:
