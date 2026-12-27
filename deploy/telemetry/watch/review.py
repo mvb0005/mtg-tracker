@@ -1299,8 +1299,8 @@ minutes.csv     probes, node and tunnel by minute{minutes}
 logs.txt        error and warning lines, counted
 {raw}
 What normal looks like. Measured 2026-12-27 on the quiet site; there are no numbers from a week yet, and none from a real game:
-- probes: router and tracker about 110 ms (p95 160 to 175), net and udp about 11 ms, the apiserver about 5 ms, no failures.
-- the node: a check takes 0.1 to 0.25 s; memory near its 16 GB cap, two thirds of it file cache; no lost pings.
+- probes: router and tracker about 110 ms (p95 130 to 175), net and udp about 11 ms, the apiserver about 5 ms, no failures.
+- the node: a check takes about 0.1 s (p95 0.35); memory near its 16 GB cap, two thirds of it file cache; no lost pings.
 - the tunnel: 4 connections. Drops are NOT normal but are known: 212 losses in the 4 days to 12-27, cause unknown.
 - cloudflared logs 5 to 7 error lines for each lost connection. That is one fault, not many.
 - a waiting table: 540 to 790 MB of 2,304, no throttling after its start, 280 to 460 ms of GC while it starts, 143 ms at the longest.
