@@ -10,7 +10,8 @@ one from its replay.
 The report counts YOUR turns (the site's turn number counts everyone's) and
 says what you played on each, when your commander left the battlefield, the
 damage you dealt, and which cards sat in your hand. Plays taken back with undo
-are left out, and so is a hand you mulliganed.
+are left out, and so is a hand you mulliganed. For a whole deck over all its
+games, see efficiency.py.
 
 It is read from the game's log and the boards the replay recorded. Life lost
 without damage (a drain) is not in the damage numbers: compare life totals.
@@ -76,10 +77,20 @@ def _id_of(entity: str) -> int | None:
     return int(match[2]) if match and match[2].isdigit() else None
 
 
+def mana_value(cost: str, x: int = 0) -> int:
+    """A mana cost's value: "{2}{W/U}{B}" is 4, an X is `x`. Of a split card, its first half."""
+    total = 0
+    for symbol in re.findall(r"\{([^}]+)\}", cost.split(" // ")[0]):
+        number = re.match(r"\d+", symbol)  # {2/W} counts as 2
+        total += int(number[0]) if number else x if symbol in ("X", "Y", "Z") else 1
+    return total
+
+
 def track(lines: list[dict]) -> dict:
     """Play the replay through: the log without what was taken back, and a
     step per board that still stands: `n` (the log's length by then), my
-    hand, where my commanders were, and whether I was out."""
+    hand, the lands in play I control, my own cards in play or on the stack,
+    where my commanders were, and whether I was out."""
     log: list[dict] = []
     steps: list[dict] = []
     players: dict[int, dict] = {}
@@ -88,6 +99,10 @@ def track(lines: list[dict]) -> dict:
     faces: dict[int, set[str]] = {}  # what it may have been cast as; not what it copies on the battlefield
     zones: dict[int, str] = {}
     control: dict[int, int] = {}
+    owner: dict[int, int] = {}
+    costs: dict[int, str | None] = {}  # as first seen; None for a land
+    lands: set[int] = set()  # what is a land just now
+    tokens: set[int] = set()
     commanders: set[int] = set()
     me, rewinds = None, 0
     for line in lines[1:]:
@@ -105,9 +120,14 @@ def track(lines: list[dict]) -> dict:
             players[p["id"]] = p  # someone who is out may drop from the list: keep their last
         for c in m.get("cards") or []:
             zones[c["id"]] = c.get("zone")
-            control[c["id"]] = c.get("controllerId")
+            control[c["id"]], owner[c["id"]] = c.get("controllerId"), c.get("ownerId")
+            is_land = "Land" in (c.get("typeLine") or "").split(" // ")[0]
+            (lands.add if is_land else lands.discard)(c["id"])
+            if c.get("token"):
+                tokens.add(c["id"])
             if c.get("name") and not c.get("hidden"):
                 names.setdefault(c["id"], c["name"])
+                costs.setdefault(c["id"], None if is_land else c.get("manaCost") or "")
                 if c.get("text"):
                     texts.setdefault(c["name"], c["text"])
                 if c.get("zone") != "battlefield":
@@ -136,13 +156,16 @@ def track(lines: list[dict]) -> dict:
         was = steps[-1]["hand"] if steps else []
         steps.append({
             "n": len(log), "hand": hand, "out": bool(mine.get("hasLost")),
+            "lands": sum(zones.get(c) == "battlefield" and control.get(c) == me for c in lands),
+            "in_play": {c for c, zone in zones.items()
+                        if zone in ("battlefield", "stack") and owner.get(c) == me and c not in tokens},
             "left": {c: zones.get(c) for c in was if c not in hand},
             "commanders": {c: (zones.get(c), control.get(c)) for c in commanders},
         })
     if me is None or me not in players:
         raise SystemExit("replay: this replay isn't from a seat at the table; pass --seat")
     return {"log": log, "steps": steps, "players": players, "names": names, "faces": faces,
-            "texts": texts, "me": me,
+            "texts": texts, "me": me, "costs": costs,
             "commanders": sorted(commanders), "rewinds": rewinds}
 
 
@@ -359,9 +382,15 @@ def _cancelled(t: dict, turns: Turns, played: list[tuple[int, str, str]], stay: 
     return not any(entry["type"] in ("TURN", "PHASE", "STACK_RESOLVE") for entry in away)
 
 
+def _board_at(steps: list[dict], end: int) -> dict:
+    """The last board before a turn's end."""
+    return next((s for s in reversed(steps) if s["n"] <= end), steps[0])
+
+
 def hand_time(t: dict, turns: Turns, played: list[tuple[int, str, str]]) -> tuple[list[str], list[dict]]:
     """The hand I kept, and every stay of a card in my hand: when it came,
-    how many of my turns ended with it still there, and how it left."""
+    how many of my turns ended with it still there (and with the lands in play
+    to pay its mana value, colors aside and an X as 1), and how it left."""
     steps = t["steps"]
     first = _kept_at(t, turns)
     stays: list[dict] = []
@@ -382,16 +411,25 @@ def hand_time(t: dict, turns: Turns, played: list[tuple[int, str, str]]) -> tupl
                 continue
             latest[card] = {"id": card, "since": step["n"], "opening": k == first, "gone": None, "zone": None}
             stays.append(latest[card])
+    ends = [(end, turns.at(end - 1)["your_turn"], _board_at(steps, end)["lands"]) for end in turns.own_ends]
     out = []
     for s in stays:
         until = float("inf") if s["gone"] is None else steps[s["gone"]]["n"]
+        cost = t["costs"].get(s["id"])
+        least = None if cost is None else mana_value(cost, x=1)  # an X of 0 rarely does anything
+        waited = [(turn, lands) for end, turn, lands in ends if s["since"] <= end < until]
+        playable = [turn for turn, lands in waited if least is not None and lands >= least]
         came = {"table_turn": 0, "your_turn": 0} if s["opening"] else turns.at(max(s["since"] - 1, 0))
         left = None
         if s["gone"] is not None:
             left = _how_it_left(t, turns, played, s, float("inf")) or "left your hand"
         out.append({"card": t["names"].get(s["id"], "a hidden card"), "opening_hand": s["opening"],
                     "drawn_table_turn": came["table_turn"], "drawn_your_turn": came["your_turn"],
-                    "your_turns_waited": sum(s["since"] <= end < until for end in turns.own_ends),
+                    "your_turns_waited": len(waited), "land": cost is None,
+                    "mana_value": None if cost is None else mana_value(cost), "lands_needed": least,
+                    "your_turns_playable": len(playable),
+                    "playable_since_your_turn": min(playable, default=None),
+                    "left_your_turn": None if s["gone"] is None else turns.at(max(until - 1, 0))["your_turn"],
                     "left": left})
     return [t["names"].get(c, "a hidden card") for c in steps[first]["hand"]], out
 
@@ -448,6 +486,10 @@ def report(lines: list[dict]) -> dict:
         "life": [{"name": p["name"], "deck": seats.get(p["name"]), "you": i == me, "life": p["life"],
                   "out": bool(p.get("hasLost"))} for i, p in players.items()],
         "hand": stays,
+        "lands_in_hand": [sum(t["costs"].get(c, "") is None for c in _board_at(t["steps"], end)["hand"])
+                          for end in turns.own_ends],  # at the end of each of your turns
+        "cards_in_play": sorted({t["names"][c] for c in set().union(*(s["in_play"] for s in t["steps"]))
+                                 if c in t["names"]}),
     }
 
 

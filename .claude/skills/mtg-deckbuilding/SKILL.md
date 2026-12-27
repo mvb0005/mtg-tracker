@@ -232,6 +232,29 @@ python3 scripts/replay.py GAME_ID            # one game: turns, commander, damag
 - Write what a game showed in the deck notes in a line or two, with the game's id.
 - From a script, `GET /api/v1/games[?deck_id=]` is the list and `GET /api/v1/games/<id>/replay` the replay (`_api.download`).
 
+### Reading how a deck has played
+
+When you tune a deck that has several finished games, count over all of them:
+
+```
+python3 scripts/efficiency.py DECK_ID                # commander, mana, slots, what to look at first
+python3 scripts/efficiency.py DECK_ID --slot ramp    # every card of one slot
+python3 scripts/efficiency.py DECK_ID --card "Name"  # everything counted for one card
+```
+
+- **Read the commander, mana and slot lines first, single cards last.** A singleton turns up in about one game in five, so after 20 games most cards have been seen four or five times. That is an anecdote to check in a replay, not a rate. Tag the deck first (`tags.py`) if it has no tags: the slots come from them.
+- **Quote counts:** "stuck in 5 of 7 sightings, the rest of the slot 6 of 44", never "a 71% dead card". "Stuck" is three or more of the user's own turns ending with the card in hand and enough lands for it, whatever their colors.
+- **A flag means "open the replays".** It takes 8 sightings and a rate clearly worse than the rest of the slot, and with 60 cards one or two still show up by luck. No flag is the normal answer.
+- **Good reasons to look at a cut:** a card often stuck next to its slot, when the replays show why; a slot that arrives too late; mana trouble across the whole deck.
+- **Never conclude from this:**
+  - that a card is bad because it was never drawn or has few sightings
+  - that a card wins or loses games: the win rates are shown with their counts, and at this size the gaps are mostly luck
+  - that a wipe, a counterspell or an X spell held in hand is dead
+  - that a card with no recorded impact does nothing: static effects, cards drawn and life drained aren't recorded, and null means "not recorded", not zero
+  - that results against bots carry over to people: the two are separate reports, never added together
+- **Before proposing a cut,** open one or two of the games with `replay.py`, read the card's text, and check the deck notes: a card the user wants kept stays. The deck's plan and the card's text outrank these numbers.
+- **Propose cuts from this only on the deck's Suggestions page** (`suggest.py`, step 5), with the counts in `replaces_reason`. Never apply one because of these numbers without the user accepting it there.
+
 ## 8. Before calling a list done
 
 Habits that help, not rules. The user's notes come first.
@@ -259,5 +282,6 @@ Habits that help, not rules. The user's notes come first.
 - `scripts/suggest.py DECK_ID FILE.json [--dry-run] [--no-prices] | DECK_ID --list`: post a themed batch of suggestions (prices looked up), or list them with their state and votes.
 - `scripts/apply_list.py DECK_ID (--target LIST | --pairs JSON) [--plan] [--note TEXT]`: diff, dry run (printed), then apply as one version with `expect_version`, and verify.
 - `scripts/replay.py [--deck DECK_ID] [--limit N] | GAME_ID [--seat N] | --file REPLAY.jsonl.gz [--json]`: the user's games on the site, or a report on one from its replay: their own turns and what they played on each, when the commander left, damage dealt, and how long cards sat in hand. Undone plays are left out. Read-only.
+- `scripts/efficiency.py DECK_ID [--slot TAG | --card NAME] [--since-version N] [--no-replays] [--json]`: how the deck's cards played over its finished games: seen, cast, stuck in hand, damage and kills, next to the rest of their slot, with counts and a few flags. Only the user's own decks. The first run downloads the games' replays and keeps what it needs from them. Read-only.
 - `scripts/update.py [--apply] [--overwrite] [--dir PATH] [--json]`: compare this copy of the skill with the site's (`GET /api/v1/skill`) and, with `--apply`, merge the site's version in with git, keeping local edits. Exit status 3 means conflicts for the person. Nothing is uploaded.
 - `scripts/_api.py`: the small API client the scripts share (`get`/`post`/`put`/`delete`; raises `ApiError`, or `ConfirmRequired` carrying the preview and token). Import it for any other API call, with `scripts/` on `sys.path`.

@@ -24,7 +24,7 @@ NAME = "mtg-deckbuilding"
 FILENAME = f"{NAME}-skill.zip"
 
 # The tracker modules the scripts import, as paths inside the package.
-VENDORED = ("scryfall.py", "money.py", "importers/decklist_text.py")
+VENDORED = ("scryfall.py", "money.py", "efficiency.py", "importers/decklist_text.py")
 _STAMP = (2026, 1, 1, 0, 0, 0)  # fixed timestamps: the same files make the same zip
 
 

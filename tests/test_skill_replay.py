@@ -324,6 +324,14 @@ def test_how_long_cards_sat_in_hand():
     assert hand["Test Dragon", False]["left"] == "played"
 
 
+@pytest.mark.parametrize(("cost", "value", "with_x"), [
+    ("{2}{W/U}{B}", 4, 4), ("{X}{X}{R}", 1, 3), ("{0}", 0, 0), ("{10}{G/P}", 11, 11), ("{2/W}{S}{C}", 4, 4),
+    ("{1}{R} // {4}{U}", 2, 2), ("", 0, 0),
+])
+def test_mana_values(cost, value, with_x):
+    assert (replay.mana_value(cost), replay.mana_value(cost, x=1)) == (value, with_x)
+
+
 def test_a_card_shuffled_away_and_drawn_again_was_not_in_hand_meanwhile():
     """A library isn't in the replay: the card just drops out, as it does while a spell is being paid for."""
     t = Table()
