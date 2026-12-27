@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import logging
 import shutil
 import subprocess
 from pathlib import Path
@@ -62,9 +61,9 @@ def test_a_minute_is_one_exact_line_per_route(app, browser, lines, monkeypatch):
         assert browser.get(path).status_code == 200
     app.state.telemetry.flush()
     assert lines() == [
-        '{"msg":"tr.min","ev":"tr.min","route":"/api/v1/decks/{deck_id}","n":1,"n5xx":0,"p50_ms":4,"p95_ms":4,"max_ms":4}',
-        '{"msg":"tr.min","ev":"tr.min","route":"/decks/{deck_id}","n":2,"n5xx":0,"p50_ms":4,"p95_ms":4,"max_ms":4}',
-        '{"msg":"tr.min","ev":"tr.min","route":"/static/*","n":1,"n5xx":0,"p50_ms":4,"p95_ms":4,"max_ms":4}',
+        '{"msg":"tr.min","ev":"tr.min","route":"/api/v1/decks/{deck_id}","n":1,"n5xx":0,"slow":0,"p50_ms":4,"p95_ms":4,"max_ms":4}',
+        '{"msg":"tr.min","ev":"tr.min","route":"/decks/{deck_id}","n":2,"n5xx":0,"slow":0,"p50_ms":4,"p95_ms":4,"max_ms":4}',
+        '{"msg":"tr.min","ev":"tr.min","route":"/static/*","n":1,"n5xx":0,"slow":0,"p50_ms":4,"p95_ms":4,"max_ms":4}',
         '{"msg":"tr.min","ev":"tr.min","loop_lag_max_ms":0,"rss_mb":118,"fe_dropped":0}',
     ]
 
@@ -132,6 +131,46 @@ def test_only_slow_requests_print_a_line_of_their_own(app, browser, lines, monke
     _steady(monkeypatch, 1.25)
     browser.get("/decks/1")
     assert lines() == ['{"msg":"tr.slow","ev":"tr.slow","route":"/decks/{deck_id}","ms":1250,"status":200}']
+
+
+def test_a_flood_of_slow_requests_prints_a_few_lines_and_counts_the_rest(app, browser, lines, monkeypatch):
+    _steady(monkeypatch, 1.25)
+    for _ in range(9):
+        browser.get("/decks/1")
+    browser.get("/cards")  # another route has its own allowance
+    slow = [json.loads(line)["route"] for line in lines()]
+    assert slow == ["/decks/{deck_id}"] * telemetry.MAX_SLOW_LINES + ["/cards"]
+    minute = _minute(app, lines)
+    assert (minute["/decks/{deck_id}"]["n"], minute["/decks/{deck_id}"]["slow"]) == (9, 9)
+    assert minute["/cards"]["slow"] == 1
+    browser.get("/decks/1")
+    assert len(lines()) == 1  # a new minute
+
+
+@pytest.mark.parametrize("step", [0.004, 1.25])
+def test_every_500_prints_however_many_there_are(app, browser, lines, monkeypatch, step):
+    @app.get("/boom")
+    def boom():
+        raise RuntimeError("boom")
+
+    _steady(monkeypatch, step)
+    for _ in range(12):
+        browser.get("/boom")
+    assert [json.loads(line)["status"] for line in lines()] == [500] * 12
+    assert _minute(app, lines)["/boom"]["n5xx"] == 12
+
+
+def test_requests_that_reach_no_route_are_counted(db_path, cache_dir, lines):
+    config = AuthConfig(mode="cloudflare", team_domain="t.example", audience="aud")
+    app = create_app(db_path, auth=config)
+    stranger = TestClient(app, client=("10.0.0.9", 1))
+    owner = TestClient(app, client=("127.0.0.1", 1))
+    assert stranger.get("/decks/1").status_code == 401
+    assert owner.get("/nowhere").status_code == 404
+    assert owner.post("/telemetry", headers={"Origin": "https://evil.example"}).status_code == 403
+    minute = _minute(app, lines)
+    assert set(minute) == {"(none)", None}
+    assert (minute["(none)"]["n"], minute["(none)"]["n5xx"]) == (3, 0)
 
 
 def test_percentiles_come_from_buckets_and_never_pass_the_slowest():
@@ -303,21 +342,21 @@ def test_the_script(tmp_path):
     assert run.returncode == 0, run.stdout + run.stderr
 
 
-# --- uvicorn's access log ---
+# --- mtg serve ---
 
-def test_the_access_log_has_no_probes_and_no_query_strings(capsys):
-    from uvicorn.config import Config
+@pytest.mark.parametrize("args", [[], ["--reload"]])
+def test_serve_turns_off_the_access_log(db_path, monkeypatch, args):
+    """Its lines hold raw paths and query strings."""
+    import uvicorn
+    from typer.testing import CliRunner
 
-    access = logging.getLogger("uvicorn.access")
-    saved = access.handlers[:], access.level, access.propagate
-    try:
-        Config("x:y", log_config=telemetry.log_config())
-        for path in ("/healthz", "/healthz?x=1", "/decks/1?confirm=hushhush", "/healthzz"):
-            access.info('%s - "%s %s HTTP/%s" %d', "10.0.0.9:1", "GET", path, "1.1", 200)
-        out = capsys.readouterr().out
-    finally:
-        access.handlers[:], access.level, access.propagate = saved
-    assert out.count("\n") == 2
-    assert '"GET /decks/1 HTTP/1.1"' in out
-    assert '"GET /healthzz HTTP/1.1"' in out
-    assert "hush" not in out
+    from mtgtracker import cli
+    from mtgtracker.play import tables
+
+    runs = []
+    monkeypatch.setenv("MTGTRACKER_DB", "")  # --reload sets it: put it back afterwards
+    monkeypatch.setattr(uvicorn, "run", lambda *_args, **kwargs: runs.append(kwargs))
+    monkeypatch.setattr(tables, "start_sweeper", lambda *_args: None)
+    result = CliRunner().invoke(cli.app, ["serve", "--db", str(db_path), *args])
+    assert result.exit_code == 0, result.output
+    assert [(run["access_log"], run["proxy_headers"]) for run in runs] == [(False, False)]

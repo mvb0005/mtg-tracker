@@ -1,7 +1,7 @@
 """Telemetry: one JSON line per event on stdout, where the cluster's log collector picks it up. Nothing is
 stored here, and nothing in this module opens the database.
 
-- `tr.slow`: a request that took over a second, or any 5xx.
+- `tr.slow`: a request that took over a second (the first few per route a minute), or any 5xx (every one).
 - `tr.min`: once a minute, one line per route used, plus one line without a route for the process itself.
 - `fe.page`, `fe.err`: what static/telemetry.js posts to /telemetry about a page.
 
@@ -14,9 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import copy
 import json
-import logging
 import math
 import os
 import re
@@ -33,6 +31,7 @@ MOUNTS = ("/discord/static/", "/static/")
 NO_ROUTE = "(none)"  # no route matched, or the request was refused before one was looked for
 
 SLOW_MS = 1000
+MAX_SLOW_LINES = 5  # per route a minute: the lobby's polls are all slow while the game server is down
 MINUTE = 60.0
 LAG_EVERY = 0.5
 
@@ -69,16 +68,17 @@ class Timings:
     """One route's requests in the current minute, as counts in buckets about 19% wide, so memory doesn't
     grow with traffic. The percentiles are a bucket's upper edge."""
 
-    __slots__ = ("buckets", "max_ms", "n", "n5xx")
+    __slots__ = ("buckets", "max_ms", "n", "n5xx", "slow")
 
     def __init__(self):
-        self.n = self.n5xx = 0
+        self.n = self.n5xx = self.slow = 0
         self.max_ms = 0.0
         self.buckets: Counter[int] = Counter()
 
     def add(self, ms: float, status: int) -> None:
         self.n += 1
         self.n5xx += status >= 500
+        self.slow += ms > SLOW_MS
         self.max_ms = max(self.max_ms, ms)
         self.buckets[math.ceil(4 * math.log2(ms)) if ms > 1 else 0] += 1
 
@@ -111,8 +111,9 @@ class Telemetry:
         self.pages: frozenset[str] = frozenset()  # the page templates a browser may name
 
     def request(self, route: str, ms: float, status: int) -> None:
-        self.routes.setdefault(route, Timings()).add(ms, status)
-        if ms > SLOW_MS or status >= 500:
+        t = self.routes.setdefault(route, Timings())
+        t.add(ms, status)
+        if status >= 500 or (ms > SLOW_MS and t.slow <= MAX_SLOW_LINES):
             emit("tr.slow", route=route, ms=round(ms), status=status)
 
     def allow(self, client: str) -> bool:
@@ -127,7 +128,7 @@ class Telemetry:
     def flush(self) -> None:
         """Print the minute and start the next one."""
         for route, t in sorted(self.routes.items()):
-            emit("tr.min", route=route, n=t.n, n5xx=t.n5xx, p50_ms=t.percentile(0.5),
+            emit("tr.min", route=route, n=t.n, n5xx=t.n5xx, slow=t.slow, p50_ms=t.percentile(0.5),
                  p95_ms=t.percentile(0.95), max_ms=round(t.max_ms))
         rss = rss_mb()
         emit("tr.min", loop_lag_max_ms=round(self.lag_ms), **({} if rss is None else {"rss_mb": rss}),
@@ -269,30 +270,3 @@ async def lifespan(app: FastAPI):
         with contextlib.suppress(asyncio.CancelledError):
             await task
         app.state.telemetry.flush()
-
-
-# --- uvicorn's access log ---
-
-class AccessFilter(logging.Filter):
-    """The kubelet's probes aren't logged, and no line keeps its query string (confirm tokens, sign-in
-    codes)."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.args, tuple) and len(record.args) == 5:
-            client, method, path, version, status = record.args
-            path = str(path).partition("?")[0]
-            if path == "/healthz":
-                return False
-            record.args = (client, method, path, version, status)
-        return True
-
-
-def log_config() -> dict:
-    """uvicorn's own logging, with AccessFilter. A config rather than addFilter, so the process that
-    `--reload` starts gets it too."""
-    from uvicorn.config import LOGGING_CONFIG
-
-    config = copy.deepcopy(LOGGING_CONFIG)
-    config["filters"] = {"access": {"()": f"{__name__}.AccessFilter"}}
-    config["handlers"]["access"]["filters"] = ["access"]
-    return config

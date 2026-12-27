@@ -470,12 +470,12 @@ def serve(
     """Serve the web UI."""
     import uvicorn
 
-    from mtgtracker.web.telemetry import log_config
-
+    # access_log=False: its lines hold raw paths (a lobby's code is its invite). web/telemetry.py's lines
+    # say how each route is doing instead.
     if reload:
         os.environ["MTGTRACKER_DB"] = str(db_path)
         uvicorn.run("mtgtracker.web.app:app_from_env", factory=True, host=host, port=port, reload=True,
-                    proxy_headers=False, log_config=log_config())
+                    proxy_headers=False, access_log=False)
     else:
         from mtgtracker.play.routes import settle_games
         from mtgtracker.play.tables import start_sweeper
@@ -486,7 +486,7 @@ def serve(
         start_sweeper(lambda where: settle_games(db_path, where))
         # proxy_headers=False: never trust X-Forwarded-For, so a request can't
         # pose as a loopback client (which cloudflare auth treats as the owner).
-        uvicorn.run(web, host=host, port=port, proxy_headers=False, log_config=log_config())
+        uvicorn.run(web, host=host, port=port, proxy_headers=False, access_log=False)
 
 
 if __name__ == "__main__":
