@@ -350,8 +350,7 @@ def tunnel_file(c):
         c.find(
             2,
             f"the tunnel had no connection for {sum(dark):.0f} s in {len(dark)} windows of 20 s or more, "
-            "so nobody "
-            "could reach the site",
+            "so nobody could reach the site",
             "tunnel.json",
         )
     if losses:
@@ -366,8 +365,7 @@ def tunnel_file(c):
         "about": "Losses of cloudflared's 4 edge connections, rebuilt from its log. A player's socket "
                  "dies with its "
         "connection even when others are up; with none up nobody reaches the site. cloudflared notices a "
-        "dead "
-        "connection only after 5 s or so of silence, so the real dark time starts a little earlier.",
+        "dead connection only after 5 s or so of silence, so the real dark time starts a little earlier.",
         "losses": len(losses),
         "seconds_with_no_connection": round(seconds),
         "state_before_the_period": "known" if before else "assumed up: no older lines",
@@ -715,8 +713,7 @@ def pods_file(c):
         "about": "Each pod of the site: peak working set against its limit (over it, the kernel kills the "
                  "pod), CPU "
         "throttling (a table has a quota; over 25% for minutes makes it slow), restarts. A table that "
-        "waits for a "
-        "game is throttled while it starts, which hurts nobody."
+        "waits for a game is throttled while it starts, which hurts nobody."
         + ("" if memory is not None else " NO ANSWER from the metrics store: only restarts are known."),
         "waiting_tables": sorted(spare),
         "pods": rows,
@@ -779,8 +776,7 @@ def incidents_file(c):
         "about": "What the watcher recorded. `what` is the layer that failed, judged from the other "
                  "probes of the same "
         "round; `verdicts` counts the failed rounds by layer. A degraded period's `reasons` are counted "
-        "once a "
-        "minute, so they aren't numbers of events.",
+        "once a minute, so they aren't numbers of events.",
         "incidents": out,
     }
 
@@ -857,8 +853,7 @@ def tables_file(c):
         "percentiles for each minute, so 'worst' is the worst minute's and 'typical' the median minute's, "
         "never the "
         "whole game's. Click-to-state includes the time an AI thinks, and another player's change can end "
-        "it early. "
-        "Memory, CPU and GC cover the pod's whole life in the period, its start-up included."
+        "it early. Memory, CPU and GC cover the pod's whole life in the period, its start-up included."
     )
     if minutes is None and events is None:
         c.games = None
@@ -1180,7 +1175,7 @@ def logs_lines(c):
 
 def raw_lines(c):
     """What the pods printed around an incident, in order; cloudflared is in tunnel.json."""
-    pods = NS_VL[:-1] + ', kubernetes.pod_name!~"cloudflared-.*"}'
+    pods = '{kubernetes.pod_namespace=~"forge|mtgtracker", kubernetes.pod_name!~"cloudflared-.*"}'
     rows = c.stores.logs(
         "raw lines",
         f'{pods} -"GC(" -ev:in("rt.req","tr.min") | fields _time, {POD}, _msg, ev, seat, ms, status, route,'
@@ -1191,9 +1186,8 @@ def raw_lines(c):
     if rows is None:
         return ["NO ANSWER: the log store could not be read"]
     out = [
-        "# Every line the pods printed in the period, oldest first, without cloudflared, GC, requests and "
-        "the "
-        "tracker's minutes."
+        "# Every line the site's pods printed in the period, oldest first, without cloudflared, GC, requests "
+        "and the tracker's minutes."
     ]
     for r in rows:
         more = " ".join(f"{k}={v}" for k, v in r.items() if k not in ("_time", "_msg", POD, "ev") and v)
