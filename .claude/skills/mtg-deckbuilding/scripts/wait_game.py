@@ -101,8 +101,7 @@ def wait(deck_id: int | None, since: str | None, interval: int, timeout: float) 
             now = time.monotonic()
             # All or none: --since the one reported would skip one that ended before it.
             if new and not any(
-                g["replay"] is None and g["status"] != "abandoned"
-                and now - first_seen.setdefault(g["id"], now) < REPLAY_GRACE for g in new
+                g["replay"] is None and now - first_seen.setdefault(g["id"], now) < REPLAY_GRACE for g in new
             ):
                 return new
         left = deadline - time.monotonic()

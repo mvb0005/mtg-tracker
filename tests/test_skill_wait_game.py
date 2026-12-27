@@ -143,26 +143,23 @@ def test_deck_leaves_other_decks_games_alone(run):
     assert ids(run(site, "--deck", "5")[1]) == ["mine"]
 
 
-def test_a_replay_that_is_late_is_waited_for(run):
-    bare = game("new", replay=False)
-    site = Site([OLD], [bare, OLD], [bare, OLD], [game("new"), OLD])
+@pytest.mark.parametrize("status", ["finished", "ended", "abandoned"])
+def test_a_replay_that_is_late_is_waited_for(run, status):
+    """The game server sends one however the game stopped, apart from the result."""
+    bare = game("new", status=status, replay=False)
+    site = Site([OLD], [bare, OLD], [bare, OLD], [game("new", status=status), OLD])
     out = run(site)[1]
     assert ids(out) == ["new"]
     assert "no replay" not in out
     assert site.sleeps == [60, 60]
 
 
-def test_a_replay_that_never_comes_does_not_hide_the_game(run):
-    site = Site([OLD], [game("new", replay=False), OLD])
+@pytest.mark.parametrize("status", ["finished", "abandoned"])
+def test_a_replay_that_never_comes_does_not_hide_the_game(run, status):
+    site = Site([OLD], [game("new", status=status, replay=False), OLD])
     out = run(site)[1]
     assert out.endswith("(no replay)\n")
     assert sum(site.sleeps) == wait_game.REPLAY_GRACE
-
-
-def test_an_abandoned_game_has_no_replay_to_wait_for(run):
-    site = Site([OLD], [game("new", status="abandoned", replay=False), OLD])
-    assert run(site)[1].endswith("abandoned, 9 table turns  (no replay)\n")
-    assert site.sleeps == []
 
 
 def test_a_game_is_not_reported_past_one_that_ended_before_it(run):

@@ -238,7 +238,7 @@ python3 scripts/replay.py GAME_ID --board 12 # as table turn 12 began: life, lib
 
 Start with the report, then answer these from `--log` and `--board`. Leave out what the game has nothing on.
 
-1. **Which list was it?** `GET /api/v1/decks/DECK_ID/efficiency?games=1` has each finished game's `version` under `game_facts`, and `GET /api/v1/decks/DECK_ID/versions/N` that list. For the latest version's new cards: what each one did, and which were never drawn (those say nothing yet).
+1. **Which list was it?** `GET /api/v1/decks/DECK_ID/efficiency?games=1` has the `version` of each game it counted under `game_facts`, and `GET /api/v1/decks/DECK_ID/versions/N` that list. For a game it left out, compare `started_at` with the versions' `created_at`. For the latest version's new cards: what each one did, and which were never drawn (those say nothing yet).
 2. **Milestones, in the user's own turns:** commander cast, its first activation (`STACK_ADD`, "activated"), the first payoff, the first damage, and when each player went out (`--type LIFE`, or `out` on the next `--board`).
 3. **The winning turn, step by step:** what was in play before it (`--board`), what was cast and in which order, and the two or three cards it wouldn't have worked without.
 4. **Commander removed:** by what, and how many own turns until it was back and doing its job.
