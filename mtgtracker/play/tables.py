@@ -5,9 +5,10 @@ namespace FORGE_TABLES_NAMESPACE (default forge) made from the forge-table templ
 deploy writes. Pod forge-table-<id> has hostname <id>, so its control API is
 http://<id>.tables.<namespace>.svc.cluster.local:7790 and players reach it at /play/table/<id>/ through
 the forge router; the match takes the same id. SPARES spares are kept warm so games start at once, at most
-CAPACITY games run (FORGE_TABLES_SPARES, FORGE_TABLES_CAPACITY), and a pod ends itself after its game (deleted here
-once it has). A table is about 1.1 GiB (forge-gui-web docs/SCALING.md): 30 leaves the node room to spare. A deploy only changes
-the template: the spare is swapped for one on the new build, running games keep theirs.
+CAPACITY games run (FORGE_TABLES_SPARES, FORGE_TABLES_CAPACITY). A pod ends itself after its game, once this
+tracker has taken its result and replay, and is deleted here when it has: until then it may hold the only
+copy. A table is about 1.1 GiB (forge-gui-web docs/SCALING.md): 30 leaves the node room to spare. A deploy only
+changes the template: the spare is swapped for one on the new build, running games keep theirs.
 
 One server (FORGE_CONTROL_URL, local development and tests): a single game server hosting one game at a time.
 """
@@ -195,6 +196,17 @@ class Pods:
             return False
         return table.get("state") == "finished"
 
+    def _taken(self, pod: dict) -> bool:
+        """Whether a table labelled spare has a game after all: started since the pods were listed, or its
+        label never changed (the tracker stopped, or the cluster refused, right after the start)."""
+        if not _ready(pod):
+            return False
+        try:
+            table = self.server_at(pod["metadata"]["labels"]["forge/table"]).status()
+        except UpstreamError:
+            return False
+        return table.get("state") in ("playing", "finished")
+
     def _label(self, pod: dict, value: str, label: str = STATE) -> int:
         status, _ = self.kube.call(
             "PATCH", f"/pods/{pod['metadata']['name']}", {"metadata": {"labels": {label: value}}}, patch=True
@@ -213,6 +225,9 @@ class Pods:
                 labels = pod["metadata"].get("labels", {})
                 done = pod.get("status", {}).get("phase") in ("Succeeded", "Failed")
                 stale = labels.get(STATE) == "spare" and _image(pod) != image
+                if stale and not done and self._taken(pod):
+                    self._label(pod, "playing")
+                    stale = False
                 if done or stale:
                     self._delete(pod)
                 else:
@@ -224,6 +239,9 @@ class Pods:
             playing = [p for p in live if p["metadata"]["labels"].get(STATE) == "playing"]
             spares.sort(key=lambda p: not _ready(p))
             for extra in spares[self.spares:]:
+                if self._taken(extra):
+                    self._label(extra, "playing")
+                    continue
                 self._delete(extra)
                 live.remove(extra)
             # Spares count toward the cap only as games: a full house keeps none.

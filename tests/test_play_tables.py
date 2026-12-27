@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from mtgtracker import db
 from mtgtracker.cli import serve
@@ -15,7 +16,7 @@ from mtgtracker.play import games, lobbies, tables
 from mtgtracker.play import routes as play
 
 from .conftest import install_transport
-from .test_play import ROSTER, SECRET, _deck, _start
+from .test_play import REPLAY, ROSTER, SECRET, _deck, _start, _upload
 
 NS = "/api/v1/namespaces/forge"
 
@@ -519,3 +520,116 @@ def test_serve_gives_the_sweeper_the_database_it_serves(cluster, db_path, monkey
     serve(db_path=db_path, host="127.0.0.1", port=8000, reload=False)
     assert started == [db_path]
     assert _row(db_path, "a" * 16)[0] == "abandoned"
+
+
+# --- a table holds the only copy of its replay until the tracker has it ---
+
+
+def _sweeper(db_path):
+    """What the sweeper does every 30 s: settle, then sweep."""
+    state: dict = {}
+    tables.sweeper_step(tables.Pods.from_env(), state, 0.0, lambda w: play.settle_games(db_path, w))
+    assert state["swept_at"] == 0.0
+
+
+def _stats(db_path):
+    conn = db.connect(db_path)
+    rows = [tuple(r) for r in conn.execute("SELECT * FROM card_stats ORDER BY 1, 2")]
+    conn.close()
+    return rows
+
+
+def _result(table):
+    return {
+        "matchId": table,
+        "status": "finished",
+        "winner": "Owner",
+        "summary": "Owner won",
+        "seats": [{"index": 0, "kind": "human", "name": "Owner", "person": "1", "deck": "D"}],
+        "events": [
+            {"t": "deck", "seat": 0, "cards": ["Shock"]},
+            {"t": "end", "winner": 0, "battlefield": []},
+        ],
+    }
+
+
+def _post_result(client, table):
+    body = _result(table)
+    return client.post("/play/results", json=body, headers={"Authorization": f"Bearer {SECRET}"}).status_code
+
+
+def _game_over(cluster, table):
+    kept = _result(table)
+    del kept["seats"]
+    cluster.matches[table].update(state="finished", result=kept)
+
+
+@pytest.mark.parametrize("result_first", [True, False])
+def test_a_table_that_is_over_stays_until_it_exits(client, cluster, db_path, result_first):
+    """However long the replay takes, over a Forge ship and an End that was asked for long ago."""
+    table = _table_of(client, db_path)
+    cluster.stuck.add(table)
+    _end(client, table)
+    _asked_long_ago(cluster, table, 7200)
+    _game_over(cluster, table)
+    if result_first:
+        assert _post_result(client, table) == 204
+    for image in ("forge-web:one", "forge-web:two"):
+        cluster.image = image
+        _sweeper(db_path)
+        client.get("/play")
+    assert _labels(cluster, table)[tables.STATE] == "done"
+    assert _row(db_path, table)[::2] == ("finished", "Owner won"), "posted, or the one the table kept"
+    assert _upload(client, f"/play/replays/{table}").status_code == 204
+    cluster.exit(table)
+    _sweeper(db_path)
+    assert f"forge-table-{table}" not in cluster.pods
+    assert _row(db_path, table)[::2] == ("finished", "Owner won"), "its pod going changes nothing"
+    assert (db_path.parent / "replays" / f"{table}.jsonl.gz").read_bytes() == REPLAY
+
+
+def test_a_result_sent_twice_counts_once(client, cluster, db_path):
+    """The tracker stopped after it wrote the result and before it said so: the table sends it again."""
+    table = _table_of(client, db_path)
+    _game_over(cluster, table)
+    assert _post_result(client, table) == 204
+    once = _stats(db_path)
+    assert once
+    assert _post_result(client, table) == 204
+    _sweeper(db_path)
+    assert _stats(db_path) == once
+
+
+def test_a_result_the_database_couldnt_take_isnt_confirmed(client, cluster, db_path, monkeypatch):
+    client = TestClient(client.app, raise_server_exceptions=False)
+    table = _table_of(client, db_path)
+
+    def locked(*_args, **_kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as m:
+        m.setattr(games, "record_result", locked)
+        m.setattr(games, "save_replay", locked)
+        assert _post_result(client, table) == 500
+        assert _upload(client, f"/play/replays/{table}").status_code == 500
+    assert _post_result(client, table) == 204
+    assert _row(db_path, table)[0] == "finished"
+
+
+@pytest.mark.parametrize("over", [False, True])
+@pytest.mark.parametrize("why", ["a ship", "too many spares"])
+def test_a_table_with_a_game_is_never_swept_as_a_spare(client, cluster, db_path, why, over):
+    """Its label still says spare: the game started while a sweep was looking, or it was never written."""
+    table = _table_of(client, db_path)
+    if over:
+        _game_over(cluster, table)
+    _labels(cluster, table)[tables.STATE] = "spare"
+    where = tables.Pods.from_env()
+    if why == "a ship":
+        cluster.image = "forge-web:two"
+    else:
+        where.spares = 0
+    where.sweep()
+    where.sweep()
+    assert _labels(cluster, table)[tables.STATE] == ("done" if over else "playing")
+    assert len(cluster.pods) == 1 + where.spares, "the real spares are still swapped and trimmed"
