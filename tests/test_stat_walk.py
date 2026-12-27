@@ -202,6 +202,22 @@ def test_someone_elses_card_does_not_come_back_to_my_hand():
     assert "giant" not in g.facts()["hand"]["cards"]
 
 
+def test_a_card_of_mine_that_an_opponent_cast_from_my_library_is_still_mine():
+    """Etali, Primal Storm, in a real game: no event names the card before its new controller casts it."""
+    g = Play()
+    g.cast("Wurm", 70, seat=1, zone="exile")
+    g.enter("Wurm", 70, seat=1)
+    g.cast("Giant", 71, seat=1, zone="exile")  # both decks have one: taken for the caster's
+    f = g.facts()
+    assert (f["hand"]["cards"]["wurm"]["in_play"], f["hand"]["cards"]["wurm"]["in_hand"]) == (True, False)
+    assert "giant" not in f["hand"]["cards"]
+    assert "wurm" not in f["cards"], "and I didn't cast it"
+    g = Play()
+    g.enter("Wurm", 70, seat=1, cause=by("Secret Plan", 90, 1))
+    g.leave("Wurm", 70, seat=1, to="hand", why="effect", cause=by("Seer", 5))
+    assert g.facts()["hand"]["cards"]["wurm"]["in_hand"] is True, "a bounce gives it back to me"
+
+
 def test_cycling_is_not_a_cast_that_failed():
     g = Play(("Bear", 10), ("Bolt", 11))
     g.add("drop", seat=0, card="Bear", id=10, to="graveyard", cause=by("Bear", 10))

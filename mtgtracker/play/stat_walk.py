@@ -8,6 +8,8 @@ seat's `hand`, `draw` and `drop` are used for one thing, that the card isn't our
 What the events don't say, and what is done about it:
 - a card back in hand from the graveyard, exile or the stack: it was in hand when it is next cast or dropped,
   but not since when, so that stay says nothing about waiting. A bounce is a `leave` to the hand, so it does.
+- whose card one is that was never in a hand, when someone else casts it from exile: its owner is the seat
+  with that name in its deck.
 - a player who is out takes their cards along without a `leave`: `out_of_game`, at their last own turn.
 - a creature that died of -X/-X has no cause: it left by "other", and a spell aimed at it is `unclear`.
   So is a commander that a bounce sent to the command zone: that `leave` doesn't name the card that did it.
@@ -67,7 +69,7 @@ def is_full(events: list[dict], seat: int) -> bool:
 def walk(events: list[dict], seat: int, names: dict[str, str], kind_of: Callable[[str], Kind]) -> dict:
     """The facts of one game that `is_full` and ended. `names` is the seat's deck, by card key."""
     game = _Walk(seat, names, kind_of)
-    read = {"hand": game.opening, "turn": game.turn, "draw": game.draw, "drawn": game.drawn,
+    read = {"deck": game.deck, "hand": game.opening, "turn": game.turn, "draw": game.draw, "drawn": game.drawn,
             "drop": game.drop, "cast": game.cast, "counter": game.counter, "fizzle": game.fizzle,
             "enter": game.enter,
             "leave": game.leave, "damage": game.damage, "drain": game.drain}
@@ -93,6 +95,7 @@ class _Walk:
         self.mulligans = 0
         self.cards: dict[str, dict] = {}
         self.records: dict[str, dict] = {}
+        self.decks: dict[int, set[str]] = {}
         self.owner: dict[int, int] = {}  # card id -> the seat whose card it is
         self.name_of: dict[int, str] = {}  # card id -> the key last used for it: a token's is its maker's
         self.tokens: set[int] = set()
@@ -131,6 +134,17 @@ class _Walk:
 
     def kind(self, event: dict) -> Kind:
         return self.kind_of(event["card"]) if isinstance(event.get("card"), str) else Kind()
+
+    def deck(self, event: dict) -> None:
+        self.decks.setdefault(event.get("seat"), set()).update(map(card_key, event.get("cards") or []))
+
+    def owned_by(self, event: dict) -> int:
+        """The seat whose card this is. The event has the controller's, who may have taken it from a library."""
+        card, seat, key = event.get("id"), event.get("seat"), _key(event)
+        if card not in self.owner:
+            others = [s for s, deck in self.decks.items() if key in deck]
+            self.owner[card] = seat if key in self.decks.get(seat, ()) or len(others) != 1 else others[0]
+        return self.owner[card]
 
     # --- turns
 
@@ -218,11 +232,11 @@ class _Walk:
 
     def cast(self, event: dict) -> None:
         card, key = event.get("id"), _key(event)
-        self.owner.setdefault(card, event.get("seat"))
+        owner = self.owned_by(event)
         self.name_of[card] = key
         self.on_stack.add(card)
         self.aims = [aim for aim in self.aims if aim["id"] != card]
-        if self.owner[card] == self.seat:
+        if owner == self.seat:
             self.in_play.add(key)
             if card in self.hand or (self.mine(event) and event.get("from") == "hand"):
                 self.part(card, event, "played")
@@ -293,12 +307,12 @@ class _Walk:
                 counts[what] -= n
             if back[1] == self.table_turn:
                 same_stay = back[2]
-        self.owner.setdefault(card, event.get("seat"))
+        owner = self.owned_by(event)
         kind = self.kind(event)
         as_land = not was_cast and not cause and kind.any_land is not False
         if card in self.hand:
             self.part(card, event, "played" if as_land and self.mine(event) else "put into play")
-        if self.owner[card] == self.seat:
+        if owner == self.seat:
             self.in_play.add(key)
         if not self.mine(event):
             return
@@ -336,7 +350,7 @@ class _Walk:
             self.exiled[card] = (cause.get("id"), self.table_turn, stay, take_back)
         # a token whose maker isn't known has no `enter` and no name
         if to == "hand" and not token and _key(event) \
-                and self.owner.setdefault(card, event.get("seat")) == self.seat:
+                and self.owned_by(event) == self.seat:
             self.take(card, event)
 
     def removed(self, event: dict, source: str | None, token: bool) -> list[tuple[dict, str, float]]:
