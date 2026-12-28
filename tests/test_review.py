@@ -104,6 +104,28 @@ def test_live_site(live):
     assert "failed to run the datagram handler" in files["logs.txt"]
 
 
+def test_clients_that_hung_up_are_shown_and_are_no_error(tmp_path):
+    stores = Recorded("live.json", *LIVE)
+    row = {"route": "/play/lobby/{code}", "n": "45", "n5xx": "0", "gone": "4", "slow": "0", "worst": "64",
+           "typical": "64", "longest": "80"}
+    only_gone = {"route": "/play/end", "n": "0", "n5xx": "0", "gone": "1", "slow": "0", "worst": "0",
+                 "typical": "NaN", "longest": "0"}
+    stores.bodies["tracker routes"] = "\n".join(map(json.dumps, (row, only_gone)))
+    c, summary, files = bundle(tmp_path / "b", stores)
+    assert [r["client_hung_up"] for r in files["tracker.json"]["routes"]] == [4, 1]
+    assert files["tracker.json"]["routes"][1]["p95_ms_typical_minute"] is None
+    assert (c.numbers["tracker_5xx"], c.numbers["tracker_client_hung_up"]) == (0, 5)
+    assert not [f for f in c.findings if f["file"] == "tracker.json"]
+    assert "; tracker 5xx 0 in the 72% recorded, clients that hung up 5 " in review.five_lines(c, summary, "")[1]
+    assert review.SOURCE["tracker_client_hung_up"] == "tracker log"
+
+
+def test_lines_from_before_hang_ups_were_counted_say_not_recorded(live):
+    c, summary, _ = live
+    assert c.numbers["tracker_client_hung_up"] is None
+    assert "clients that hung up not recorded" in review.five_lines(c, summary, "")[1]
+
+
 def test_a_game_with_trouble_and_one_without(game):
     c, _, files = game
     bad, good = files["tables.json"]["games"]

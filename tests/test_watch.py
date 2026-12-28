@@ -362,6 +362,13 @@ def test_rules_count_tables_only_in_a_game():
     assert watch.bad_now("tracker", "errors_5xx", [{"pod": None, "n": 3}], {}) == ["tracker"]
 
 
+def test_the_tracker_rule_counts_5xx_and_not_clients_that_hung_up():
+    [query] = [q for _, why, _, q in watch.RULES if why == "errors_5xx"]
+    assert query.endswith('ev:="tr.min" | stats sum(n5xx) n | filter n:>=3')
+    assert "gone" not in "".join(q for *_, q in watch.RULES)
+    assert watch.bad_now("tracker", "errors_5xx", [], {}) == []
+
+
 # ---- Parsing -------------------------------------------------------------------------------------------
 
 

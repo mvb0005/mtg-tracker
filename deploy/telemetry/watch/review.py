@@ -992,7 +992,9 @@ def tracker_file(c):
     routes = logs(
         "tracker routes",
         f'{TRACKER} ev:="tr.min" route:* | stats by (route) sum(n) n, sum(n5xx) n5xx, '
-        "sum(slow) slow, max(p95_ms) worst, quantile(0.5, p95_ms) typical, max(max_ms) longest"
+        "sum(gone) gone, sum(slow) slow, max(p95_ms) worst, "
+        # a minute in which every client hung up timed nothing
+        "quantile(0.5, p95_ms) if (n:>0) typical, max(max_ms) longest"
         " | sort by (n5xx desc, longest desc)",
     )
     process = logs(
@@ -1031,6 +1033,7 @@ def tracker_file(c):
             "route": r["route"],
             "requests": num(r["n"]),
             "status_5xx": num(r["n5xx"]),
+            "client_hung_up": num(r.get("gone")),
             "over_1_s": num(r["slow"]),
             "p95_ms_worst_minute": num(r["worst"]),
             "p95_ms_typical_minute": num(r["typical"]),
@@ -1041,9 +1044,11 @@ def tracker_file(c):
     ]
     people = [r for r in rows if "mostly" not in r]
     n5xx = sum(r["status_5xx"] for r in rows)
+    gone = [r["client_hung_up"] for r in rows if r["client_hung_up"] is not None]
     c.numbers.update(
         tracker_requests=sum(r["requests"] for r in people),
         tracker_5xx=n5xx,
+        tracker_client_hung_up=sum(gone) if gone or not rows else None,  # not in lines before 2026-12-28
         tracker_over_1_s=sum(r["over_1_s"] for r in people),
         tracker_rss_mb=num(p.get("rss")),
         page_js_errors=None if errors is None else sum(num(r["n"]) for r in errors),
@@ -1053,7 +1058,9 @@ def tracker_file(c):
     return {
         "about": "The tracker site's own timing of its requests, by route template, and page loads as "
                  "browsers saw them "
-        "(fe.page; the Discord lobby sends none). Percentiles are by minute, as in tables.json.",
+        "(fe.page; the Discord lobby sends none). client_hung_up: the browser left before its "
+        "answer, as a page that navigates away does; not an error, and in none of the other counts. "
+        "Percentiles are by minute, as in tables.json.",
         "process": {
             "loop_lag_max_ms": num(p.get("lag")),
             "rss_mb_highest": num(p.get("rss")),
@@ -1426,7 +1433,8 @@ def earlier_days(bundles, before):
 SOURCES = {
     "node checks": "node_checks_failed node_checks_slow pings_lost_pct node_oom_kills io_stall_s "
                    "memory_stall_s",
-    "tracker log": "tracker_requests tracker_5xx tracker_over_1_s tracker_rss_mb page_js_errors",
+    "tracker log": "tracker_requests tracker_5xx tracker_client_hung_up tracker_over_1_s tracker_rss_mb "
+                   "page_js_errors",
     # Tables write nothing while nobody plays, so the router's log says whether the log store was collecting.
     "router log": "requests_to_dead_tables games game_minutes clicks click_p95_ms_worst "
                   "click_p95_ms_typical no_reply "
@@ -1478,7 +1486,7 @@ def five_lines(c, summary, writer):
         + ("; ".join(top) or "nothing stands out")
         + (f" (and {more} more)" if more > 0 else ""),
         f"2. **Players:** site down {say('site_down_s', ' s')}{blips}; {games}; tracker 5xx "
-        f"{say('tracker_5xx')}",
+        f"{say('tracker_5xx')}, clients that hung up {say('tracker_client_hung_up')}",
         f"3. **System:** tunnel losses {say('tunnel_losses')} ({known(n.get('tunnel_zero_s'), ' s')} with "
         "no connection); "
         f"pod restarts {say('pod_restarts')}; OOM kills on the node {say('node_oom_kills')}; deploys "
