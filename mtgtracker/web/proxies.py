@@ -74,27 +74,35 @@ def names(groups: list[dict]) -> list[tuple[str, int]]:
 
 
 def slots(groups: list[dict], *, tokens: bool = False) -> list[dict]:
-    """One {name, image, faces} per printed card, every copy in turn. A
-    double-faced card takes two, front then back; a split or adventure card
-    has both halves on its front, so it takes one with both texts. `image` is
-    None when the cache has none, and the page prints the text instead."""
+    """One {name, image, faces} per printed card, every copy in turn, then
+    one of each token if asked. `image` is None when the cache has none, and
+    the page prints the text instead."""
     result = []
     for g in groups:
         art = g["art"]
-        faces = art.faces or ({"name": g["card_name"], "mana_cost": "", "type_line": art.type_line,
-                               "oracle_text": "", "stats": None},)
-        if art.back_image:
-            sides = [{"name": faces[0]["name"], "image": art.image, "faces": faces[:1]},
-                     {"name": faces[1]["name"], "image": art.back_image, "faces": faces[1:2]}]
-        else:
-            sides = [{"name": g["card_name"], "image": art.image, "faces": faces}]
-        result += sides * g["qty"]
+        faces = art.faces or (_bare_face(g["card_name"], art.type_line),)
+        result += _sides(g["card_name"], art.image, art.back_image, faces) * g["qty"]
     if tokens:
         for t in queries.deck_tokens(groups):
-            result.append({"name": t["name"], "image": t["image"], "faces": (
-                {"name": t["name"], "mana_cost": "", "type_line": t["type_line"], "oracle_text": "",
-                 "stats": None},)})
+            facts = t["facts"]
+            if facts:
+                result += _sides(t["name"], t["image"], facts["art"].back_image, facts["faces"])
+            else:
+                result += _sides(t["name"], t["image"], None, (_bare_face(t["name"], t["type_line"]),))
     return result
+
+
+def _bare_face(name: str, type_line: str | None) -> dict:
+    return {"name": name, "mana_cost": "", "type_line": type_line, "oracle_text": "", "stats": None}
+
+
+def _sides(name: str, image: str | None, back_image: str | None, faces: tuple[dict, ...]) -> list[dict]:
+    """A double-faced card takes two slots, front then back; a split or
+    adventure card has both halves on its front, so one with both texts."""
+    if back_image:
+        return [{"name": faces[0]["name"], "image": image, "faces": faces[:1]},
+                {"name": faces[1]["name"], "image": back_image, "faces": faces[1:2]}]
+    return [{"name": name, "image": image, "faces": faces}]
 
 
 def sheets(printed: list[dict]) -> list[list[dict]]:

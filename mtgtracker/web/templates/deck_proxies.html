@@ -12,6 +12,7 @@
   <p class="eyebrow"><a href="/decks/{{ deck.id }}">{{ deck.name }}</a> <span aria-hidden="true">/</span> Print proxies</p>
   <h1>Print proxies</h1>
 </header>
+{% include "_flash.html" %}
 <form method="get" action="/decks/{{ deck.id }}/proxies" id="proxy-form" autocomplete="off">
   <fieldset>
     <legend>Cards</legend>
@@ -43,11 +44,14 @@
     <button type="button" class="btn primary" id="proxy-print"{% if not printed %} disabled{% endif %}>Print</button>
     <span role="status" id="proxy-status">{{ printed }} card{{ "s" if printed != 1 }} on {{ sheets | length }} page{{ "s" if sheets | length != 1 }}</span>
   </div>
+  {% if no_token_text %}
+  <p class="proxy-tokens"><span class="subtle">{{ no_token_text }} token{{ "s aren't" if no_token_text != 1 else " isn't" }} looked up yet, so text sheets have only their name and type, and different tokens of one name count as one.</span>
+    {% if can_edit %}<button type="submit" class="btn" formmethod="post" formaction="/decks/{{ deck.id }}/proxies/tokens">Look up token text</button>{% endif %}</p>
+  {% endif %}
 </form>
 <p><strong>Print at 100% ("actual size"), not "fit to page".</strong> Letter or A4, portrait. The bar in each page's left margin should measure 63 mm, a card's width.</p>
 {% if style == "image" and no_image %}<p class="subtle">No picture cached, printed as text: {{ no_image | join(", ") }}.</p>{% endif %}
 {% if no_text %}<p class="subtle">No card text cached, so only the name is known: {{ no_text | join(", ") }}.</p>{% endif %}
-{% if tokens and style == "text" %}<p class="subtle">Tokens print with their name and type only: their text isn't cached.</p>{% endif %}
 </div>
 {% if not printed %}<p class="empty">No cards to print with these choices.</p>{% endif %}
 <div class="proxy-sheets">
@@ -64,7 +68,7 @@
       {% for f in s.faces %}
       <div class="proxy-face">
         <div class="proxy-head"><strong>{{ f.name }}</strong> <span class="proxy-cost">{{ f.mana_cost | mana_symbols(lazy=False) }}</span></div>
-        {% if f.type_line %}<div class="proxy-type">{{ f.type_line }}</div>{% endif %}
+        {% if f.type_line %}<div class="proxy-type">{% if f.color %}{{ f.color }} {% endif %}{{ f.type_line }}</div>{% endif %}
         <div class="proxy-rules">{{ f.oracle_text | mana_symbols(lazy=False) }}</div>
         {% if f.stats %}<div class="proxy-stats">{{ f.stats }}</div>{% endif %}
       </div>

@@ -7,7 +7,7 @@
 .proxy-skip-list { columns: 220px; column-gap: 20px; }
 .proxy-skip-list label { display: block; break-inside: avoid; padding: 2px 0 2px 24px; text-indent: -24px; }
 .proxy-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 14px 0; }
-.proxy-actions .btn { font: inherit; font-weight: 600; cursor: pointer; }
+.proxy-actions .btn, .proxy-tokens .btn { font: inherit; font-weight: 600; cursor: pointer; }
 .proxy-actions .btn:disabled { opacity: 0.5; cursor: default; }
 
 /* Paper stays black on white in dark mode. Three cards are 189 x 264 mm: on Letter that leaves 13 mm at the

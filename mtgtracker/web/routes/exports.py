@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import sqlite3
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 
 from mtgtracker import deckmods
-from mtgtracker.services import NotFoundError
+from mtgtracker.services import NotFoundError, ServiceError
 from mtgtracker.services import exports as export_service
+from mtgtracker.services import printings as printing_service
 from mtgtracker.web import proxies, queries
-from mtgtracker.web.deps import get_conn, me, render
+from mtgtracker.web.deps import get_conn, me, render, require_own_deck
 
 router = APIRouter()
 
@@ -49,7 +52,8 @@ def deck_export_text(
 @router.get("/decks/{deck_id}/proxies", response_class=HTMLResponse)
 def deck_proxies(
     deck_id: int, request: Request, cards: str = "", since: str = "", style: str = "", basics: str = "",
-    tokens: str = "", skip: list[str] = Query([]), conn: sqlite3.Connection = Depends(get_conn),
+    tokens: str = "", skip: list[str] = Query([]), notice: str = "", error: str = "",
+    conn: sqlite3.Connection = Depends(get_conn),
 ):
     """Print sheets of the deck's cards at true size, for playtesting on
     paper. Read-only, so friends can use it too. Unknown options fall back to
@@ -69,6 +73,27 @@ def deck_proxies(
         cards=cards, since=since, versions=list(earlier), style=style if style in proxies.STYLES else "image",
         basics=basics == "1", tokens=tokens == "1", skip=skip, names=proxies.names(listed),
         printed=len(printed), sheets=proxies.sheets(printed),
+        can_edit=detail["deck"]["owner_id"] == me(request).id, notice=notice, error=error,
+        no_token_text=len(queries.missing_tokens(detail["groups"])) if tokens == "1" else 0,
         no_text=sorted({g["card_name"] for g in listed if not g["art"].faces}),
         no_image=sorted({s["name"] for s in printed if not s["image"]}),
     )
+
+
+PROXY_OPTIONS = ("cards", "since", "style", "basics", "tokens", "skip")
+
+
+@router.post("/decks/{deck_id}/proxies/tokens")
+async def deck_proxy_tokens(deck_id: int, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
+    """Look up the deck's tokens on Scryfall, then back to the sheets with the
+    form's choices. Owner only, like looking up a set for a card."""
+    require_own_deck(conn, deck_id, me(request))
+    form = await request.form()
+    query = [(k, v) for k, v in form.multi_items() if k in PROXY_OPTIONS and isinstance(v, str)]
+    missing = queries.missing_tokens(export_detail(request, conn, deck_id)["groups"])
+    try:
+        # Off the event loop: Scryfall can take seconds.
+        query.append(("notice", await run_in_threadpool(printing_service.fetch_tokens, missing)))
+    except ServiceError as exc:
+        query.append(("error", str(exc)))
+    return RedirectResponse(f"/decks/{deck_id}/proxies?{urlencode(query)}", status_code=303)

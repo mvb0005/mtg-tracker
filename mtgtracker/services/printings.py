@@ -81,6 +81,16 @@ def override(
     return {"changed": len(result["pins"]) + len(result["defaults"]), **result, "notice": " ".join(parts)}
 
 
+def fetch_tokens(token_ids: list[str]) -> str:
+    """Explicit, user-initiated Scryfall lookup of token cards (cached
+    afterwards), like fetch_set. Returns the notice."""
+    with translate_errors():
+        unknown = scryfall.fetch_tokens(token_ids)
+    n = len(token_ids) - len(unknown)
+    notice = f"Looked up {n} token{'s' if n != 1 else ''}."
+    return f"{notice} Scryfall doesn't know {len(unknown)} of them." if unknown else notice
+
+
 def fetch_set(set_code: str) -> str:
     """Explicit, user-initiated Scryfall lookup of a whole set (cached
     afterwards). Page loads never hit the network. Returns the notice."""

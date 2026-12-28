@@ -175,6 +175,7 @@ def _routes(t):
         ("post", f"/decks/{keen}/changes/1/link", {"lot_id": str(theirs)}),
         ("post", f"/decks/{keen}/changes/1/delete", {}),
         ("post", f"/decks/{keen}/apply", {}),
+        ("post", f"/decks/{keen}/proxies/tokens", {}),
         ("get", f"/printings/{mine}", {}),
         ("post", f"/printings/{mine}", {"choice": "x|nonfoil"}),
         ("post", f"/printings/{mine}/fetch-set", {"set_code": "fdc"}),

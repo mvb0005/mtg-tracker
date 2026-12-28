@@ -2,9 +2,13 @@ import html as html_lib
 import json
 import re
 
-from mtgtracker import db
+import httpx
+import pytest
+
+from mtgtracker import cardinfo, db, scryfall, users
 from mtgtracker.web.app import mana_symbols
 
+from .conftest import install_transport
 from .test_borrowable import _client, _setup
 from .test_card_faces import BACK, FRONT, HELIOD
 
@@ -209,3 +213,145 @@ def test_unknown_options_fall_back_to_the_defaults(client, db_path, cache_dir):
 def test_mana_symbols_are_lazy_unless_asked():
     assert 'loading="lazy"' in mana_symbols("{R}")
     assert "loading" not in mana_symbols("{R}", lazy=False)
+
+
+# --- tokens looked up on Scryfall -------------------------------------------------
+
+def _token(token_id, name, oracle_id, colors, text="", type_line=None, **fields):
+    return {"id": token_id, "oracle_id": oracle_id, "layout": "token", "name": name, "set": "tmom",
+            "collector_number": "1", "type_line": type_line or f"Token Creature — {name}", "mana_cost": "",
+            "colors": colors, "oracle_text": text, "image_uris": {"normal": _image(token_id)},
+            "all_parts": [{"id": "x"}], "prices": {"usd": "9.99"}, **fields}
+
+
+TOKENS = {t["id"]: t for t in (
+    _token("in1", "Insect", "o-insect", ["G"], "Flying, deathtouch", power="1", toughness="1"),
+    _token("in2", "Insect", "o-insect", ["G"], "Flying, deathtouch", power="1", toughness="1"),
+    _token("in3", "Insect", "o-blackinsect", ["B"], power="0", toughness="1"),
+    _token("ooze", "Ooze", "o-ooze", ["B", "G"], "Its size is X.", power="*", toughness="*"),
+    # Named like a real card (in the fixture set).
+    _token("solt", "Sol Ring", "o-solt", [], "{T}: Add {C}{C}.", type_line="Token Artifact"),
+    _token("inc", "Incubator // Phyrexian", "o-inc", None, layout="double_faced_token", image_uris=None,
+           card_faces=[
+               {"name": "Incubator", "type_line": "Token Artifact — Incubator", "colors": [],
+                "oracle_text": "{2}: Transform this artifact.", "image_uris": {"normal": _image("inc")}},
+               {"name": "Phyrexian", "type_line": "Token Artifact Creature — Phyrexian", "colors": [],
+                "power": "0", "toughness": "0", "image_uris": {"normal": _image("inc-back")}}]),
+)}
+
+
+def _maker(card_id, name, *token_ids):
+    return _card(card_id, name, all_parts=[
+        {"id": i, "component": "token", "name": TOKENS[i]["name"], "type_line": TOKENS[i]["type_line"]}
+        for i in token_ids
+    ])
+
+
+MAKERS = (_maker("m1", "Maker One", "in1", "ooze", "solt"), _maker("m2", "Maker Two", "in2"),
+          _maker("m3", "Maker Three", "in3", "inc"))
+
+
+@pytest.fixture
+def token_deck(db_path, cache_dir):
+    (cache_dir / "cards").mkdir()
+    for card in MAKERS:
+        (cache_dir / "cards" / f"{card['id']}.json").write_text(json.dumps(card))
+    return _deck(db_path, cache_dir, wants=[(c["name"], c["id"]) for c in MAKERS])
+
+
+def _scryfall(monkeypatch, tokens=TOKENS, status=200):
+    asked = []
+
+    def handler(request):
+        assert (request.method, request.url.path) == ("POST", "/cards/collection")
+        ids = [i["id"] for i in json.loads(request.content)["identifiers"]]
+        asked.append(ids)
+        return httpx.Response(status, json={"data": [tokens[i] for i in ids if i in tokens], "not_found": []})
+
+    install_transport(monkeypatch, httpx.MockTransport(handler))
+    return asked
+
+
+def test_token_text_is_looked_up_once_and_printed(client, token_deck, cache_dir, monkeypatch):
+    asked = _scryfall(monkeypatch)
+    page = _page(client, token_deck, tokens="1", style="text")
+    assert asked == []  # a page load never asks Scryfall
+    assert "Look up token text" in page
+    # Not looked up: names and types only, and the two kinds of Insect are one.
+    assert _texts(page)[3:] == [
+        "Incubator // Phyrexian Token Creature — Incubator // Phyrexian", "Insect Token Creature — Insect",
+        "Ooze Token Creature — Ooze", "Sol Ring Token Artifact",
+    ]
+
+    resp = client.post(f"/decks/{token_deck}/proxies/tokens", follow_redirects=False,
+                       data={"tokens": "1", "style": "text", "skip": ["A", "B & C"], "junk": "1"})
+    assert resp.status_code == 303
+    assert resp.headers["location"] == (
+        f"/decks/{token_deck}/proxies?tokens=1&style=text&skip=A&skip=B+%26+C&notice=Looked+up+6+tokens.")
+    assert [sorted(ids) for ids in asked] == [sorted(TOKENS)]
+
+    page = client.get(resp.headers["location"]).text
+    assert "Looked up 6 tokens." in page
+    assert "Look up token text" not in page
+    assert _texts(page)[3:] == [
+        "Incubator Token Artifact — Incubator {2}: Transform this artifact.",
+        "Phyrexian Colorless Token Artifact Creature — Phyrexian 0/0",
+        "Insect Black Token Creature — Insect 0/1",
+        "Insect Green Token Creature — Insect Flying, deathtouch 1/1",  # in1 and in2 are one token
+        "Ooze Black and Green Token Creature — Ooze Its size is X. */*",
+        "Sol Ring Token Artifact {T}: Add {C}{C}.",
+    ]
+    assert len(_images(_page(client, token_deck, tokens="1"))) == 3 + 6  # both Insects, both Incubator faces
+    client.post(f"/decks/{token_deck}/proxies/tokens")
+    assert len(asked) == 1
+    for path in (cache_dir / "tokens").iterdir():
+        assert "prices" not in json.loads(path.read_text())
+
+
+def test_a_looked_up_token_never_stands_in_for_a_card_of_its_name(client, token_deck, cache_dir, monkeypatch):
+    before = cardinfo.default_printing("Sol Ring")["id"]
+    _scryfall(monkeypatch)
+    client.post(f"/decks/{token_deck}/proxies/tokens")
+    scryfall.invalidate_cache()
+    assert scryfall.cached_token("solt")["name"] == "Sol Ring"
+    assert cardinfo.default_printing("Sol Ring")["id"] == before
+    assert "solt" not in {c["id"] for c in scryfall.cached_cards()}
+
+
+def test_deck_page_lists_looked_up_tokens_of_one_name_apart(client, token_deck, monkeypatch):
+    assert client.get(f"/decks/{token_deck}").text.count("<strong>Insect</strong>") == 1
+    _scryfall(monkeypatch)
+    client.post(f"/decks/{token_deck}/proxies/tokens")
+    page = client.get(f"/decks/{token_deck}").text
+    assert re.findall(r"<strong>Insect</strong> (\S+)", page) == ["0/1", "1/1"]
+
+
+def test_a_new_link_joins_the_looked_up_token_of_its_name(client, token_deck, monkeypatch):
+    """Only in1 is known: in2 and in3 go with it as before, and can still be looked up."""
+    _scryfall(monkeypatch, {"in1": TOKENS["in1"]})
+    resp = client.post(f"/decks/{token_deck}/proxies/tokens", data={"tokens": "1", "style": "text"})
+    assert "Looked up 1 token. Scryfall doesn&#39;t know 5 of them." in resp.text
+    assert "Look up token text" in resp.text
+    assert [t for t in _texts(resp.text) if t.startswith("Insect")] == [
+        "Insect Green Token Creature — Insect Flying, deathtouch 1/1"]
+
+
+def test_token_lookup_failure_is_shown(client, token_deck, monkeypatch):
+    _scryfall(monkeypatch, status=503)
+    resp = client.post(f"/decks/{token_deck}/proxies/tokens", data={"tokens": "1"})
+    assert "Scryfall refused the request (503)" in resp.text
+    assert "Look up token text" in resp.text
+
+
+def test_only_the_owner_looks_up_tokens(db_path, token_deck, monkeypatch):
+    asked = _scryfall(monkeypatch)
+    conn = db.connect(db_path)
+    alex = users.create(conn, "Alex", "alex@example.com")
+    conn.close()
+    friend = _client(db_path, alex.id)
+    assert "Look up token text" not in _page(friend, token_deck, tokens="1")
+    assert friend.post(f"/decks/{token_deck}/proxies/tokens").status_code == 403
+    assert _client(db_path, 1).post("/decks/99999/proxies/tokens").status_code == 404
+    assert asked == []
+    assert "Look up token text" in _page(_client(db_path, 1), token_deck, tokens="1")
+    assert "Look up token text" not in _page(_client(db_path, 1), token_deck)
