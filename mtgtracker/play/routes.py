@@ -9,6 +9,7 @@ import hmac
 import json
 import os
 import sqlite3
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -518,9 +519,17 @@ LOBBY_DECK_KEYS = (
 )
 
 
+# One poll at a time reads its decks: a few dozen ms of work that keeps letting go of Python's interpreter
+# lock and then waits for whoever else is busy to give it back. With 1,000 cards in decks, 14 polls took 3.7 s
+# side by side and 0.6 s in turn. Nothing under it waits for a network.
+_DECKS_LOCK = threading.Lock()
+
+
 def _tracker_decks(conn: sqlite3.Connection, person_id: int, own: bool = False) -> list[dict]:
+    with _DECKS_LOCK:
+        rows = queries.list_decks(conn, person_id)
     out = []
-    for d in queries.list_decks(conn, person_id):
+    for d in rows:
         if d["commander"]:
             enriched = with_blurb(d, own)
             colors = "".join(d.get("identity") or ())

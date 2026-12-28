@@ -2,6 +2,8 @@
 and in the Discord Activity, and a poll that changes nothing leaves nothing in the database."""
 
 import sqlite3
+import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
 import pytest
@@ -182,3 +184,31 @@ def test_a_start_clears_the_lobbys_old_error(client, forge, monkeypatch, db_path
     monkeypatch.setattr(play, "start_table", start_table)
     assert _lobby(client, code, start=True).json()["error"] is None
     assert [(v["starting"], v["error"]) for v in seen] == [(True, None)]
+
+
+def test_polls_read_their_decks_one_at_a_time(db_path, cache_dir, monkeypatch):
+    """Side by side they wait on each other for seconds (play/routes.py _DECKS_LOCK)."""
+    busy, most, real = [], [], play.queries.list_decks
+
+    def list_decks(conn, person_id):
+        busy.append(1)
+        most.append(len(busy))
+        time.sleep(0.02)
+        try:
+            return real(conn, person_id)
+        finally:
+            busy.pop()
+
+    def poll(_):
+        conn = db.connect(db_path)
+        try:
+            return play.lobby_decks(conn, 1, own=True)
+        finally:
+            conn.close()
+
+    monkeypatch.setattr(play.queries, "list_decks", list_decks)
+    with ThreadPoolExecutor(6) as pool:
+        answers = list(pool.map(poll, range(6)))
+    assert answers[0]
+    assert all(a == answers[0] for a in answers)
+    assert (len(most), max(most)) == (6, 1)
