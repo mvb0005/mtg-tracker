@@ -75,7 +75,7 @@ The CLI defaults to `data/mtgtracker.db` and `receipts/`, and every command runs
   - `identity_pips()` renders the colors as mana symbols.
   - `--ink-*` colors are text-safe on `--bg` in both modes. Other pages use the neutral `--ink-C`.
 
-**Deck page order:** header, ledger (on list, here, away, to buy, borrowable, and for the owner cost basis, recorded price and gain, with a line under it saying how many cards they cover), action bar (`.deck-actions`: Assemble primary when there is work, Modify, Export; Assemble and Modify owner-only), notes summary (owner-only `<details>`, one line with the first note line), collapsed breakdown, the cards, then `.deck-secondary` (pull list, borrow/acquire checklists).
+**Deck page order:** header, ledger (on list, here, away, to buy, borrowable, and for the owner cost basis, recorded price and gain, with a line under it saying how many cards they cover), action bar (`.deck-actions`: Assemble primary when there is work, Modify, Export, Print proxies; Assemble and Modify owner-only), notes summary (owner-only `<details>`, one line with the first note line), collapsed breakdown, the cards, then `.deck-secondary` (pull list, borrow/acquire checklists).
 
 **Deck breakdown and list view:** the deck page has a collapsed-by-default breakdown (a `<details>`, one summary line, between the notes and the cards) built by `web/breakdown.py` from the display groups: a mana curve of non-land cards, mana colors (each non-land card counted once, with Multicolor and Colorless buckets), and card types. It's plain HTML with no chart library. Mana colors use the `--mana-*` tokens, the dataviz skill's validated categorical hues mapped to mana meaning; re-run `validate_palette.js` if you change them. **Color buckets** are `breakdown._color_key`:
 - a card's own color(s) in WUBRG order: "R", or "UR" for a multicolor card, labelled "Blue-Red"
@@ -196,6 +196,12 @@ Each bucket carries a CSS `fill` (`_fill`), which templates use as inline `backg
 - **decklist:** "Commander"/"Deck" sections, front-face names, and `(SET) number` plus `*F*`/`*E*` for owned pinned copies. It round-trips through `importers/decklist_text.parse` (tested).
 - **shopping:** what's still to acquire after friends' copies. It is the assembly plan's acquire list: wants minus the owner's free copies minus what friends have between them (`tests/test_assembly.py` checks they agree).
 - **borrow-{friend id}:** each friend's borrow list.
+
+**Proxy print sheets** (`/decks/{id}/proxies`, "Print proxies" on every deck page, friends included): the deck at true size, 63 x 88 mm, 3 x 3 on Letter or A4, through the browser's print dialog. `web/proxies.py` picks the cards from a `get_deck()` result and turns them into slots; every option is a GET parameter.
+- **Which cards:** `cards=all|missing|changed`. `missing` is the assembly plan's borrow and acquire lines, so unlike the shopping list it keeps what friends could lend. `changed` (with `since=N`) is what the list has now over version N. `basics=1` and `tokens=1` add those; `skip=NAME` (repeated) leaves a card out.
+- **Styles:** `style=image|text`. A card with no cached picture prints as text. A double-faced card takes two slots (`art.back_image`), a split or adventure card one.
+- **Scryfall's image rules:** nothing is drawn over a picture and it is never cropped or stretched (`object-fit: contain`). "Not for sale" goes in the page margin; only text cards say PROXY.
+- **`static/proxies.css` is a second stylesheet on purpose:** its `@page { margin: 0 }` would change how every page prints. Pictures and symbols there load eagerly, since lazy ones can be missing from the print.
 
 **Collection import** (`importers/collection_csv.py`, migration 0007): a collection CSV becomes the target user's lots, one per copy, with no transaction.
 - **Formats:** columns are matched by header alias, so ManaBox, Moxfield, Archidekt, or any CSV with a Name column works. `parse()` is all or nothing and raises `CollectionImportError` naming the line.
