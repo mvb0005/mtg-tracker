@@ -7,7 +7,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from fastapi import Form, Request
+from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
+from starlette.requests import ClientDisconnect
 
 from mtgtracker import db, users
 from mtgtracker.web import telemetry
@@ -61,9 +64,9 @@ def test_a_minute_is_one_exact_line_per_route(app, browser, lines, monkeypatch):
         assert browser.get(path).status_code == 200
     app.state.telemetry.flush()
     assert lines() == [
-        '{"msg":"tr.min","ev":"tr.min","route":"/api/v1/decks/{deck_id}","n":1,"n5xx":0,"slow":0,"p50_ms":4,"p95_ms":4,"max_ms":4}',
-        '{"msg":"tr.min","ev":"tr.min","route":"/decks/{deck_id}","n":2,"n5xx":0,"slow":0,"p50_ms":4,"p95_ms":4,"max_ms":4}',
-        '{"msg":"tr.min","ev":"tr.min","route":"/static/*","n":1,"n5xx":0,"slow":0,"p50_ms":4,"p95_ms":4,"max_ms":4}',
+        '{"msg":"tr.min","ev":"tr.min","route":"/api/v1/decks/{deck_id}","n":1,"n5xx":0,"gone":0,"slow":0,"p50_ms":4,"p95_ms":4,"max_ms":4}',
+        '{"msg":"tr.min","ev":"tr.min","route":"/decks/{deck_id}","n":2,"n5xx":0,"gone":0,"slow":0,"p50_ms":4,"p95_ms":4,"max_ms":4}',
+        '{"msg":"tr.min","ev":"tr.min","route":"/static/*","n":1,"n5xx":0,"gone":0,"slow":0,"p50_ms":4,"p95_ms":4,"max_ms":4}',
         '{"msg":"tr.min","ev":"tr.min","loop_lag_max_ms":0,"rss_mb":118,"fe_dropped":0}',
     ]
 
@@ -158,6 +161,90 @@ def test_every_500_prints_however_many_there_are(app, browser, lines, monkeypatc
         browser.get("/boom")
     assert [json.loads(line)["status"] for line in lines()] == [500] * 12
     assert _minute(app, lines)["/boom"]["n5xx"] == 12
+
+
+# --- clients that hang up ---
+
+def _hang_up(app, path, body=b"", content_type="application/json", mid_response=False):
+    """POSTs `body` and hangs up before the rest of it, or once the response has started. The statuses sent;
+    raises what the server would log."""
+    answered = asyncio.Event()
+    messages = [{"type": "http.request", "body": body, "more_body": True}] if body else []
+    sent = []
+
+    async def receive():
+        if messages:
+            return messages.pop(0)
+        if mid_response:
+            await answered.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            sent.append(message["status"])
+            answered.set()
+
+    scope = {
+        "type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}, "http_version": "1.1",
+        "method": "POST", "scheme": "http", "path": path, "raw_path": path.encode(), "root_path": "",
+        "query_string": b"", "client": ("127.0.0.1", 1), "server": ("testserver", 80),
+        "headers": [(b"host", b"testserver"), (b"content-type", content_type.encode()),
+                    (b"content-length", b"500")],
+    }
+    asyncio.run(app(scope, receive, send))
+    return sent
+
+
+FORM = "application/x-www-form-urlencoded"
+
+
+@pytest.mark.parametrize("body", [b"", b'{"deckId":'])
+def test_a_client_that_hangs_up_mid_request_is_gone_not_a_500(app, lines, body):
+    _hang_up(app, "/play/lobby/abcdef12", body)
+    _hang_up(app, "/play/end", body, FORM)
+    assert lines() == []
+    minute = _minute(app, lines)
+    for route in ("/play/lobby/{code}", "/play/end"):
+        assert minute[route] == {"msg": "tr.min", "ev": "tr.min", "route": route, "n": 0, "n5xx": 0,
+                                 "gone": 1, "slow": 0, "p50_ms": 0, "p95_ms": 0, "max_ms": 0}
+
+
+def test_a_body_fastapi_reads_itself_is_gone_too(app, lines):
+    @app.post("/typed")
+    def typed(a: str = Form(...)):
+        return a
+
+    _hang_up(app, "/typed", b"a=1", FORM)
+    assert (_minute(app, lines)["/typed"]["gone"], lines()) == (1, [])
+
+
+def test_a_real_failure_after_the_client_left_is_still_a_500(app, lines):
+    @app.post("/boom")
+    async def boom(request: Request):
+        try:
+            await request.body()
+        except ClientDisconnect:
+            raise RuntimeError("boom") from None
+
+    with pytest.raises(RuntimeError):
+        _hang_up(app, "/boom")
+    assert json.loads(lines()[0])["status"] == 500
+    minute = _minute(app, lines)["/boom"]
+    assert (minute["n"], minute["n5xx"], minute["gone"]) == (1, 1, 0)
+
+
+def test_a_client_that_leaves_mid_response_counts_as_answered(app, lines):
+    @app.post("/big")
+    async def big():
+        async def chunks():
+            yield b"x"
+            raise ClientDisconnect
+
+        return StreamingResponse(chunks())
+
+    assert _hang_up(app, "/big", mid_response=True) == [200]
+    minute = _minute(app, lines)["/big"]
+    assert (minute["n"], minute["n5xx"], minute["gone"]) == (1, 0, 0)
 
 
 def test_requests_that_reach_no_route_are_counted(db_path, cache_dir, lines):

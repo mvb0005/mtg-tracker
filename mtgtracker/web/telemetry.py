@@ -3,6 +3,7 @@ stored here, and nothing in this module opens the database.
 
 - `tr.slow`: a request that took over a second (the first few per route a minute), or any 5xx (every one).
 - `tr.min`: once a minute, one line per route used, plus one line without a route for the process itself.
+  A client that hung up before its request was answered is only its `gone`: no error, no time, no traceback.
 - `fe.page`, `fe.err`: what static/telemetry.js posts to /telemetry about a page.
 
 What a line may never hold: a query string, a header, a body, a raw path (`/play/lobby/<code>` is an invite)
@@ -68,10 +69,10 @@ class Timings:
     """One route's requests in the current minute, as counts in buckets about 19% wide, so memory doesn't
     grow with traffic. The percentiles are a bucket's upper edge."""
 
-    __slots__ = ("buckets", "max_ms", "n", "n5xx", "slow")
+    __slots__ = ("buckets", "gone", "max_ms", "n", "n5xx", "slow")
 
     def __init__(self):
-        self.n = self.n5xx = self.slow = 0
+        self.n = self.n5xx = self.slow = self.gone = 0
         self.max_ms = 0.0
         self.buckets: Counter[int] = Counter()
 
@@ -116,6 +117,9 @@ class Telemetry:
         if status >= 500 or (ms > SLOW_MS and t.slow <= MAX_SLOW_LINES):
             emit("tr.slow", route=route, ms=round(ms), status=status)
 
+    def gone(self, route: str) -> None:
+        self.routes.setdefault(route, Timings()).gone += 1
+
     def allow(self, client: str) -> bool:
         if self.clients[client] >= MAX_PER_CLIENT or (
             client not in self.clients and len(self.clients) >= MAX_CLIENTS
@@ -128,8 +132,8 @@ class Telemetry:
     def flush(self) -> None:
         """Print the minute and start the next one."""
         for route, t in sorted(self.routes.items()):
-            emit("tr.min", route=route, n=t.n, n5xx=t.n5xx, slow=t.slow, p50_ms=t.percentile(0.5),
-                 p95_ms=t.percentile(0.95), max_ms=round(t.max_ms))
+            emit("tr.min", route=route, n=t.n, n5xx=t.n5xx, gone=t.gone, slow=t.slow,
+                 p50_ms=t.percentile(0.5), p95_ms=t.percentile(0.95), max_ms=round(t.max_ms))
         rss = rss_mb()
         emit("tr.min", loop_lag_max_ms=round(self.lag_ms), **({} if rss is None else {"rss_mb": rss}),
              fe_dropped=self.dropped)
@@ -153,7 +157,9 @@ class Telemetry:
 
 class Middleware:
     """Times every request until its response starts, so a slow download isn't a slow page. Plain ASGI and
-    outermost: it sees the other middlewares' refusals and the exceptions that become a 500."""
+    outermost: it sees the other middlewares' refusals and the exceptions that become a 500. A client that
+    hangs up while its body is read (a page that navigates away cancels its polls) ends here, whichever route
+    was reading."""
 
     def __init__(self, app, telemetry: Telemetry):
         self.app, self.telemetry = app, telemetry
@@ -163,21 +169,38 @@ class Middleware:
             await self.app(scope, receive, send)
             return
         start = time.perf_counter()
-        started = False
+        started = left = False
+
+        async def watched_receive():
+            nonlocal left
+            message = await receive()
+            left = left or message["type"] == "http.disconnect"
+            return message
 
         async def timed_send(message):
             nonlocal started
             if message["type"] == "http.response.start" and not started:
                 started = True
-                self.record(scope, start, message["status"])
+                # FastAPI answers 400 when a body it reads itself breaks off
+                if left and message["status"] < 500:
+                    self.gone(scope)
+                else:
+                    self.record(scope, start, message["status"])
             await send(message)
 
         try:
-            await self.app(scope, receive, timed_send)
+            await self.app(scope, watched_receive, timed_send)
+        except ClientDisconnect:
+            if not started:
+                self.gone(scope)
         except Exception:
             if not started:
                 self.record(scope, start, 500)
             raise
+
+    def gone(self, scope) -> None:
+        with contextlib.suppress(Exception):
+            self.telemetry.gone(route_of(scope))
 
     def record(self, scope, start: float, status: int) -> None:
         with contextlib.suppress(Exception):
