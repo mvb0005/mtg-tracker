@@ -13,7 +13,7 @@
     <section class="token">
       <img class="token-art" src="{{ t.image }}" alt="{{ t.name }} ({{ t.type_line }})" loading="lazy" referrerpolicy="no-referrer">
       <div class="token-body">
-        <div class="token-name"><strong>{{ t.name }}</strong> <span class="subtle">{{ t.type_line | replace("Token ", "", 1) }}</span></div>
+        <div class="token-name"><strong>{{ t.name }}</strong>{% if t.facts and t.facts.faces[0].stats %} {{ t.facts.faces[0].stats }}{% endif %} <span class="subtle">{{ t.type_line | replace("Token ", "", 1) }}</span></div>
         <div class="token-from">Made by {{ t.sources | length }} card{{ "s" if t.sources | length != 1 }}</div>
         <ul class="token-sources">
           {% for c in t.sources %}

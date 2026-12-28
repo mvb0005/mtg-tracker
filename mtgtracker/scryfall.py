@@ -385,6 +385,48 @@ def fetch_collection(identifiers: list[dict]) -> list[dict | None]:
     return results
 
 
+# What a token's file leaves out: a Treasure links to hundreds of cards, and nothing here reads its prices.
+_TOKEN_DROPS = ("all_parts", "prices", "purchase_uris", "related_uris")
+_tokens: dict[Path, dict] = {}
+
+
+def cached_token(token_id: str) -> dict | None:
+    """A token card from CACHE_DIR/tokens/, never hitting the network; None
+    until fetch_tokens has asked for it."""
+    path = CACHE_DIR / "tokens" / f"{token_id}.json"
+    if path not in _tokens:
+        try:
+            _tokens[path] = json.loads(path.read_text())
+        except FileNotFoundError:
+            return None
+    return _tokens[path]
+
+
+def fetch_tokens(token_ids: list[str]) -> list[str]:
+    """Look up token cards by Scryfall id (75 per request) and cache each as
+    CACHE_DIR/tokens/<id>.json. Ids already cached aren't asked again.
+    Returns the ids Scryfall doesn't know. They have their own folder because
+    some tokens are named like a real card (Llanowar Elves): in cards/ one
+    could become that card's default printing or answer a lookup by name. An
+    explicit user action only, never called on page load."""
+    missing = [i for i in dict.fromkeys(token_ids) if cached_token(i) is None]
+    if not missing:
+        return []
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    tokens_dir = CACHE_DIR / "tokens"
+    with httpx.Client(timeout=30) as client:
+        for start in range(0, len(missing), 75):
+            idents = [{"id": i} for i in missing[start:start + 75]]
+            resp = _send(client, "POST", "https://api.scryfall.com/cards/collection",
+                         json={"identifiers": idents}, headers=headers)
+            resp.raise_for_status()
+            tokens_dir.mkdir(parents=True, exist_ok=True)
+            for card in resp.json().get("data", []):
+                kept = {k: v for k, v in card.items() if k not in _TOKEN_DROPS}
+                (tokens_dir / f"{card['id']}.json").write_text(json.dumps(kept))
+    return [i for i in missing if cached_token(i) is None]
+
+
 _cached_cards: dict[str, object] = {}
 
 # How often cached_cards() re-checks every cache file's mtime. In between it

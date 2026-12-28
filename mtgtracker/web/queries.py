@@ -273,19 +273,34 @@ def get_deck(
 
 def deck_tokens(groups: list[dict]) -> list[dict]:
     """Every token (or emblem) the deck's cards can make, wanted cards
-    included: {name, type_line, image, sources (the deck's display rows for
-    the cards that make it, one per name)}, by name. Only as complete as the
-    Scryfall cache and its `all_parts` links."""
-    tokens: dict[tuple[str, str], dict] = {}
-    for g in groups:
-        for t in cardinfo.tokens_for(g.get("scryfall_id"), g["card_name"]):
-            entry = tokens.setdefault((t["name"], t["type_line"]), {
-                "name": t["name"], "type_line": t["type_line"],
-                "image": cardinfo.token_image(t["id"]), "sources": [],
-            })
-            if all(src["card_name"] != g["card_name"] for src in entry["sources"]):
-                entry["sources"].append(g)
-    return sorted(tokens.values(), key=lambda t: (t["name"].casefold(), t["type_line"]))
+    included: {name, type_line, image, facts (cardinfo.token_facts, None until
+    looked up), sources (the deck's display rows for the cards that make it,
+    one per name)}, by name. Looked-up tokens are told apart by oracle id, so
+    a 5/5 and a 6/6 Dragon are two. One that isn't goes by name and type, with
+    a looked-up token of that name and type if there is one. Only as complete
+    as the Scryfall cache and its `all_parts` links."""
+    links = [(g, t, cardinfo.token_facts(t["id"]))
+             for g in groups for t in cardinfo.tokens_for(g.get("scryfall_id"), g["card_name"])]
+    tokens: dict[object, dict] = {}
+    named: dict[tuple[str, str], object] = {}  # name and type -> the first key in `tokens` with them
+    for g, t, facts in sorted(links, key=lambda link: link[2] is None):  # looked up first
+        name = (t["name"], t["type_line"])
+        key = (facts and facts["oracle_id"]) or named.get(name, name)
+        named.setdefault(name, key)
+        entry = tokens.setdefault(key, {
+            "name": t["name"], "type_line": t["type_line"],
+            "image": cardinfo.token_image(t["id"]), "facts": facts, "sources": [],
+        })
+        if all(src["card_name"] != g["card_name"] for src in entry["sources"]):
+            entry["sources"].append(g)
+    return sorted(tokens.values(), key=lambda t: (
+        t["name"].casefold(), t["type_line"], (t["facts"]["faces"][0]["stats"] or "") if t["facts"] else ""))
+
+
+def missing_tokens(groups: list[dict]) -> list[str]:
+    """Scryfall ids of the tokens these cards make that aren't looked up yet."""
+    ids = {t["id"]: None for g in groups for t in cardinfo.tokens_for(g.get("scryfall_id"), g["card_name"])}
+    return [i for i in ids if scryfall.cached_token(i) is None]
 
 
 def _name_keys(card_name: str) -> set[str]:

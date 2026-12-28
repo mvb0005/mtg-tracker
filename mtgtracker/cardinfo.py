@@ -307,18 +307,45 @@ def token_image(token_id: str) -> str:
     return f"https://cards.scryfall.io/normal/front/{token_id[0]}/{token_id[1]}/{token_id}.jpg"
 
 
+_COLOR_WORDS = {"W": "White", "U": "Blue", "B": "Black", "R": "Red", "G": "Green"}
+
+
+def token_facts(token_id: str) -> dict | None:
+    """What a looked-up token is: its CardInfo as `art`, and `faces` like
+    CardInfo's plus each one's `color` in words (a token has no mana cost to
+    show it). None until it is looked up (scryfall.fetch_tokens)."""
+    card = scryfall.cached_token(token_id)
+    if card is None:
+        return None
+    art = _info(card, exact=True)
+    faces = []
+    for face, raw in zip(art.faces, card.get("card_faces") or [card], strict=True):
+        colors = raw.get("colors", card.get("colors")) or []
+        words = " and ".join(_COLOR_WORDS[c] for c in WUBRG if c in colors)
+        if not words and "Creature" in (face["type_line"] or ""):
+            words = "Colorless"
+        faces.append({**face, "color": words})
+    return {"oracle_id": card.get("oracle_id"), "art": art, "faces": tuple(faces)}
+
+
 def tokens_for(scryfall_id: str | None, card_name: str) -> list[dict]:
     """Tokens (and emblems) a card makes, from Scryfall's `all_parts` links
     on every cached printing of it, the card's own printing first: each
-    {id, name, type_line}, one per (name, type line)."""
+    {id, name, type_line}. Printings link different printings of one token, so
+    each (name, type line) comes from the first printing that has it; two ids
+    for it there are two tokens (a 1/1 and a 4/4 of one name)."""
     idx = index()
     own = idx.by_id.get(scryfall_id) if scryfall_id else None
-    found: dict[tuple[str, str], dict] = {}
+    found: dict[tuple[str, str], dict[str, dict]] = {}
     for card in ([own] if own else []) + printings_named(card_name):
+        here: dict[tuple[str, str], dict[str, dict]] = {}
         for part in card.get("all_parts") or []:
             if part.get("component") != "token" or part["id"] == card["id"]:
                 continue
-            found.setdefault((part["name"], part.get("type_line") or ""), {
-                "id": part["id"], "name": part["name"], "type_line": part.get("type_line") or "",
-            })
-    return list(found.values())
+            type_line = part.get("type_line") or ""
+            here.setdefault((part["name"], type_line), {})[part["id"]] = {
+                "id": part["id"], "name": part["name"], "type_line": type_line,
+            }
+        for key, parts in here.items():
+            found.setdefault(key, parts)
+    return [part for parts in found.values() for part in parts.values()]
