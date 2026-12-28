@@ -109,4 +109,4 @@ if (copyBtn && linkInp) {
 window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
 
 send().catch(pollFailed);
-setInterval(() => send().catch(pollFailed), POLL_MS);
+setInterval(() => { if (!leaving) send().catch(pollFailed); }, POLL_MS); // leaving would only cancel it

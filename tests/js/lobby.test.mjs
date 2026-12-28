@@ -317,6 +317,9 @@ test('everyone with a seat goes to the table when someone else starts the game',
   await page.poll(onTable('m1'));
   assert.equal(location.href, '/play/table/m1/?ticket=t');
   assert.match(page.root.textContent, /Starting…/, 'no flash of an empty seat list on the way');
+  page.asked = null;
+  await page.poll(onTable('m1'));
+  assert.equal(page.asked, null, 'no more polls for the navigation to cancel');
 });
 
 test('coming back from the table shows the way to your seat, and the next game takes you along', async () => {
