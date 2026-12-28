@@ -116,7 +116,8 @@ def test_clients_that_hung_up_are_shown_and_are_no_error(tmp_path):
     assert files["tracker.json"]["routes"][1]["p95_ms_typical_minute"] is None
     assert (c.numbers["tracker_5xx"], c.numbers["tracker_client_hung_up"]) == (0, 5)
     assert not [f for f in c.findings if f["file"] == "tracker.json"]
-    assert "; tracker 5xx 0 in the 72% recorded, clients that hung up 5 " in review.five_lines(c, summary, "")[1]
+    line = review.five_lines(c, summary, "")[1]
+    assert "; tracker 5xx 0 in the 72% recorded, clients that hung up 5 " in line
     assert review.SOURCE["tracker_client_hung_up"] == "tracker log"
 
 
