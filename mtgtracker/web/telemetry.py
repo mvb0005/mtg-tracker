@@ -3,7 +3,8 @@ stored here, and nothing in this module opens the database.
 
 - `tr.slow`: a request that took over a second (the first few per route a minute), or any 5xx (every one).
 - `tr.min`: once a minute, one line per route used, plus one line without a route for the process itself.
-  A client that hung up before its request was answered is only its `gone`: no error, no time, no traceback.
+  A client that hung up while its request's body was being read is only its `gone`: no error, no time, no
+  traceback. One that leaves later isn't noticed: its request counts as the answer it would have got.
 - `fe.page`, `fe.err`: what static/telemetry.js posts to /telemetry about a page.
 
 What a line may never hold: a query string, a header, a body, a raw path (`/play/lobby/<code>` is an invite)

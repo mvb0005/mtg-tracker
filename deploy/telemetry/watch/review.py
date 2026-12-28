@@ -1058,8 +1058,9 @@ def tracker_file(c):
     return {
         "about": "The tracker site's own timing of its requests, by route template, and page loads as "
                  "browsers saw them "
-        "(fe.page; the Discord lobby sends none). client_hung_up: the browser left before its "
-        "answer, as a page that navigates away does; not an error, and in none of the other counts. "
+        "(fe.page; the Discord lobby sends none). client_hung_up: the browser left while its "
+        "request was read, as a page that navigates away does; not an error, in none of the other counts. "
+        "One that leaves later still counts as answered, maybe slowly. "
         "Percentiles are by minute, as in tables.json.",
         "process": {
             "loop_lag_max_ms": num(p.get("lag")),

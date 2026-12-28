@@ -86,7 +86,7 @@ A `.jsonl` file rotates at 10 MB and keeps 4 old ones: over two weeks of probes,
   clean minutes; a failure within 30 minutes of the last one reopens it. `what` is the layer that failed.
 - **Degraded:** two failed or slow node checks within 2 minutes (`stall:node`; a run of pings that lost any is one), two
   stalls of WSL itself within 2 minutes (`stall:wsl`), a tracker restart, and what the stores show about tables, clicks and the tunnel (`RULES`). Periods within 30 minutes are one.
-  The tracker's rule is 3 or more 5xx in 5 minutes. A browser that hung up before its answer (`gone` in `tr.min`) is not one;
+  The tracker's rule is 3 or more 5xx in 5 minutes. A browser that hung up while its request was read (`gone` in `tr.min`) is not one;
   the review shows those beside the 5xx.
 - Nothing opens in the first 10 minutes after WSL starts, or in the first 2 after a pause of a minute or more.
 - A rollout in the 2 minutes before an outage marks it `deploy`, and it gets no review.
