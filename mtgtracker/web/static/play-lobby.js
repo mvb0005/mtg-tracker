@@ -3,6 +3,10 @@ const { createLobby, el } = await import(`/discord/static/lobby.js?v=${document.
 
 const POLL_MS = 1500;
 const HUNG_MS = 20000; // longer than the tracker itself waits for the game server
+// The same for a poll, which the next one waits for: also short enough that a hung one doesn't make us look gone
+// to the others (lobbies.STALE, 20 s), which would drop our pick.
+const POLL_HUNG_MS = 16000;
+let polling = false; // a poll isn't answered yet: more of them would only slow a slow server down
 let sent = 0; // the last change we sent: a poll answered after it is stale
 let picking = 0; // deck and AI changes not answered yet: the server may answer a later poll before them
 let leaving = false; // our game started and we're on our way to its table: keep the "Starting…" screen
@@ -16,6 +20,7 @@ async function send(change = {}) {
   const mine = Object.keys(change).length ? ++sent : sent;
   const pick = 'deckId' in change || 'opponents' in change;
   const early = !Object.keys(change).length && picking > 0;
+  const hung = Object.keys(change).length ? HUNG_MS : POLL_HUNG_MS;
   const slow = 'start' in change || 'importUrl' in change; // these can take a minute
   if (pick) picking += 1;
   const res = await fetch(location.pathname, {
@@ -23,7 +28,7 @@ async function send(change = {}) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(change),
     redirect: 'manual', // Cloudflare Access answers an ended sign-in with a redirect to its own page
-    signal: slow ? undefined : AbortSignal.timeout(HUNG_MS),
+    signal: slow ? undefined : AbortSignal.timeout(hung),
   }).catch(() => { throw new Error(UNREACHABLE); }).finally(() => { if (pick) picking -= 1; });
   if (res.status === 401 || res.type === 'opaqueredirect') throw new SignedOut('Your sign-in has ended.');
   if (!res.ok) throw new Error(`Lobby failed (${res.status})`);
@@ -108,5 +113,10 @@ if (copyBtn && linkInp) {
 // Back from the table with the Back button restores this page as it was left, mid-"Starting…": reload it.
 window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
 
-send().catch(pollFailed);
-setInterval(() => { if (!leaving) send().catch(pollFailed); }, POLL_MS); // leaving would only cancel it
+function poll() {
+  if (polling || leaving) return; // leaving would only cancel it
+  polling = true;
+  send().catch(pollFailed).finally(() => { polling = false; });
+}
+poll();
+setInterval(poll, POLL_MS);

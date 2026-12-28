@@ -413,6 +413,67 @@ test('a poll or a pick that hangs counts as failed in the end; a start or an imp
   assert.deepEqual([JSON.parse(page.asked.body), page.asked.signal], [{ start: true }, undefined]);
 });
 
+// A page whose every request waits until the test answers it: `asked` holds them in order.
+async function openSlowPage() {
+  const asked = [];
+  const timeout = AbortSignal.timeout;
+  AbortSignal.timeout = (ms) => ({ ms });
+  try {
+    const page = await openPage(seated());
+    globalThis.fetch = (_url, { body, signal }) => new Promise((ok, no) => asked.push({
+      body: JSON.parse(body),
+      signal,
+      answer: (r) => { ok({ ok: true, status: 200, type: 'basic', json: async () => r }); return tick(); },
+      fail: (e) => { no(e); return tick(); },
+    }));
+    return { page, asked, restore: () => { AbortSignal.timeout = timeout; } };
+  } catch (e) {
+    AbortSignal.timeout = timeout;
+    throw e;
+  }
+}
+
+test('one poll at a time: the next waits for an answer or a failure', async (t) => {
+  const { page, asked, restore } = await openSlowPage();
+  t.after(restore);
+  for (let i = 0; i < 5; i += 1) page.tick();
+  assert.equal(asked.length, 1, 'a slow server gets no pile of polls');
+  await asked[0].answer(seated());
+  page.tick();
+  page.tick();
+  assert.equal(asked.length, 2, 'answered: the next tick polls again');
+  await asked[1].fail(new DOMException('timed out', 'TimeoutError'));
+  page.tick();
+  assert.equal(asked.length, 3, 'a poll that hung does not end the polling');
+  assert.ok(asked[2].signal.ms > 15000, 'the tracker waits 15 s for a game server');
+  assert.ok(asked[2].signal.ms + 2 * 1500 < 20000, 'the others see you as gone after 20 s without a poll');
+});
+
+test('the first poll counts too', async () => {
+  let asked = 0;
+  const opened = openPage(seated());
+  globalThis.fetch = () => { asked += 1; return new Promise(() => {}); };
+  const page = await opened;
+  page.tick();
+  assert.equal(asked, 1);
+});
+
+test('what you do goes out at once during a slow poll, and the polls go on during a slow start', async (t) => {
+  const { page, asked, restore } = await openSlowPage();
+  t.after(restore);
+  page.tick();
+  page.root.querySelector('.lb-random').fire('click');
+  assert.deepEqual(asked.map((a) => Object.keys(a.body)), [[], ['opponents']]);
+  await asked[1].answer(seated({ opponents: ['b'] }));
+  page.tick();
+  assert.equal(asked.length, 2, 'the slow poll is still the one');
+  page.root.all((e) => e.attrs['data-key'] === 'start')[0].fire('click');
+  assert.deepEqual(asked[2].body, { start: true });
+  await asked[0].answer(seated());
+  page.tick();
+  assert.deepEqual(asked.slice(3).map((a) => a.body), [{}], 'the start is not answered yet');
+});
+
 test('a change that did not get through says so', async () => {
   const page = await openPage(seated());
   globalThis.fetch = async () => { throw lost; };
