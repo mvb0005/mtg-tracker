@@ -101,21 +101,31 @@ SECRETS = [
     ),
     (r"sk-ant-[A-Za-z0-9_-]+", "<credential>"),
     (r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", "<email>"),
-    (r"(/play/lobby/)[A-Za-z0-9_-]+", "/play/lobby/<code>"),  # its invite
+    (r"(?i)(/|%2F)play(/|%2F)lobby(/|%2F)[A-Za-z0-9_-]+", "/play/lobby/<code>"),  # its invite
     (r"(https?://[^ ?\"']+|/[A-Za-z0-9._~/%-]*)\?[^ \"'\n]+", "<url with a query>"),
 ]
 _SECRETS = [(re.compile(p), to) for p, to in SECRETS]
+LOBBY = r"(?:/|%2[Ff])play(?:/|%2[Ff])lobby(?:/|%2[Ff])(?P<lobby>[A-Za-z0-9_-]+)"
+_LOBBY = re.compile(LOBBY)
 
 
-def scrub(value):
+def lobby_name(code, lobbies):
+    """lobby-1, lobby-2...: which lobby, for one bundle's reader, without its code."""
+    return f"<lobby-{lobbies.setdefault(code, len(lobbies) + 1)}>"
+
+
+def scrub(value, lobbies=None):
+    """`lobbies` numbers the codes it meets, {code: number}; without it they all read <code>."""
     if isinstance(value, str):
+        if lobbies is not None:
+            value = _LOBBY.sub(lambda m: "/play/lobby/" + lobby_name(m["lobby"], lobbies), value)
         for pattern, to in _SECRETS:
             value = pattern.sub(to, value)
         return value
     if isinstance(value, dict):
-        return {scrub(k): scrub(v) for k, v in value.items()}
+        return {scrub(k, lobbies): scrub(v, lobbies) for k, v in value.items()}
     if isinstance(value, list | tuple):
-        return [scrub(v) for v in value]
+        return [scrub(v, lobbies) for v in value]
     return value
 
 
@@ -134,15 +144,15 @@ def dump(data):
 class Bundle:
     """The folder. Everything written goes through here: scrubbed first, then cut to its file's cap."""
 
-    def __init__(self, folder):
-        self.folder, self.cuts = folder, []
+    def __init__(self, folder, lobbies):
+        self.folder, self.lobbies, self.cuts = folder, lobbies, []
 
     def _write(self, name, text):
         (self.folder / name).write_text(text, encoding="utf-8", newline="\n")
 
     def json(self, name, data):
         """`data`'s lists hold the most important rows first: a cut takes the last ones of the longest."""
-        data, cut = scrub(data), {}
+        data, cut = scrub(data, self.lobbies), {}
         while len(dump(data).encode()) > CAPS[name] - 300:
             lists = [k for k, v in data.items() if isinstance(v, list) and v]
             if not lists:
@@ -160,7 +170,7 @@ class Bundle:
         self._write(name, dump(data))
 
     def text(self, name, lines):
-        lines, out, size = [scrub(x) for x in lines], [], 0
+        lines, out, size = [scrub(x, self.lobbies) for x in lines], [], 0
         for line in lines:
             line = line if len(line) <= 600 else line[:600] + " [cut]"
             size += len(line.encode()) + 1
@@ -1172,20 +1182,29 @@ def logs_lines(c):
     hide = "".join(f" | replace_regexp ({json.dumps(p)}, {json.dumps(to)})" for p, to in SECRETS)
     rows = c.stores.logs(
         "error lines",
-        f'{NS_VL} -ev:* ~"(?i)error|exception|fatal|killed|panic|traceback|warn|fail"{hide} | collapse_nums'
-        f" | stats by ({POD}, _msg) count() n, min(_time) first, max(_time) last | sort by (n desc)",
+        f'{NS_VL} -ev:* ~"(?i)error|exception|fatal|killed|panic|traceback|warn|fail"'
+        f" | extract_regexp {json.dumps(LOBBY)}{hide} | collapse_nums"
+        f" | stats by ({POD}, _msg, lobby) count() n, min(_time) first, max(_time) last | sort by (n desc)",
     )
     if rows is None:
         return ["NO ANSWER: the log store could not be read"]
     out = [
         "# Log lines that mention an error, warning or failure, by how often. <N> stands for any number.",
+        "# <lobby-N> stands for a lobby's code: the same N is the same lobby, in every file.",
         "# count | first | last | pod | line",
     ]
+
+    def line(r):
+        msg = STAMP.sub("", r["_msg"]).strip()
+        if r.get("lobby"):  # the store took the code out of the line and gave it beside it
+            msg = msg.replace("/play/lobby/<code>", "/play/lobby/" + lobby_name(r["lobby"], c.lobbies), 1)
+        return msg
+
     return [
         *out,
         *(
             f"{r['n']} | {r['first'][:19]}Z | {r['last'][:19]}Z | {r[POD]} | "
-            f"{STAMP.sub('', r['_msg']).strip()}"
+            f"{line(r)}"
             for r in rows
         ),
     ]
@@ -1331,6 +1350,7 @@ class Period:
     def __init__(self, root, stores, start, end):
         self.root, self.stores, self.start, self.end = root, stores, start, end
         self.numbers, self.findings, self.coverage = {}, [], {}
+        self.lobbies = {}  # {code: number}, for scrub
         self.probes, self.node, self.host, self.pods, self.losses, self.zero = [], [], [], [], [], []
         self.drops, self.pod_rows, self.games, self.deploys, self.incidents = None, {}, None, [], []
 
@@ -1348,7 +1368,8 @@ class Period:
 
 def build(folder, root, stores, start, end, title, incident=None, earlier=()):
     """Writes every file of the bundle and returns the Period and what summary.json says."""
-    c, b = Period(root, stores, start, end), Bundle(folder)
+    c = Period(root, stores, start, end)
+    b = Bundle(folder, c.lobbies)
     c.pods = pod_history(c)
     # tables_file needs the drops, the pods and the router's coverage, minutes.csv the probes and the node.
     for name, make in (

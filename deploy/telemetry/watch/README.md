@@ -57,7 +57,8 @@ first, so if Claude fails they stay, and the fifth line says why.
 `CLAUDE_CODE_OAUTH_TOKEN=...` in `~/.local/state/mtg-watch/claude.env` (mode 600).
 
 **What leaves this machine:** the bundle, to Anthropic. Tickets, tokens, cookies, emails, query strings and lobby codes are
-taken out of everything written. It is at most 200 KB; what a cap cut is listed in its `README.txt` and the report.
+taken out of everything written; a lobby is `<lobby-1>`, `<lobby-2>`..., the same one throughout a bundle. It is at most
+200 KB; what a cap cut is listed in its `README.txt` and the report.
 
 **Read a 0 with its coverage.** Each number comes with how much of the period its source recorded, and "not recorded" is never
 0. A store that doesn't answer is a finding. Lost tunnel connections are followed one by one through cloudflared's log, so

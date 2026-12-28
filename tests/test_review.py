@@ -215,6 +215,9 @@ def test_a_tunnel_still_down_at_the_end_and_one_down_from_the_start():
         "CF-Access-Client-Secret: 0f0f",
         "password=hunter2",
         "joined /play/lobby/hunter2",
+        "next=%2Fplay%2Flobby%2Fhunter2",
+        "next=%2fplay%2flobby%2fhunter2",
+        "https://x.org/play/lobby/hunter2?notice=a",
         "https://x.org/a?code=hunter2",
     ],
 )
@@ -234,6 +237,58 @@ def test_scrubber(text):
         assert secret not in got
 
 
+LOST_LOBBY = (
+    'ERR Request failed error="Incoming request ended abruptly: context canceled" connIndex=1 '
+    "dest=https://x.org/play/lobby/{} event=0 type=http"
+)
+
+
+def test_lobbies_are_told_apart_without_their_codes(tmp_path):
+    """The store takes the codes out of the lines of logs.txt before it counts them, and gives them beside."""
+    a, b, asked = "0123abcd", "deadbeef", {}
+    pod = {review.POD: "cloudflared-1"}
+    seen = {"first": "2026-12-27T06:30:00Z", "last": "2026-12-27T06:31:00Z"}
+    counted = [
+        {"n": n, **pod, "_msg": LOST_LOBBY.format("<code>"), "lobby": code, **seen}
+        for n, code in (("5", a), ("2", b))
+    ]
+    raw = [
+        {"_time": "2026-12-27T06:30:00.000Z", **pod, "_msg": f"at /play/lobby/{code} then /play/lobby/{a}"}
+        for code in (b, a, "00000001")
+    ]
+
+    class Lobbies(Recorded):
+        def _ask(self, store, name, path, parse, **params):
+            asked[name] = params["query"]
+            rows = {"error lines": counted, "raw lines": raw}.get(name)
+            if rows is None:
+                return super()._ask(store, name, path, parse, **params)
+            return parse("\n".join(json.dumps(r) for r in rows))
+
+    for folder in ("one", "two"):  # each bundle counts from 1
+        _, _, files = bundle(tmp_path / folder, Lobbies("live.json", *LIVE), incident="x")
+        lines = [x for x in files["logs.txt"].splitlines() if "context canceled" in x]
+        assert [x.split(" | ")[0] for x in lines] == ["5", "2"]
+        assert "/play/lobby/<lobby-1> " in lines[0]
+        assert "/play/lobby/<lobby-2> " in lines[1]
+        assert [x.split(" ", 2)[2] for x in files["raw.txt"].splitlines()[1:]] == [
+            f"at /play/lobby/<lobby-{n}> then /play/lobby/<lobby-1>" for n in (2, 1, 3)
+        ]
+        for path in (tmp_path / folder).iterdir():
+            text = path.read_text(encoding="utf-8")
+            assert not any(code in text for code in (a, b, "00000001")), path.name
+    query = asked["error lines"]
+    assert query.index("extract_regexp") < query.index("replace_regexp") < query.index("collapse_nums")
+
+
+def test_a_lobbys_number_survives_the_next_scrub():
+    """Claude's text about a bundle is scrubbed again for the report."""
+    text = review.scrub("x /play/lobby/0123abcd y", {})
+    assert text == "x /play/lobby/<lobby-1> y"
+    assert review.scrub(text) == review.scrub(text, {"ffffffff": 1}) == text
+    assert review.scrub("x /play/lobby/0123abcd y") == "x /play/lobby/<code> y"
+
+
 def test_scrubber_keeps_what_a_review_needs():
     for text in (
         "forge-table-a9125317d2f06991",
@@ -245,7 +300,7 @@ def test_scrubber_keeps_what_a_review_needs():
 
 
 def test_files_keep_to_their_caps_and_say_what_was_cut(tmp_path):
-    b = review.Bundle(tmp_path)
+    b = review.Bundle(tmp_path, {})
     b.json(
         "deploys.json", {"about": "x", "few": [1, 2], "many": [{"i": i, "t": TICKET} for i in range(5000)]}
     )
