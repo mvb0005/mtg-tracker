@@ -1,0 +1,54 @@
+/* The proxy print page only: @page applies to a whole document, so it can't live in style.css. */
+@page { margin: 0; }
+
+.proxy-controls fieldset { border: 0; padding: 0; margin: 0 0 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; }
+.proxy-controls legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
+.proxy-skip summary { cursor: pointer; color: var(--accent); }
+.proxy-skip-list { columns: 220px; column-gap: 20px; }
+.proxy-skip-list label { display: block; break-inside: avoid; padding: 2px 0 2px 24px; text-indent: -24px; }
+.proxy-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 14px 0; }
+.proxy-actions .btn { font: inherit; font-weight: 600; cursor: pointer; }
+.proxy-actions .btn:disabled { opacity: 0.5; cursor: default; }
+
+/* Paper stays black on white in dark mode. Three cards are 189 x 264 mm: on Letter that leaves 13 mm at the
+   sides and 7 mm above and below, on A4 10 mm at the sides, so the bar and the note go in the side margins. */
+.proxy-sheets { overflow-x: auto; }
+.proxy-sheet {
+  width: 215.9mm; height: 279mm; margin: 0 auto 20px; padding-top: 7.2mm; box-sizing: border-box;
+  display: grid; justify-content: center; align-content: start;
+  background: #fff; color: #000; box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
+}
+/* The cut lines are outlines in the gap between cards, never over a card. */
+.proxy-cards {
+  position: relative; height: 264.6mm;
+  display: grid; grid-template-columns: repeat(3, 63mm); grid-auto-rows: 88mm; gap: 0.3mm; align-content: start;
+}
+.proxy-card { width: 63mm; height: 88mm; box-sizing: border-box; outline: 1px solid #999; overflow: hidden; }
+/* contain: a Scryfall picture is a hair wider than 63:88 and must not be cropped or stretched. */
+.proxy-image { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: 3mm; }
+
+.proxy-text { padding: 3mm; display: flex; flex-direction: column; font: 8pt/1.25 Arial, Helvetica, sans-serif; }
+.proxy-face + .proxy-face { margin-top: 2mm; padding-top: 2mm; border-top: 1px solid #000; }
+.proxy-head { display: flex; justify-content: space-between; gap: 2mm; font-size: 1.15em; }
+.proxy-head strong { min-width: 0; overflow-wrap: anywhere; }
+.proxy-cost { flex: none; white-space: nowrap; }
+.proxy-type { margin: 1mm 0; padding-bottom: 1mm; border-bottom: 1px solid #999; font-weight: 600; }
+.proxy-rules { white-space: pre-line; }
+.proxy-stats { margin-top: 1mm; text-align: right; font-size: 1.15em; font-weight: 700; }
+.proxy-mark { margin-top: auto; padding-top: 1mm; font-size: 6pt; letter-spacing: 0.1em; }
+
+.proxy-bar, .proxy-note {
+  position: absolute; top: 0; box-sizing: border-box; writing-mode: vertical-rl;
+  font: 6pt/2.4mm Arial, Helvetica, sans-serif; white-space: nowrap;
+}
+.proxy-bar { right: calc(100% + 1.5mm); height: 63mm; width: 4mm; padding-right: 1.2mm; text-align: center; border: solid #000; border-width: 1px 1px 1px 0; }
+.proxy-note { left: calc(100% + 1.5mm); max-height: 100%; overflow: hidden; text-overflow: ellipsis; }
+
+@media print {
+  body { background: #fff; }
+  body > header, .proxy-controls, .empty { display: none; }
+  .page, main { display: block; max-width: none; margin: 0; padding: 0; }
+  .proxy-sheets { overflow: visible; }
+  .proxy-sheet { width: 100%; margin: 0; box-shadow: none; }
+  .proxy-sheet + .proxy-sheet { break-before: page; }
+}

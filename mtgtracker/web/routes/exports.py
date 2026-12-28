@@ -1,15 +1,16 @@
-"""Deck exports: decklist, shopping list, per-friend borrow lists."""
+"""Deck exports: decklist, shopping list, per-friend borrow lists, proxy print sheets."""
 
 from __future__ import annotations
 
 import sqlite3
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
+from mtgtracker import deckmods
 from mtgtracker.services import NotFoundError
 from mtgtracker.services import exports as export_service
-from mtgtracker.web import queries
+from mtgtracker.web import proxies, queries
 from mtgtracker.web.deps import get_conn, me, render
 
 router = APIRouter()
@@ -43,3 +44,31 @@ def deck_export_text(
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return PlainTextResponse(text, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@router.get("/decks/{deck_id}/proxies", response_class=HTMLResponse)
+def deck_proxies(
+    deck_id: int, request: Request, cards: str = "", since: str = "", style: str = "", basics: str = "",
+    tokens: str = "", skip: list[str] = Query([]), conn: sqlite3.Connection = Depends(get_conn),
+):
+    """Print sheets of the deck's cards at true size, for playtesting on
+    paper. Read-only, so friends can use it too. Unknown options fall back to
+    the defaults, like the deck page's filters."""
+    detail = export_detail(request, conn, deck_id)
+    earlier = {str(row["version"]): row["id"] for row in conn.execute(
+        "SELECT id, version FROM deck_versions WHERE deck_id = ? AND version < ? ORDER BY version DESC",
+        (deck_id, detail["deck"]["version"]),
+    )}
+    cards = cards if cards in proxies.CARDS and (cards != "changed" or earlier) else "all"
+    since = since if since in earlier else next(iter(earlier), "")
+    before = deckmods.version_names(conn, earlier[since]) if cards == "changed" else None
+    listed = proxies.choose(detail, cards, basics=basics == "1", before=before)
+    printed = proxies.slots([g for g in listed if g["card_name"] not in skip], tokens=tokens == "1")
+    return render(
+        request, "deck_proxies.html", deck=detail["deck"], identity=detail["identity"],
+        cards=cards, since=since, versions=list(earlier), style=style if style in proxies.STYLES else "image",
+        basics=basics == "1", tokens=tokens == "1", skip=skip, names=proxies.names(listed),
+        printed=len(printed), sheets=proxies.sheets(printed),
+        no_text=sorted({g["card_name"] for g in listed if not g["art"].faces}),
+        no_image=sorted({s["name"] for s in printed if not s["image"]}),
+    )

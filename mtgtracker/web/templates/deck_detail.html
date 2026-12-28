@@ -40,6 +40,7 @@
   {% if ask_enabled() %}<a class="btn" href="/decks/{{ deck.id }}/suggestions#ask">Ask Claude</a>{% endif %}
   {% endif %}
   <a class="btn" href="/decks/{{ deck.id }}/export">Export</a>
+  <a class="btn" href="/decks/{{ deck.id }}/proxies">Print proxies</a>
   {% if can_edit and to_assemble %}<span class="deck-actions-note subtle">From what you own:
     {%- for n, word in [(ac.fill, "fill"), (ac.swap, "swap"), (ac.equip, "put in the deck"), (ac.pull, "pull from other decks")] if n %}{{ "," if not loop.first }} {{ n }} {{ word }}{% endfor %}.</span>
   {% elif can_edit and not to_assemble and not acquire and not borrow_from %}<span class="deck-actions-note"><span class="tag ok">assembled</span> Every card on the list is in the deck.</span>

@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% set active = "decks" %}
+{% block title %}Print proxies: {{ deck.name }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', path='proxies.css') }}?v={{ static_version('proxies.css') }}">{% endblock %}
+{% block body_attrs %}{{ theme_attrs(identity) }}{% endblock %}
+{% macro choice(type, name, value, label, on) %}
+<label><input type="{{ type }}" name="{{ name }}" value="{{ value }}"{% if on %} checked{% endif %}> {{ label }}</label>
+{% endmacro %}
+{% block content %}
+<div class="proxy-controls">
+<header class="deck-hero">
+  <p class="eyebrow"><a href="/decks/{{ deck.id }}">{{ deck.name }}</a> <span aria-hidden="true">/</span> Print proxies</p>
+  <h1>Print proxies</h1>
+</header>
+<form method="get" action="/decks/{{ deck.id }}/proxies" id="proxy-form" autocomplete="off">
+  <fieldset>
+    <legend>Cards</legend>
+    {{ choice("radio", "cards", "all", "Whole deck", cards == "all") }}
+    {{ choice("radio", "cards", "missing", "Only cards not owned", cards == "missing") }}
+    {% if versions %}
+    <span>{{ choice("radio", "cards", "changed", "Added since", cards == "changed") }}
+      <select name="since" aria-label="Added since version">{% for v in versions %}<option value="{{ v }}"{% if v == since %} selected{% endif %}>version {{ v }}</option>{% endfor %}</select></span>
+    {% endif %}
+    {{ choice("checkbox", "basics", "1", "Basic lands", basics) }}
+    {{ choice("checkbox", "tokens", "1", "One of each token", tokens) }}
+  </fieldset>
+  <fieldset>
+    <legend>Style</legend>
+    {{ choice("radio", "style", "image", "Card image", style == "image") }}
+    {{ choice("radio", "style", "text", "Text only (saves ink)", style == "text") }}
+  </fieldset>
+  {% if names %}
+  <details class="proxy-skip"{% if skip %} open{% endif %}>
+    <summary>Leave cards out</summary>
+    <p class="subtle">Ticked cards are not printed.</p>
+    <div class="proxy-skip-list">
+      {% for name, n in names %}{{ choice("checkbox", "skip", name, n ~ " " ~ name, name in skip) }}{% endfor %}
+    </div>
+  </details>
+  {% endif %}
+  <div class="proxy-actions">
+    <button type="submit" class="btn" id="proxy-update">Update</button>
+    <button type="button" class="btn primary" id="proxy-print"{% if not printed %} disabled{% endif %}>Print</button>
+    <span role="status" id="proxy-status">{{ printed }} card{{ "s" if printed != 1 }} on {{ sheets | length }} page{{ "s" if sheets | length != 1 }}</span>
+  </div>
+</form>
+<p><strong>Print at 100% ("actual size"), not "fit to page".</strong> Letter or A4, portrait. The bar in each page's left margin should measure 63 mm, a card's width.</p>
+{% if style == "image" and no_image %}<p class="subtle">No picture cached, printed as text: {{ no_image | join(", ") }}.</p>{% endif %}
+{% if no_text %}<p class="subtle">No card text cached, so only the name is known: {{ no_text | join(", ") }}.</p>{% endif %}
+{% if tokens and style == "text" %}<p class="subtle">Tokens print with their name and type only: their text isn't cached.</p>{% endif %}
+</div>
+{% if not printed %}<p class="empty">No cards to print with these choices.</p>{% endif %}
+<div class="proxy-sheets">
+{% for sheet in sheets %}
+<section class="proxy-sheet" aria-label="Page {{ loop.index }}">
+  <div class="proxy-cards">
+    <div class="proxy-bar">63 mm at 100%</div>
+    <div class="proxy-note">Proxies for playtesting, not for sale · {{ loop.index }}/{{ sheets | length }} · {{ deck.name }}</div>
+    {% for s in sheet %}
+    {% if style == "image" and s.image %}
+    <div class="proxy-card"><img class="proxy-image" src="{{ s.image }}" alt="{{ s.name }}" referrerpolicy="no-referrer"></div>
+    {% else %}
+    <div class="proxy-card proxy-text">
+      {% for f in s.faces %}
+      <div class="proxy-face">
+        <div class="proxy-head"><strong>{{ f.name }}</strong> <span class="proxy-cost">{{ f.mana_cost | mana_symbols(lazy=False) }}</span></div>
+        {% if f.type_line %}<div class="proxy-type">{{ f.type_line }}</div>{% endif %}
+        <div class="proxy-rules">{{ f.oracle_text | mana_symbols(lazy=False) }}</div>
+        {% if f.stats %}<div class="proxy-stats">{{ f.stats }}</div>{% endif %}
+      </div>
+      {% endfor %}
+      <div class="proxy-mark">PROXY</div>
+    </div>
+    {% endif %}
+    {% endfor %}
+  </div>
+</section>
+{% endfor %}
+</div>
+<script>
+  // Long rules text: shrink that card's type until all of it fits.
+  for (const card of document.querySelectorAll(".proxy-text")) {
+    let size = 8;
+    while (card.scrollHeight > card.clientHeight && size > 3.5) card.style.fontSize = `${size -= 0.25}pt`;
+  }
+  const print = document.getElementById("proxy-print");
+  const status = document.getElementById("proxy-status");
+  document.getElementById("proxy-form").addEventListener("change", (event) => {
+    if (event.target.name === "since") document.querySelector("[name=cards][value=changed]").checked = true;
+    print.disabled = true;
+    document.getElementById("proxy-update").classList.add("primary");
+    status.textContent = "Update the page to print these choices.";
+  });
+  print.addEventListener("click", async () => {
+    const waiting = [...document.querySelectorAll(".proxy-sheets img")].filter((img) => !img.complete);
+    const text = status.textContent;
+    if (waiting.length) status.textContent = "Loading the pictures…";
+    await Promise.all(waiting.map((img) => new Promise((done) => { img.onload = img.onerror = done; })));
+    status.textContent = text;
+    window.print();
+  });
+</script>
+{% endblock %}
