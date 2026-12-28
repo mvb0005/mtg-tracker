@@ -88,9 +88,10 @@ templates.env.globals["price_old_days"] = card_values.OLD_AFTER_DAYS
 _MANA_SYMBOL_RE = re.compile(r"\{([^}]+)\}")
 
 
-def mana_symbols(cost: str | None) -> Markup:
+def mana_symbols(cost: str | None, lazy: bool = True) -> Markup:
     """"{2}{R}{R}" -> Scryfall mana-symbol images (same source as the hover
-    panel). Anything that isn't a {symbol} is escaped as plain text."""
+    panel). Anything that isn't a {symbol} is escaped as plain text.
+    lazy=False loads them at once, for a page that is about to be printed."""
     parts = []
     for i, piece in enumerate(_MANA_SYMBOL_RE.split(cost or "")):
         if i % 2 == 0:
@@ -99,8 +100,8 @@ def mana_symbols(cost: str | None) -> Markup:
             name = quote(piece.replace("/", ""), safe="")
             parts.append(Markup(
                 '<img class="mana" src="https://svgs.scryfall.io/card-symbols/{}.svg" alt="{{{}}}"'
-                ' referrerpolicy="no-referrer" loading="lazy">'
-            ).format(name, piece))
+                ' referrerpolicy="no-referrer"{}>'
+            ).format(name, piece, Markup(' loading="lazy"') if lazy else ""))
     return Markup("").join(parts)
 
 
