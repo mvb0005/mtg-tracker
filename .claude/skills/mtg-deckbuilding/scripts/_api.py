@@ -27,6 +27,7 @@ token. That raises ConfirmRequired -- carrying .preview and .token -- and is
 never confirmed automatically: show the preview to the user, then repeat the
 call with confirm=<token>.
 """
+import hashlib
 import os
 import re
 from dataclasses import dataclass
@@ -197,12 +198,23 @@ def _send(method: str, path: str, *, params=None, json=None, files=None) -> http
         raise ApiError(0, "network", f"couldn't reach {cfg.base_url} ({type(exc).__name__})") from None
 
 
+def identity() -> str:
+    """A short name for this site and who we ask as, for what is kept on disk. No secret goes into it."""
+    _, cfg = _setup()
+    asked_as = "\0".join((cfg.base_url, cfg.client_id, cfg.act_for, cfg.dev_service))
+    return hashlib.sha256(asked_as.encode()).hexdigest()[:8]
+
+
 def download(path: str) -> bytes:
     """A GET whose answer is a file (the skill zip), not JSON."""
+    return download_with_headers(path)[0]
+
+
+def download_with_headers(path: str) -> tuple[bytes, httpx.Headers]:
     resp = _send("GET", path)
     kind = resp.headers.get("content-type", "")
     if resp.is_success and not kind.startswith(("application/json", "text/html")):
-        return resp.content
+        return resp.content, resp.headers
     _parse(resp)  # raises: an API error, or a sign-in page
     raise ApiError(resp.status_code, "not_a_file", "the response wasn't a file")
 

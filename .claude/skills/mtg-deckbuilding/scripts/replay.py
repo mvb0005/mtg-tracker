@@ -8,12 +8,16 @@ one from its replay.
     python3 scripts/replay.py GAME_ID --board 12    # everyone's board as table turn 12 began
     python3 scripts/replay.py --file REPLAY.jsonl.gz    # the same, from a downloaded replay
     python3 scripts/replay.py ... --json            # either, as JSON
+    python3 scripts/replay.py GAME_ID --fresh       # download it again instead of using the kept copy
+    python3 scripts/replay.py --clear-cache         # forget every kept replay (or GAME_ID's)
 
 The report counts YOUR turns (the site's turn number counts everyone's) and
 says what you played on each, when your commander left the battlefield, the
 damage you dealt, and which cards sat in your hand. Plays taken back with undo
 are left out, and so is a hand you mulliganed. For a whole deck over all its
-games, see efficiency.py.
+games, see efficiency.py. For your own questions, `replay.load(GAME_ID)` in
+Python gives the game's states, card moves, counters and log (SKILL.md,
+"Asking your own questions").
 
 It is read from the game's log and the boards the replay recorded. Life lost
 without damage (a drain) is not in the damage numbers: compare life totals.
@@ -21,14 +25,18 @@ without damage (a drain) is not in the damage numbers: compare life totals.
 import argparse
 import gzip
 import json
+import os
 import re
 import sys
 import zlib
+from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 
 import _api
 from _common import emit_json
 
+from mtgtracker import scryfall
 from mtgtracker.efficiency import mana_value
 
 LOG_WINDOW = 200  # a full state carries at most this many log entries, the newest ones
@@ -58,6 +66,44 @@ def read(data: bytes) -> list[dict]:
     if not lines or lines[0].get("replay") != 1:
         raise SystemExit("replay: not one seat's replay; get it by GAME_ID")
     return lines
+
+
+def _kept(game_id: str, seat: int | None) -> Path:
+    """Where a finished game's replay is kept: under who asked too, since each player gets their own view.
+    In a subdirectory: cached_cards() reads every CACHE_DIR/*.json as cards."""
+    view = "own" if seat is None else seat
+    return scryfall.CACHE_DIR / "replays" / f"{game_id}-{view}-{_api.identity()}.jsonl.gz"
+
+
+def fetch(game_id: str, seat: int | None = None, *, fresh: bool = False) -> list[dict]:
+    """A game's replay as `read` gives it, by default from your own seat. A finished game's is downloaded
+    once and kept; `fresh` downloads it again."""
+    path = _kept(game_id, seat) if re.fullmatch(r"[0-9a-f]{16}", game_id) else None
+    if path and not fresh:
+        try:
+            return read(path.read_bytes())
+        except (OSError, SystemExit):
+            pass  # not kept yet, or damaged
+    asked = "" if seat is None else f"?seat={seat}"
+    data, headers = _api.download_with_headers(f"/games/{game_id}/replay{asked}")
+    lines = read(data)
+    over = bool(lines[-1].get("snapshot")) and (lines[-1].get("result") or {}).get("status") == "finished"
+    # the site says no-store until it knows the result, and with it whose seat was whose
+    if path and over and "no-store" not in headers.get("cache-control", ""):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_suffix(f".{os.getpid()}.part")
+        part.write_bytes(data)
+        os.replace(part, path)
+    return lines
+
+
+def clear_cache(game_id: str | None = None) -> int:
+    """Forget the kept replays, or one game's. How many files that was."""
+    kept = [p for p in (scryfall.CACHE_DIR / "replays").glob("*")
+            if game_id is None or p.name.startswith(f"{game_id}-")]
+    for path in kept:
+        path.unlink()
+    return len(kept)
 
 
 def _same(a: dict, b: dict) -> bool:
@@ -648,9 +694,13 @@ def render_log(r: dict) -> str:
 def _shown(c: dict) -> str:
     """A card's name if this replay's seat could see it. Whatever a face-down
     permanent says of itself, only its back is on the table."""
-    if c.get("faceDown") and (c.get("hidden") or c["zone"] == "battlefield"):
+    if c.get("faceDown") and _unseen(c):
         return "a face-down card"
     return c.get("name") if c.get("name") and not c.get("hidden") else "a hidden card"
+
+
+def _unseen(c: dict) -> bool:
+    return bool(c.get("hidden") or (c.get("faceDown") and c.get("zone") == "battlefield"))
 
 
 def _card_row(c: dict) -> dict:
@@ -715,6 +765,353 @@ def render_board(r: dict) -> str:
     return "\n".join(out)
 
 
+# --- asking your own questions --------------------------------------------------
+
+@dataclass(frozen=True)
+class Card:
+    """A card or token as my seat saw it at one moment."""
+    id: int  # the same card in every zone; two copies have two
+    name: str  # "a hidden card" or "a face-down card" when only its back showed
+    hidden: bool  # its face wasn't shown: the fields down to `keywords` say little or nothing
+    types: tuple[str, ...]
+    type_line: str
+    mana_cost: str
+    mana_value: int | None  # of the cost shown, X as 0; None when it shows none (a back face, a hidden card)
+    text: str
+    power: int | None
+    toughness: int | None
+    loyalty: int | None
+    keywords: tuple[str, ...]  # on the battlefield, and only the ones the table shows as badges
+    counters: dict[str, int] = field(hash=False)
+    zone: str
+    owner: str | None
+    controller: str | None
+    tapped: bool
+    sick: bool
+    phased_out: bool
+    token: bool
+    commander: bool
+    attached_to: int | None  # a card's id
+    exiled_with: int | None  # the id of the card that holds it in exile
+
+    def __str__(self) -> str:
+        return self.name
+
+
+def _card(c: dict, names: dict[int, str]) -> Card:
+    unseen = _unseen(c)
+    cost, types = c.get("manaCost") or "", tuple(c.get("types") or ())
+    free = _is_land(c) or bool(c.get("token"))
+    return Card(
+        id=c["id"], name=_shown(c), hidden=unseen, types=types,
+        type_line=c.get("typeLine") or "", mana_cost="" if unseen else cost,
+        mana_value=None if unseen else mana_value(cost) if cost else 0 if free else None,
+        text="" if unseen else c.get("text") or "", power=c.get("power"), toughness=c.get("toughness"),
+        loyalty=c.get("loyalty"), keywords=tuple(c.get("keywords") or ()),
+        counters=dict(c.get("counters") or {}), zone=c.get("zone"),
+        owner=names.get(c.get("ownerId")), controller=names.get(c.get("controllerId")),
+        tapped=bool(c.get("tapped")), sick=bool(c.get("sick")), phased_out=bool(c.get("phasedOut")),
+        token=bool(c.get("token")), commander=bool(c.get("commander")),
+        attached_to=c.get("attachedToId"), exiled_with=c.get("exiledWithId"))
+
+
+@dataclass(frozen=True)
+class Player:
+    """A player at one moment. The lists are the cards in that zone, `library` only their number."""
+    name: str
+    life: int
+    out: bool
+    library: int | None
+    poison: int
+    counters: dict[str, int]
+    hand: list[Card]
+    battlefield: list[Card]  # what they control
+    graveyard: list[Card]  # what they own, like the next two
+    exile: list[Card]
+    command: list[Card]
+
+    @property
+    def creatures(self) -> list[Card]:
+        return [c for c in self.battlefield if "Creature" in c.types]
+
+    @property
+    def lands(self) -> list[Card]:
+        return [c for c in self.battlefield if "Land" in c.types]
+
+
+@dataclass(frozen=True, kw_only=True)
+class Moment:
+    """When something was. `table_turn` counts everyone's turns. `my_turn` counts my own so far, so it
+    stays 9 through the others' turns until my 10th begins: `is_my_turn` says whether the turn was mine."""
+    ms: int  # milliseconds since the game started
+    table_turn: int  # 0 before the first turn, like my_turn
+    my_turn: int
+    is_my_turn: bool
+    phase: str | None  # "UPKEEP", "MAIN1", "COMBAT_DAMAGE"...; None before the first turn
+    undone: bool = False  # taken back with undo
+
+    @property
+    def when(self) -> str:
+        if not self.table_turn:
+            return "before the first turn"
+        whose = "my turn" if self.is_my_turn else "after my turn"
+        return f"{whose} {self.my_turn} (table turn {self.table_turn}), {self.phase}"
+
+
+@dataclass(frozen=True, kw_only=True)
+class LogEntry(Moment):
+    type: str
+    message: str
+    by: str | None  # who controlled what dealt the DAMAGE or made the MANA
+
+    def __str__(self) -> str:
+        return f"{self.when}: {self.type} {self.message}"
+
+
+@dataclass(frozen=True, kw_only=True)
+class Move(Moment):
+    """A card went from one zone to another. None is no zone the replay shows: mostly the library, but
+    also a token that is new or gone."""
+    card: Card  # as it was after the move, or before it when its face didn't show any more
+    from_zone: str | None
+    to_zone: str | None
+
+    def __str__(self) -> str:
+        return f"{self.when}: {self.card} ({self.card.id}) {self.from_zone} -> {self.to_zone}"
+
+
+@dataclass(frozen=True, kw_only=True)
+class Counters(Moment):
+    """A card's counters just after they changed."""
+    card: Card
+    zone: str
+    counters: dict[str, int]
+
+    def __str__(self) -> str:
+        now = _counters(self.counters) or "none"
+        return f"{self.when}: {self.card} ({self.card.id}) in {self.zone}: {now}"
+
+
+@dataclass(frozen=True, kw_only=True)
+class State(Moment):
+    """The whole table after one message of the replay."""
+    stack: list[str]  # what the stack's items say, the top one first
+    _game: "Game" = field(repr=False)
+    _table: dict = field(repr=False)
+
+    @cached_property
+    def players(self) -> list[Player]:
+        zones: dict[tuple, list[Card]] = {}
+        listed = {i: (p.get("zones") or {}).get("command") for i, p in self._table["players"].items()}
+        for c in self._table["cards"].values():
+            zone = c.get("zone")
+            whose = c.get("controllerId" if zone == "battlefield" else "ownerId")
+            if zone == "command" and listed.get(whose) is not None and c["id"] not in listed[whose]:
+                continue  # not a card: an effect the game keeps there
+            zones.setdefault((whose, zone), []).append(self._game._see(c))
+        return [Player(name=p["name"], life=p["life"], out=bool(p.get("hasLost")),
+                       library=p.get("libraryCount"), poison=p.get("poison") or 0,
+                       counters=dict(p.get("counters") or {}),
+                       **{zone: zones.get((i, zone), [])
+                          for zone in ("hand", "battlefield", "graveyard", "exile", "command")})
+                for i, p in self._table["players"].items()]
+
+    @property
+    def me(self) -> Player:
+        return next(p for p in self.players if p.name == self._game.me)
+
+    @property
+    def opponents(self) -> list[Player]:
+        """Everyone else, those who are out too."""
+        return [p for p in self.players if p.name != self._game.me]
+
+
+def _zone(cards: dict[int, dict], card: int) -> str | None:
+    """Where a card is, or None. A library's cards come and go in the replay as the table needs them, which
+    is no move, and neither is what the game puts in the command zone that isn't a card."""
+    c = cards.get(card)
+    if c is None or c.get("zone") == "library" or (c.get("zone") == "command" and c.get("typeLine") == ""):
+        return None
+    return c.get("zone")
+
+
+def _moved(before: dict[int, dict], after: dict[int, dict]) -> list[int]:
+    return [i for i in {**before, **after} if before.get(i) is not after.get(i)
+            and _zone(before, i) != _zone(after, i)]
+
+
+def _fits(value, wanted) -> bool:
+    return wanted is None or (value in wanted if isinstance(wanted, (list, tuple, set, range))
+                              else value == wanted)
+
+
+def _faces(name: str) -> set[str]:
+    return {name.casefold(), name.casefold().split(" // ")[0]}
+
+
+class Game:
+    """A replay to ask questions of. `load` makes one; `Game(read(data))` does from a file's bytes.
+
+    states(), moves(), counters() and log() give lists in the order things happened. All take these, each
+    one value or a list, set or range of them:
+      my_turn     only during my own turns with these numbers, not the others' turns after them
+      my_round    from the start of my own turn until my next one: the others' turns too
+      table_turn  the site's number, which counts everyone's turns
+      phase       "MAIN1", "END_OF_TURN"...
+      undone      True adds what was taken back with undo, marked `.undone`; otherwise it is left out
+    """
+
+    def __init__(self, lines: list[dict]):
+        self.lines = lines
+        self.id = lines[0].get("matchId")
+        self.me = _me(lines)[1]
+        result = lines[-1].get("result") or {}
+        self.status = result.get("status")
+        self.winner = result.get("winner") if self.status == "finished" else None
+        self._cards: dict[int, Card] = {}
+        self._names: dict[int, str] = {}
+        self._play()
+
+    def _see(self, c: dict) -> Card:
+        if id(c) not in self._cards:  # the lines keep every one alive, so the id is its own
+            self._cards[id(c)] = _card(c, self._names)
+        return self._cards[id(c)]
+
+    def _play(self) -> None:
+        """Every table with the one it followed. After an undo that is the one it went back to, so what was
+        taken back is a side branch and going back is no move of a card."""
+        self._tables: list[dict] = []
+        self._log: list[dict] = []
+        self._faces: dict[int, set[str]] = {}
+        self._board_faces: dict[int, set[str]] = {}
+        self._moves: list[tuple] = []  # (table, card, from, to)
+        standing: list[dict] = []
+        for table in walk(self.lines):
+            self._names |= {i: p["name"] for i, p in table["players"].items()}
+            for c in table["changed"]:
+                if not _unseen(c) and c.get("name"):
+                    seen = self._board_faces if c.get("zone") == "battlefield" else self._faces
+                    seen.setdefault(c["id"], set()).update(_faces(c["name"]))
+            known = table["known"]
+            if standing and known < len(standing[-1]["log"]):
+                for entry in standing[-1]["log"][known:]:
+                    entry["undone"] = True
+                left = [s for s in standing if len(s["log"]) <= known]
+                # a play can be under way before the log says so: go back to the board it began from
+                same = next((k for k in reversed(range(len(left))) if len(left[k]["log"]) == known
+                             and not _moved(left[k]["cards"], table["cards"])), len(left) - 1)
+                for s in standing[len(left[:same + 1]):]:
+                    s["undone"] = True
+                standing = left[:same + 1]
+            table["after"] = standing[-1] if standing else None
+            table["undone"] = False
+            standing.append(table)
+            self._tables.append(table)
+            self._log += table["new"]
+        self._follow_cards()
+
+    def _follow_cards(self) -> None:
+        """Every move. Between two zones a card can be in none for a few boards: it is in "other", or not
+        there at all while it is being paid for. That is one move, or none if it went back."""
+        latest: dict[tuple, tuple] = {}  # (card, undone) -> its latest move, and where that is in `moves`
+        moves: list[tuple | None] = []
+        for table in self._tables:
+            if table["after"] is None:
+                continue
+            was, now = table["after"]["cards"], table["cards"]
+            for i in _moved(was, now):
+                start, end, key = _zone(was, i), _zone(now, i), (i, table["undone"])
+                at, (left, came_from, to) = latest.get(key, (None, (None, None, None)))
+                if at is not None and start == to and (start == "other" or (start is None and not any(
+                        e["type"] in ("TURN", "PHASE", "STACK_RESOLVE")
+                        for e in table["log"][len(left["after"]["log"]):]))):
+                    moves[at], start = None, came_from
+                if start == end:
+                    latest.pop(key)
+                    continue
+                latest[key] = len(moves), (table, start, end)
+                moves.append((table, i, start, end))
+        for table, i, start, end in filter(None, moves):
+            start, end = (None if zone == "other" else zone for zone in (start, end))
+            if start != end:
+                self._moves.append((table, i, start, end))
+
+    def _moment(self, table: dict) -> dict:
+        now = table["log"][-1] if table["log"] else {"table_turn": 0, "your_turn": 0, "yours": False}
+        return {"ms": table["ms"], "table_turn": now["table_turn"], "my_turn": now["your_turn"],
+                "is_my_turn": now["yours"], "phase": table["phase"], "undone": table["undone"]}
+
+    @staticmethod
+    def _asked(when: dict, my_turn, my_round, table_turn, phase, undone) -> bool:
+        return ((undone or not when["undone"]) and (my_turn is None or when["is_my_turn"])
+                and _fits(when["my_turn"], my_turn) and _fits(when["my_turn"], my_round)
+                and _fits(when["table_turn"], table_turn) and _fits(when["phase"], phase))
+
+    def states(self, *, my_turn=None, my_round=None, table_turn=None, phase=None,
+               undone=False) -> list[State]:
+        """The table after each message: many a turn, so take [0] or [-1] for how a turn began or ended."""
+        found = ((t, self._moment(t)) for t in self._tables)
+        return [State(**when, stack=[item.get("text") or "" for item in t["stack"]], _game=self, _table=t)
+                for t, when in found if self._asked(when, my_turn, my_round, table_turn, phase, undone)]
+
+    def _ids(self, card: str | int | None):
+        """The ids of the cards with this name: a card that only copies it on the battlefield isn't one."""
+        if card is None or isinstance(card, int):
+            return None if card is None else {card}
+        wanted = _faces(card)
+        return ({i for i, names in self._faces.items() if names & wanted}
+                or {i for i, names in self._board_faces.items() if names & wanted})
+
+    def moves(self, card: str | int | None = None, *, my_turn=None, my_round=None, table_turn=None,
+              phase=None, undone=False) -> list[Move]:
+        """Each time a card changed zone; `card` is a name (every copy) or one card's id. [] for a name this
+        seat never saw. The hands a game starts from aren't moves, and one that went out and back between
+        two messages (a blink) doesn't show."""
+        ids, out = self._ids(card), []
+        for t, i, start, end in self._moves:
+            when = self._moment(t)
+            if (ids is None or i in ids) and self._asked(when, my_turn, my_round, table_turn, phase, undone):
+                versions = [cards[i] for cards in (t["cards"], t["after"]["cards"]) if i in cards]
+                shown = next((c for c in versions if not _unseen(c)), versions[0])
+                out.append(Move(**when, card=self._see(shown), from_zone=start, to_zone=end))
+        return out
+
+    def counters(self, card: str | int | None = None, *, my_turn=None, my_round=None, table_turn=None,
+                 phase=None, undone=False) -> list[Counters]:
+        """Each time a card's counters changed while its face showed, such as time counters in exile."""
+        ids, out = self._ids(card), []
+        for t in self._tables:
+            when = self._moment(t)
+            if not self._asked(when, my_turn, my_round, table_turn, phase, undone):
+                continue
+            was = t["after"]["cards"] if t["after"] else {}
+            for i, c in t["cards"].items():
+                if c is was.get(i) or _unseen(c) or not (ids is None or i in ids):
+                    continue
+                if (c.get("counters") or {}) != (was.get(i, {}).get("counters") or {}):
+                    seen = self._see(c)
+                    out.append(Counters(**when, card=seen, zone=seen.zone, counters=seen.counters))
+        return out
+
+    def log(self, *, type=None, contains: str | None = None, my_turn=None, my_round=None, table_turn=None,
+            phase=None, undone=False) -> list[LogEntry]:
+        """The game's log. `type` is "STACK_ADD", "DAMAGE"...; `contains` is text in the message."""
+        out = []
+        for e in self._log:
+            when = {"ms": e["ms"], "table_turn": e["table_turn"], "my_turn": e["your_turn"],
+                    "is_my_turn": e["yours"], "phase": e["phase"], "undone": e.get("undone", False)}
+            if (self._asked(when, my_turn, my_round, table_turn, phase, undone) and _fits(e["type"], type)
+                    and (contains is None or contains.casefold() in e["message"].casefold())):
+                out.append(LogEntry(**when, type=e["type"], message=e["message"],
+                                    by=self._names.get(e.get("by"))))
+        return out
+
+
+def load(game_id: str, seat: int | None = None, *, fresh: bool = False) -> Game:
+    """A game by its id, as your own seat (or `seat`) saw it. See `fetch` for what is kept."""
+    return Game(fetch(game_id, seat, fresh=fresh))
+
+
 # --- the list -----------------------------------------------------------------
 
 def game_line(g: dict) -> str:
@@ -749,8 +1146,13 @@ def main(argv: list[str]) -> None:
     ap.add_argument("--board", type=int, metavar="TURN",
                     help="show the table as this table turn began: life, permanents, your hand and exile")
     ap.add_argument("--file", help="report on a downloaded per-seat replay instead of a game id")
+    ap.add_argument("--fresh", action="store_true", help="download the replay again, not the kept copy")
+    ap.add_argument("--clear-cache", action="store_true", help="forget the kept replays, or GAME_ID's")
     ap.add_argument("--json", action="store_true", help="print JSON instead of text")
     args = ap.parse_args(argv)
+    if args.clear_cache:
+        print(f"forgot {clear_cache(args.game_id)} kept replay(s)")
+        return
     if args.game_id and args.file:
         ap.error("give a GAME_ID or --file, not both")
     if args.log and args.board is not None:
@@ -765,11 +1167,9 @@ def main(argv: list[str]) -> None:
         list_games(args.deck, args.limit, args.json)
         return
     if args.file:
-        data = Path(args.file).read_bytes()
+        lines = read(Path(args.file).read_bytes())
     else:
-        seat = f"?seat={args.seat}" if args.seat is not None else ""
-        data = _api.download(f"/games/{args.game_id}/replay{seat}")
-    lines = read(data)
+        lines = fetch(args.game_id, args.seat, fresh=args.fresh)
     if args.log:
         types = {name.strip().upper() for name in (args.type or "").split(",") if name.strip()}
         found, text = log_part(lines, args.log, types), render_log
