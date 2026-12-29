@@ -24,7 +24,7 @@ from mtgtracker.play import card_stats, games, lobbies, replays, tables
 from mtgtracker.play.forge import Busy
 from mtgtracker.services import ServiceError, UpstreamError
 from mtgtracker.web import queries
-from mtgtracker.web.auth import LOOPBACK
+from mtgtracker.web.auth import LOOPBACK, vary_on
 from mtgtracker.web.deps import get_conn, me, redirect, render
 
 router = APIRouter()
@@ -917,7 +917,7 @@ def serve_replay(
         # from the stored file, so a 304 opens nothing: projecting a long game takes much of the pod's memory
         stat = path.stat()
         view = f"{'all' if seat is None else seat}-{replays.PROJECTION}"
-        headers = {"Cache-Control": REPLAY_FINAL, "Vary": "X-Act-For",  # whose own seat it is, on the API
+        headers = {"Cache-Control": REPLAY_FINAL, "Vary": vary_on(request.app.state.auth),
                    "ETag": f'"{match_id}-{view}-{stat.st_size:x}-{stat.st_mtime_ns:x}"'}
         if _has_it(request, headers["ETag"]):
             return Response(status_code=304, headers=headers)

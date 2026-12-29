@@ -1,6 +1,7 @@
 """A game's one replay (forge-gui-web docs/REPLAYS.md D-R6, D-R7): kept as uploaded, served as one
 perspective."""
 
+import contextlib
 import gzip
 import json
 import os
@@ -11,7 +12,7 @@ from fastapi.testclient import TestClient
 from mtgtracker import db, users
 from mtgtracker.play import games, replays
 from mtgtracker.web.app import create_app
-from mtgtracker.web.auth import DEV_COOKIE, AuthConfig
+from mtgtracker.web.auth import DEV_COOKIE, AuthConfig, NotSignedIn, resolve, vary_on
 from tests.test_play import _upload, forge  # noqa: F401  (a fixture)
 
 MATCH = "0123456789abcdef"
@@ -246,6 +247,41 @@ def test_an_old_games_seat_file_may_be_kept_but_not_the_first_one_there(client, 
     again = client.get(f"/play/games/{MATCH}/replay/1", headers={"If-None-Match": seat.headers["etag"]})
     assert again.status_code == 304
     assert client.get(f"/play/games/{MATCH}/replay").headers["cache-control"] == "no-store"
+
+
+@pytest.mark.usefixtures("forge")
+@pytest.mark.parametrize(("mode", "vary"), [
+    ("single", "Cookie, X-Act-For"),
+    ("dev", "Cookie, X-Act-For, X-Dev-Service"),
+    ("cloudflare", "Cookie, X-Act-For, Cf-Access-Jwt-Assertion, Cf-Access-Client-Id"),
+])
+def test_a_kept_replay_is_only_for_the_same_credentials(db_path, mode, vary):
+    _started(db_path)
+    games.save_replay(db_path, MATCH, None, FILE)
+    _over(db_path)
+    config = AuthConfig(mode=mode, team_domain="team.example", audience="aud")
+    browser = TestClient(create_app(db_path, auth=config), client=("127.0.0.1", 1))  # loopback is user 1
+    for url in (f"/play/games/{MATCH}/replay/0", f"/api/v1/games/{MATCH}/replay"):
+        got = browser.get(url)
+        again = browser.get(url, headers={"If-None-Match": got.headers["etag"]})
+        assert [(r.status_code, r.headers["vary"]) for r in (got, again)] == [(200, vary), (304, vary)]
+
+
+def test_vary_names_every_header_an_identity_is_read_from():
+    """resolve() reads request headers and cookies only through what it is handed."""
+    class Noted(dict):
+        def get(self, name, default=None):
+            read.add(name)
+            return default
+    for mode in ("single", "dev", "cloudflare"):
+        read, config = set(), AuthConfig(mode=mode, team_domain="team.example", audience="aud")
+        conn = db.connect(":memory:")
+        db.migrate(conn)
+        for host in ("127.0.0.1", "10.0.0.1"):
+            with contextlib.suppress(NotSignedIn):
+                resolve(conn, config, None, client_host=host, headers=Noted(), cookies={})
+        conn.close()
+        assert read <= set(vary_on(config).lower().split(", ")), mode
 
 
 @pytest.mark.usefixtures("forge")

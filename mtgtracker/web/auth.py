@@ -115,6 +115,14 @@ class AccessVerifier:
         raise NotSignedIn("Access token has neither an email nor a service token")
 
 
+def vary_on(config: AuthConfig) -> str:
+    """The `Vary` of a response a browser may keep: every request header `resolve` reads an identity from, so
+    that a kept copy is only reused for the same credentials. A service token's own header is there too: what
+    the client sends is that, and Cloudflare turns it into the JWT."""
+    by_mode = {"dev": (DEV_SERVICE_HEADER,), "cloudflare": ("cf-access-jwt-assertion", "cf-access-client-id")}
+    return ", ".join(h.title() for h in ("cookie", ACT_FOR_HEADER, *by_mode.get(config.mode, ())))
+
+
 def _person(conn: sqlite3.Connection, config: AuthConfig, email: str) -> User:
     user = users.by_email(conn, email)
     if user is None and config.owner_email and email.casefold() == config.owner_email.casefold():
