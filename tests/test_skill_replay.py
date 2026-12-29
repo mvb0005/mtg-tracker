@@ -202,7 +202,7 @@ GOLDEN = Path(__file__).parent / "fixtures" / "skill_replay_outputs.json"
 
 
 def everything_it_says(filler):
-    """Every kind of output for a_game(), as text lines and as data. The filler lines of a long log say nothing."""
+    """Every kind of output for a_game(), as text lines and as data."""
     lines = replays.project(a_game(filler).end(), 1)
     report, log = replay.report(lines), replay.log_part(lines, (0, float("inf")), set())
     log["log"] = [e for e in log["log"] if e["type"] != "PHASE"]
