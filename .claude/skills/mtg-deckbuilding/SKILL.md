@@ -232,7 +232,8 @@ python3 scripts/replay.py GAME_ID --board 12 # as table turn 12 began: life, lib
 - **What it can't tell you:** why a card waited, or life lost without damage (a drain): compare the life totals. An "x3" on a spell includes its copies. Ask the user what they were thinking before calling a play a mistake.
 - **AIs aren't people.** They block, attack and use removal differently, so a win against them says the deck runs, not how strong it is.
 - Write what a game showed in the deck notes in a line or two, with the game's id.
-- From a script, `GET /api/v1/games[?deck_id=]` is the list and `GET /api/v1/games/<id>/replay` the replay (`_api.download`).
+- From a script, `GET /api/v1/games[?deck_id=]` is the list, and `replay.load(GAME_ID)` one game ("Asking your own questions" below).
+- A finished game's replay never changes, so it is downloaded once and kept in the skill's `.scryfall_cache/replays/`. `--fresh` downloads it again, and `--clear-cache [GAME_ID]` forgets it. Other games aren't kept.
 
 ### Reviewing one game
 
@@ -243,7 +244,7 @@ Start with the report, then answer these from `--log` and `--board`. Leave out w
 3. **The winning turn, step by step:** what was in play before it (`--board`), what was cast and in which order, and the two or three cards it wouldn't have worked without.
 4. **Commander removed:** by what, and how many own turns until it was back and doing its job.
 5. **Whose damage won it?** In the log, `DAMAGE` ends with whose source it was. Say how much of it was opponents hitting each other.
-6. **Exile and suspend decks:** for each card, the own turn it was locked away, the own turn it came out, and the activations between. The log has neither most moves to exile nor counters: compare `--board` from turn to turn.
+6. **Exile and suspend decks:** for each card, the own turn it was locked away, the own turn it came out, and the activations between. The log has neither most moves to exile nor counters: use `moves` and `counters` below.
 
 Traps:
 
@@ -252,12 +253,59 @@ Traps:
 - A card left in exile may have been declined on purpose. Ask.
 - Say when a judgement is hindsight: the user didn't know the next draw or what the opponents held.
 
-**The format, for what the options don't cover.** `replay.read(_api.download("/games/GAME_ID/replay"))` is the lines, and `replay.track(lines)["log"]` the whole log without undone plays, as `{type, message}`.
+### Asking your own questions
 
-- Types: `TURN`, `PHASE`, `MULLIGAN`, `LAND`, `MANA`, `STACK_ADD` (cast, activated or triggered), `STACK_RESOLVE`, `COMBAT`, `DAMAGE`, `LIFE`, `DISCARD`, `ZONE_CHANGE` (only from the battlefield to the graveyard or exile), `EFFECT_REPLACED`, `INFORMATION`, `PLAYER_CONTROL`, `GAME_OUTCOME` and `MATCH_RESULTS` (both only at the very end; the "Turn N" there is half the table's number). Draws and counters aren't logged.
-- After the header, a line `x` with `x["m"]["t"] == "state"` changes the board. `cards` and `players` hold whole objects that replace the ones with the same `id`; `removedCards` are ids to drop; `full` means start over from this message. `logAppend` is the new log entries. With `logReset`, on every full state, it is the newest 200 instead. An undo sends such a state, but so do the start and the end.
-- A player's `zones` has lists of card ids (`hand`, `battlefield`, `graveyard`, `exile`, `command`). `exile` is the cards that player owns, whoever exiled them. Counters are on the card (`counters`, such as `{"time": 3}`).
-- A card with `hidden` has no name, text or counters: the seat couldn't see it. A face-down permanent has no name either, without being `hidden`. Never guess at one.
+For anything the report, `--log` and `--board` don't answer, use `replay.load` from Python. Don't merge the replay's messages yourself. Run this with `scripts/` on `sys.path`:
+
+```python
+import replay
+g = replay.load("GAME_ID")       # your own seat; load(id, seat=1) for another, fresh=True to download again
+
+# When was each card locked away, when did it come back, and how many commander activations were between?
+used = g.log(type="STACK_ADD", contains=f"{g.me} activated Alaundo the Seer")
+for card in {m.card.id: m.card for m in g.moves() if m.to_zone == "exile" and m.card.owner == g.me}.values():
+    away = None
+    for m in g.moves(card.id):
+        if m.to_zone == "exile":
+            away = m
+        elif m.from_zone == "exile" and away:
+            print(card, "|", away.when, "->", m.when, "|", sum(away.ms < u.ms <= m.ms for u in used))
+            away = None
+    if away:
+        print(card, "|", away.when, "-> still there")
+for c in g.counters("Sphinx of the Second Sun"):
+    print(c.when, c.zone, c.counters)      # my turn 5 (table turn 17), MAIN1 exile {'time': 8}
+
+# What did I have at the end of each of my own turns?
+for turn in range(1, 10):
+    if states := g.states(my_turn=turn):
+        me = states[-1].me
+        print(turn, me.life, me.library, len(me.lands), [f"{c} {c.power}/{c.toughness}" for c in me.creatures])
+
+# What did the others do between my turns 7 and 8?
+for e in g.log(my_round=7, type=["STACK_ADD", "DAMAGE"]):
+    if not e.is_my_turn:
+        print(e)
+```
+
+- **`g`** has `id`, `me` (your name), `status`, `winner`, and four questions. Each returns a list in the order things happened:
+  - `g.states()`: the table after every message, hundreds a turn, so take `[0]` or `[-1]`. A state has `me`, `opponents`, `players` and `stack` (texts, the top first).
+  - `g.moves(card)`: each zone change, with `card`, `from_zone` and `to_zone`. `card` is a name (every copy) or one card's `id`; without it, every card.
+  - `g.counters(card)`: each time a card's counters changed, with `card`, `zone` and `counters` as they were after it.
+  - `g.log(type=, contains=)`: the log, with `type`, `message` and `by` (who controlled the source of `DAMAGE` or `MANA`).
+- **Two turn numbers, on every result.** `table_turn` counts everyone's turns, as the site does. `my_turn` counts the user's own, and stays 9 through the others' turns until their 10th begins, so check `is_my_turn`, or print `when`: "my turn 9 (table turn 33)" or "after my turn 9 (table turn 34)". Also `phase` (`UPKEEP`, `MAIN1`, `COMBAT_DAMAGE`...) and `ms` since the game began.
+- **Filters**, the same on all four, each a value or a list or range: `my_turn=9` is only the user's own 9th turn, `my_round=9` that turn and the others' after it, `table_turn=33`, `phase="MAIN1"`.
+- **Undone plays are left out**, as in the report. `undone=True` adds them, marked `.undone`.
+- **A player** has `name`, `life`, `out`, `poison`, `counters`, `library` (a number: its cards aren't in the replay) and lists of cards: `hand`, `battlefield` (what they control), `graveyard`, `exile`, `command` (what they own, whoever exiled it), and `creatures` and `lands` from the battlefield.
+- **A card** has `id`, `name`, `types`, `type_line`, `mana_cost`, `mana_value`, `text`, `power`, `toughness`, `loyalty`, `keywords`, `counters`, `zone`, `owner`, `controller`, `tapped`, `sick` (summoning sick), `phased_out`, `token`, `commander`, `attached_to` and `exiled_with` (card ids).
+- **What can be missing:**
+  - A card with `hidden` was seen only from the back: `name` is "a hidden card" or "a face-down card", and it has no text, cost or mana value. Never guess at one.
+  - `power`, `toughness` and `loyalty` are `None` on a card without them. `mana_value` is `None` when the card shows no cost (a back face), and counts X as 0.
+  - `keywords` is only the ones the table marks (flying, trample, haste...), on creatures in play. Read `text` for the rest.
+  - `from_zone` or `to_zone` is `None` where the replay shows no zone: a draw is `None -> hand`, a shuffle `-> None`, a token `None -> battlefield` and back to `None`.
+  - Two messages can have several things between them. A card that left and came back in between (a blink) shows no move.
+- **Log types:** `TURN`, `PHASE`, `MULLIGAN`, `LAND`, `MANA`, `STACK_ADD` (cast, activated or triggered), `STACK_RESOLVE`, `COMBAT`, `DAMAGE`, `LIFE`, `DISCARD`, `ZONE_CHANGE` (only from the battlefield to the graveyard or exile), `EFFECT_REPLACED`, `INFORMATION`, `PLAYER_CONTROL`, `GAME_OUTCOME` and `MATCH_RESULTS` (both only at the very end; the "Turn N" there is half the table's number). Draws and counters aren't logged.
+- A downloaded file: `replay.Game(replay.read(open(FILE, "rb").read()))`.
 
 ### When the user wants to hear about finished games
 
@@ -324,7 +372,7 @@ Habits that help, not rules. The user's notes come first.
 - `scripts/who_owns.py [--json] NAME... | -`: every owner's copies of each card, and where they are.
 - `scripts/suggest.py DECK_ID FILE.json [--dry-run] [--no-prices] | DECK_ID --list`: post a themed batch of suggestions (prices looked up), or list them with their state and votes.
 - `scripts/apply_list.py DECK_ID (--target LIST | --pairs JSON) [--plan] [--note TEXT]`: diff, dry run (printed), then apply as one version with `expect_version`, and verify.
-- `scripts/replay.py [--deck DECK_ID] [--limit N] | GAME_ID [--seat N] [--log [FROM-TO] [--type A,B] | --board TURN] | --file REPLAY.jsonl.gz [--json]`: the user's games on the site, or a report on one from its replay: their own turns and what they played on each, when the commander left, damage dealt, and how long cards sat in hand. `--log` prints the game log for those table turns and `--board` the board as a table turn began. Undone plays are left out. Read-only.
+- `scripts/replay.py [--deck DECK_ID] [--limit N] | GAME_ID [--seat N] [--log [FROM-TO] [--type A,B] | --board TURN] | --file REPLAY.jsonl.gz [--json] [--fresh] | --clear-cache [GAME_ID]`: the user's games on the site, or a report on one from its replay: their own turns and what they played on each, when the commander left, damage dealt, and how long cards sat in hand. `--log` prints the game log for those table turns and `--board` the board as a table turn began. Undone plays are left out. Read-only. In Python, `replay.load(GAME_ID)` answers other questions (step 7).
 - `scripts/wait_game.py [--deck DECK_ID] [--since GAME_ID] [--interval SECONDS] [--timeout HOURS] [--json]`: waits, printing nothing, until one of the user's games finishes, then prints one line per game and exits. Run it as a background command, only when the user asks to be told. Read-only.
 - `scripts/efficiency.py DECK_ID [--slot TAG | --card NAME] [--since-version N] [--no-replays] [--json]`: how the deck's cards played over its finished games: seen, cast, stuck in hand, damage and kills, next to the rest of their slot, with counts and a few flags; from newer games also cards drawn, mana paid, countered and removed (`--card`). Only the user's own decks. The first run downloads the older games' replays and keeps what it needs from them. Read-only.
 - `scripts/update.py [--apply] [--overwrite] [--dir PATH] [--json]`: compare this copy of the skill with the site's (`GET /api/v1/skill`) and, with `--apply`, merge the site's version in with git, keeping local edits. Exit status 3 means conflicts for the person. Nothing is uploaded.
