@@ -30,6 +30,9 @@ from mtgtracker.web.deps import get_conn, me, redirect, render
 router = APIRouter()
 RESULTS_PATH = "/play/results"
 REPLAYS_PATH = "/play/replays"
+# A month, not a year: `immutable` keeps a browser from asking, so a fix to how replays are projected reaches
+# someone who watched the game before only when this runs out.
+REPLAY_FINAL = "private, max-age=2592000, immutable"
 
 
 def _settle(conn: sqlite3.Connection, where: tables.OneServer | tables.Pods) -> None:
@@ -861,7 +864,7 @@ def _may_watch(match_id: str, request: Request, conn: sqlite3.Connection) -> Non
     person = me(request)
     known = conn.execute("SELECT 1 FROM play_games WHERE match_id = ?", (match_id,)).fetchone()
     if known is None or not (person.is_admin or games.may_watch(conn, match_id, person.id)):
-        raise HTTPException(status_code=404, detail="No such game")
+        raise _no_replay("No such game")
 
 
 def _replay_or_page(match_id: str, seat: int | None, request: Request, conn: sqlite3.Connection) -> Response:
@@ -873,7 +876,9 @@ def _replay_or_page(match_id: str, seat: int | None, request: Request, conn: sql
         if exc.status_code != 404 or "text/html" not in request.headers.get("accept", ""):
             raise
         text = "That game has no replay, or it isn't one you played in."
-        return _problem(request, 404, "No replay here", text)
+        page = _problem(request, 404, "No replay here", text)
+        page.headers["Cache-Control"] = "no-store"  # it may still be on its way
+        return page
 
 
 @router.get("/play/games/{match_id}/replay")
@@ -894,20 +899,44 @@ def play_replay_download(
 def serve_replay(
     match_id: str, seat: int | None, request: Request, conn: sqlite3.Connection
 ) -> Response:
-    """One perspective of a game's replay, for whoever may watch it (404 for anyone else)."""
+    """One perspective of a game's replay, for whoever may watch it (404 for anyone else). Once the game is
+    over it never changes, and a browser may keep it; before that, and for a 404, it may not."""
     _may_watch(match_id, request, conn)
-    table = games.table_replay_path(request.app.state.db_path, match_id)
-    if table is not None and table.exists():
-        return _projected(table, match_id, seat)
-    if seat is None:
-        seats = games.replay_seats(request.app.state.db_path, match_id)
-        seat = seats[0] if seats else 0
-    path = games.replay_path(request.app.state.db_path, match_id, seat)
-    if path is None or not path.exists():
-        raise HTTPException(status_code=404, detail="No replay for that game")
+    final = games.is_over(conn, match_id)
+    path = games.table_replay_path(request.app.state.db_path, match_id)
+    table = path is not None and path.exists()
+    if not table:
+        if seat is None:  # the first seat whose file is here, which another's can still become
+            final = False
+            seat = next(iter(games.replay_seats(request.app.state.db_path, match_id)), 0)
+        path = games.replay_path(request.app.state.db_path, match_id, seat)
+        if path is None or not path.exists():
+            raise _no_replay("No replay for that game")
+    headers = {"Cache-Control": "no-store"}
+    if final:
+        # from the stored file, so a 304 opens nothing: projecting a long game takes much of the pod's memory
+        stat = path.stat()
+        view = f"{'all' if seat is None else seat}-{replays.PROJECTION}"
+        headers = {"Cache-Control": REPLAY_FINAL, "Vary": "X-Act-For",  # whose own seat it is, on the API
+                   "ETag": f'"{match_id}-{view}-{stat.st_size:x}-{stat.st_mtime_ns:x}"'}
+        if _has_it(request, headers["ETag"]):
+            return Response(status_code=304, headers=headers)
+    if table:
+        return _projected(path, match_id, seat, headers)
     return FileResponse(
-        path, media_type="application/gzip", filename=f"forge-replay-{match_id}-seat{seat}.jsonl.gz"
+        path, media_type="application/gzip", filename=f"forge-replay-{match_id}-seat{seat}.jsonl.gz",
+        headers=headers,
     )
+
+
+def _no_replay(detail: str) -> HTTPException:
+    return HTTPException(status_code=404, detail=detail, headers={"Cache-Control": "no-store"})
+
+
+def _has_it(request: Request, etag: str) -> bool:
+    """If-None-Match: `*`, or a list of tags, any of which a proxy may have marked weak."""
+    tags = [tag.strip().removeprefix("W/") for tag in request.headers.get("if-none-match", "").split(",")]
+    return "*" in tags or etag in tags
 
 
 def _refused(status: int, message: str) -> JSONResponse:
@@ -974,11 +1003,12 @@ async def play_from_here(match_id: str, request: Request, conn: sqlite3.Connecti
     return {"url": where.table_link(started["matchId"], ticket)}
 
 
-def _projected(path: Path, match_id: str, seat: int | None) -> Response:
+def _projected(path: Path, match_id: str, seat: int | None, headers: dict[str, str]) -> Response:
     try:
         body = replays.write(replays.project(replays.read(path.read_bytes()), seat))
     except ValueError:
-        raise HTTPException(status_code=404, detail="No such seat in that game") from None
+        raise _no_replay("No such seat in that game") from None
     name = f"forge-replay-{match_id}-{'everyone' if seat is None else f'seat{seat}'}.jsonl.gz"
     disposition = f'attachment; filename="{name}"'
-    return Response(body, media_type="application/gzip", headers={"Content-Disposition": disposition})
+    headers = headers | {"Content-Disposition": disposition}
+    return Response(body, media_type="application/gzip", headers=headers)

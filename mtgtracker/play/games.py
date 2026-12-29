@@ -56,6 +56,14 @@ def save_replay(db_path: str | Path, match_id: str, seat: int | None, data: byte
     return path
 
 
+def is_over(conn: sqlite3.Connection, match_id: str) -> bool:
+    """Whether the game has its result, or was given up on. Its replay is then final: a table sends the file
+    once the match is over, and only ever those same bytes again. The two are sent apart, so either can be
+    here first, and until the result is, who sat where isn't known."""
+    row = conn.execute("SELECT status FROM play_games WHERE match_id = ?", (match_id,)).fetchone()
+    return row is not None and row["status"] in STATUSES
+
+
 def replay_seats(db_path: str | Path, match_id: str) -> list[int]:
     """The seats with a replay of this match: every seat when the game has one replay for all of them."""
     table = table_replay_path(db_path, match_id)

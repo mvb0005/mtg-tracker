@@ -3,11 +3,15 @@ perspective."""
 
 import gzip
 import json
+import os
 
 import pytest
+from fastapi.testclient import TestClient
 
-from mtgtracker import db
+from mtgtracker import db, users
 from mtgtracker.play import games, replays
+from mtgtracker.web.app import create_app
+from mtgtracker.web.auth import DEV_COOKIE, AuthConfig
 from tests.test_play import _upload, forge  # noqa: F401  (a fixture)
 
 MATCH = "0123456789abcdef"
@@ -144,3 +148,116 @@ def test_play_from_here_starts_a_game_on_a_saved_board(client, db_path, forge): 
     forge.match = None
     client.post(f"/play/games/{MATCH}/replay/play", json={"turn": 1, "seat": -1})
     assert [s["kind"] for s in forge.specs[-1]["seats"]] == ["human", "ai"]
+
+
+# --- what a browser may keep ------------------------------------------------------
+
+FINAL = "private, max-age=2592000, immutable"
+
+
+def _started(db_path):
+    conn = db.connect(db_path)
+    games.record_start(conn, match_id=MATCH, host_id=1, format="commander", deck_id=None, deck_name="A",
+                       opponents=[{"name": "Bot", "deck": "B"}], ticket=None)
+    conn.close()
+
+
+def _over(db_path, status="finished"):
+    conn = db.connect(db_path)
+    games.record_result(conn, {"matchId": MATCH, "status": status, "winner": "Ann", "turn": 1, "events": [],
+                               "seats": [{"index": 0, "person": "1"}]})
+    conn.close()
+
+
+@pytest.mark.usefixtures("forge")
+@pytest.mark.parametrize("status", ["finished", "ended", "abandoned"])
+@pytest.mark.parametrize("url", [
+    f"/play/games/{MATCH}/replay", f"/play/games/{MATCH}/replay/1", f"/api/v1/games/{MATCH}/replay",
+    f"/api/v1/games/{MATCH}/replay?seat=1"])
+def test_a_final_replay_may_be_kept(client, db_path, monkeypatch, url, status):
+    _started(db_path)
+    games.save_replay(db_path, MATCH, None, FILE)
+    _over(db_path, status)
+    first = client.get(url)
+    assert (first.status_code, first.headers["cache-control"]) == (200, FINAL)
+    etag = first.headers["etag"]
+    assert etag.startswith(f'"{MATCH}-')
+    with monkeypatch.context() as patch:
+        patch.setattr("time.time", lambda: 4e9)  # gzip writes the time into a file unless told not to
+        assert client.get(url).content == first.content, "a strong ETag promises the same bytes"
+
+    def never(*args):
+        raise AssertionError("a 304 opens nothing")
+    with monkeypatch.context() as patch:
+        patch.setattr(replays, "read", never)
+        for sent in (etag, f'"other", W/{etag}', "*"):
+            again = client.get(url, headers={"If-None-Match": sent})
+            assert (again.status_code, again.content) == (304, b"")
+            assert (again.headers["etag"], again.headers["cache-control"]) == (etag, FINAL)
+    assert client.get(url, headers={"If-None-Match": '"other"'}).status_code == 200
+
+
+@pytest.mark.usefixtures("forge")
+def test_each_view_and_each_stored_file_has_its_own_etag(client, db_path, monkeypatch):
+    _started(db_path)
+    path = games.save_replay(db_path, MATCH, None, FILE)
+    _over(db_path)
+
+    def etag(view):
+        return client.get(f"/play/games/{MATCH}/replay{view}").headers["etag"]
+    before = [etag(view) for view in ("", "/0", "/1")]
+    assert len(set(before)) == 3
+    assert client.get(f"/api/v1/games/{MATCH}/replay").headers["etag"] == before[1], "the caller's own seat"
+    os.utime(path, ns=(1, 1))  # sent and stored again
+    assert etag("") != before[0]
+    now = etag("")
+    monkeypatch.setattr(replays, "PROJECTION", replays.PROJECTION + 1)
+    assert etag("") != now
+
+
+@pytest.mark.usefixtures("forge")
+def test_a_replay_that_can_still_change_or_arrive_is_never_kept(client, db_path):
+    """The result and the replay are sent apart: either can be here first."""
+    urls = [f"/play/games/{MATCH}/replay", f"/play/games/{MATCH}/replay/0", f"/api/v1/games/{MATCH}/replay"]
+
+    def headers(**kw):
+        got = [client.get(url, **kw) for url in urls]
+        return {(r.status_code, r.headers["cache-control"]) for r in got}
+    assert headers() == {(404, "no-store")}, "no such game"
+    _started(db_path)
+    games.save_replay(db_path, MATCH, None, FILE)
+    assert headers() == {(200, "no-store")}, "the replay came first"
+    assert headers(headers={"If-None-Match": "*"}) == {(200, "no-store")}
+    games.table_replay_path(db_path, MATCH).unlink()
+    _over(db_path)
+    assert headers() == {(404, "no-store")}, "the result came first"
+    assert headers(headers={"Accept": "text/html"}) == {(404, "no-store")}, "the page that says so"
+    games.save_replay(db_path, MATCH, None, FILE)
+    assert headers() == {(200, FINAL)}
+
+
+@pytest.mark.usefixtures("forge")
+def test_an_old_games_seat_file_may_be_kept_but_not_the_first_one_there(client, db_path):
+    _started(db_path)
+    games.save_replay(db_path, MATCH, 1, FILE)
+    _over(db_path)
+    seat = client.get(f"/play/games/{MATCH}/replay/1")
+    assert (seat.content, seat.headers["cache-control"]) == (FILE, FINAL)
+    again = client.get(f"/play/games/{MATCH}/replay/1", headers={"If-None-Match": seat.headers["etag"]})
+    assert again.status_code == 304
+    assert client.get(f"/play/games/{MATCH}/replay").headers["cache-control"] == "no-store"
+
+
+@pytest.mark.usefixtures("forge")
+def test_a_known_etag_opens_nothing_to_someone_who_may_not_watch(client, db_path):
+    _started(db_path)
+    games.save_replay(db_path, MATCH, None, FILE)
+    _over(db_path)
+    url = f"/play/games/{MATCH}/replay/0"
+    etag = client.get(url).headers["etag"]
+    conn = db.connect(db_path)
+    friend = users.create(conn, "Alex", "alex@example.com")
+    conn.close()
+    other = TestClient(create_app(db_path, auth=AuthConfig(mode="dev")))
+    other.cookies.set(DEV_COOKIE, str(friend.id))
+    assert other.get(url, headers={"If-None-Match": etag}).status_code == 404

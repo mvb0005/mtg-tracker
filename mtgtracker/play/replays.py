@@ -15,6 +15,8 @@ import io
 import json
 import sys
 
+PROJECTION = 1  # part of a served replay's ETag: raise it when project() or write() gives other bytes
+
 
 def read(data: bytes) -> list[dict]:
     return [json.loads(line) for line in gzip.decompress(data).decode("utf-8").splitlines() if line.strip()]
@@ -88,7 +90,7 @@ def project(lines: list[dict], seat: int | None) -> list[dict]:
 
 def write(lines: list[dict]) -> bytes:
     text = "".join(json.dumps(line, separators=(",", ":")) + "\n" for line in lines)
-    return gzip.compress(text.encode("utf-8"), compresslevel=6)
+    return gzip.compress(text.encode("utf-8"), compresslevel=6, mtime=0)  # the same lines, the same bytes
 
 
 def boards(lines: list[dict]) -> list[dict]:
