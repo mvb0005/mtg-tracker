@@ -198,6 +198,27 @@ def test_a_game_reads_the_same_however_long_its_log_is(filler):
     assert (r["your_turns"], r["table_turns"], r["undos"], r["won"]) == (3, 7, 1, False)
 
 
+GOLDEN = Path(__file__).parent / "fixtures" / "skill_replay_outputs.json"
+
+
+def everything_it_says(filler):
+    """Every kind of output for a_game(), as text lines and as data. The filler lines of a long log say nothing."""
+    lines = replays.project(a_game(filler).end(), 1)
+    report, log = replay.report(lines), replay.log_part(lines, (0, float("inf")), set())
+    log["log"] = [e for e in log["log"] if e["type"] != "PHASE"]
+    boards = [replay.board(lines, turn) for turn in range(1, 8)]
+    return json.loads(json.dumps({
+        "report": report, "report_text": replay.render(report).splitlines(),
+        "log": log, "log_text": replay.render_log(log).splitlines(),
+        "boards": boards, "boards_text": [replay.render_board(b).splitlines() for b in boards]}))
+
+
+@pytest.mark.parametrize("filler", [0, 90])
+def test_the_whole_output_stays_as_it_was(filler):
+    """Written before replay.load() existed, so that sharing its code changes nothing here."""
+    assert everything_it_says(filler) == json.loads(GOLDEN.read_text(encoding="utf-8"))[str(filler)]
+
+
 def test_undone_plays_and_mulliganed_cards_are_not_counted():
     r = ann(a_game())
     assert r["mulligans"] == 1

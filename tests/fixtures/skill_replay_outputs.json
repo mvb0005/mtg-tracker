@@ -1,0 +1,2017 @@
+{
+ "0": {
+  "report": {
+   "game": "00000000000000ab",
+   "format": "commander",
+   "status": "finished",
+   "you": "Ann",
+   "deck": "Dragons",
+   "winner": "Bob",
+   "won": false,
+   "your_turns": 3,
+   "table_turns": 7,
+   "undos": 1,
+   "mulligans": 1,
+   "kept_hand": [
+    "Mountain",
+    "Quick Bolt",
+    "Slow Wurm"
+   ],
+   "turns": [
+    {
+     "your_turn": 1,
+     "table_turn": 2,
+     "played": [
+      {
+       "card": "Mountain",
+       "kind": "land",
+       "commander": false
+      },
+      {
+       "card": "Test Dragon",
+       "kind": "cast",
+       "commander": true
+      }
+     ],
+     "on_others_turns": [],
+     "damage_to_opponents": 0
+    },
+    {
+     "your_turn": 2,
+     "table_turn": 4,
+     "played": [
+      {
+       "card": "Test Dragon",
+       "kind": "cast",
+       "commander": true
+      }
+     ],
+     "on_others_turns": [
+      {
+       "card": "Quick Bolt",
+       "kind": "cast",
+       "commander": false,
+       "table_turn": 5
+      }
+     ],
+     "damage_to_opponents": 8
+    },
+    {
+     "your_turn": 3,
+     "table_turn": 6,
+     "played": [
+      {
+       "card": "Test Dragon",
+       "kind": "cast",
+       "commander": true
+      }
+     ],
+     "on_others_turns": [],
+     "damage_to_opponents": 0
+    }
+   ],
+   "commanders": [
+    {
+     "name": "Test Dragon",
+     "casts": 2
+    }
+   ],
+   "commander_left": [
+    {
+     "commander": "Test Dragon",
+     "what": "died",
+     "before": [
+      "Bob cast Doom targeting [Test Dragon (100)]"
+     ],
+     "table_turn": 3,
+     "your_turn": 1,
+     "yours": false
+    },
+    {
+     "commander": "Test Dragon",
+     "what": "returned to hand",
+     "before": [
+      "Bob cast Bounce targeting [Test Dragon (100)]"
+     ],
+     "table_turn": 5,
+     "your_turn": 2,
+     "yours": false
+    }
+   ],
+   "damage": {
+    "to_opponents": 8,
+    "combat": 5,
+    "by_opponent": {
+     "Bob": 8
+    },
+    "to_permanents": 4,
+    "to_yourself": 0,
+    "unknown_source": 0,
+    "commander": [
+     {
+      "commander": "Test Dragon",
+      "to": "Bob",
+      "damage": 5
+     }
+    ]
+   },
+   "life": [
+    {
+     "name": "Bob",
+     "deck": "Bears",
+     "you": false,
+     "life": 35,
+     "out": false
+    },
+    {
+     "name": "Ann",
+     "deck": "Dragons",
+     "you": true,
+     "life": 0,
+     "out": true
+    }
+   ],
+   "hand": [
+    {
+     "card": "Mountain",
+     "opening_hand": true,
+     "drawn_table_turn": 0,
+     "drawn_your_turn": 0,
+     "your_turns_waited": 0,
+     "land": false,
+     "mana_value": 0,
+     "lands_needed": 0,
+     "your_turns_playable": 0,
+     "playable_since_your_turn": null,
+     "left_your_turn": 1,
+     "left": "played"
+    },
+    {
+     "card": "Quick Bolt",
+     "opening_hand": true,
+     "drawn_table_turn": 0,
+     "drawn_your_turn": 0,
+     "your_turns_waited": 2,
+     "land": false,
+     "mana_value": 0,
+     "lands_needed": 0,
+     "your_turns_playable": 2,
+     "playable_since_your_turn": 1,
+     "left_your_turn": 2,
+     "left": "played"
+    },
+    {
+     "card": "Slow Wurm",
+     "opening_hand": true,
+     "drawn_table_turn": 0,
+     "drawn_your_turn": 0,
+     "your_turns_waited": 3,
+     "land": false,
+     "mana_value": 0,
+     "lands_needed": 0,
+     "your_turns_playable": 3,
+     "playable_since_your_turn": 1,
+     "left_your_turn": null,
+     "left": null
+    },
+    {
+     "card": "Test Dragon",
+     "opening_hand": false,
+     "drawn_table_turn": 5,
+     "drawn_your_turn": 2,
+     "your_turns_waited": 0,
+     "land": false,
+     "mana_value": 0,
+     "lands_needed": 0,
+     "your_turns_playable": 0,
+     "playable_since_your_turn": null,
+     "left_your_turn": 3,
+     "left": "played"
+    }
+   ],
+   "lands_in_hand": [
+    0,
+    0,
+    0
+   ],
+   "cards_in_play": [
+    "Mountain",
+    "Test Dragon"
+   ]
+  },
+  "report_text": [
+   "Game 00000000000000ab (commander, finished): Bob won",
+   "You: Ann, playing Dragons. 3 turns of your own (7 at the table).",
+   "Kept 3 after 1 mulligan(s): Mountain, Quick Bolt, Slow Wurm",
+   "1 undo(s): plays that were taken back are left out.",
+   "",
+   "WHAT YOU PLAYED (a spell's copies count in its x2, x3)",
+   "  1 (table turn 2): land Mountain, Test Dragon (commander)",
+   "  2 (table turn 4): Test Dragon (commander)  [8 damage]",
+   "     on others' turns: Quick Bolt (table turn 5)",
+   "  3 (table turn 6): Test Dragon (commander)",
+   "",
+   "COMMANDER",
+   "  Test Dragon: cast 2 time(s) from the command zone",
+   "  Test Dragon died, after your turn 1 (table turn 3)",
+   "      just before: Bob cast Doom targeting [Test Dragon (100)]",
+   "  Test Dragon returned to hand, after your turn 2 (table turn 5)",
+   "      just before: Bob cast Bounce targeting [Test Dragon (100)]",
+   "",
+   "DAMAGE YOU DEALT (life lost without damage isn't here)",
+   "  8 to opponents, 5 of it combat; 4 to permanents; 0 to yourself",
+   "  Bob: 8",
+   "  commander damage: Test Dragon dealt 5 to Bob",
+   "  Life at the end: Bob 35, Ann 0 (out)",
+   "",
+   "STILL IN HAND AT THE END (1)",
+   "  Slow Wurm: opening hand, waited 3 of your turns"
+  ],
+  "log": {
+   "game": "00000000000000ab",
+   "you": "Ann",
+   "types": [
+    "DAMAGE",
+    "LAND",
+    "MULLIGAN",
+    "STACK_ADD",
+    "TURN",
+    "ZONE_CHANGE"
+   ],
+   "log": [
+    {
+     "table_turn": 0,
+     "your_turn": 0,
+     "yours": false,
+     "type": "MULLIGAN",
+     "message": "Ann has mulliganed down to 2 cards.",
+     "by": null
+    },
+    {
+     "table_turn": 0,
+     "your_turn": 0,
+     "yours": false,
+     "type": "MULLIGAN",
+     "message": "Ann has kept a hand of 3 cards",
+     "by": null
+    },
+    {
+     "table_turn": 1,
+     "your_turn": 0,
+     "yours": false,
+     "type": "TURN",
+     "message": "Turn 1 (Bob)",
+     "by": null
+    },
+    {
+     "table_turn": 1,
+     "your_turn": 0,
+     "yours": false,
+     "type": "STACK_ADD",
+     "message": "Bob cast Bear",
+     "by": null
+    },
+    {
+     "table_turn": 2,
+     "your_turn": 1,
+     "yours": true,
+     "type": "TURN",
+     "message": "Turn 2 (Ann)",
+     "by": null
+    },
+    {
+     "table_turn": 2,
+     "your_turn": 1,
+     "yours": true,
+     "type": "LAND",
+     "message": "Ann played Mountain (51)",
+     "by": null
+    },
+    {
+     "table_turn": 2,
+     "your_turn": 1,
+     "yours": true,
+     "type": "STACK_ADD",
+     "message": "Ann cast Test Dragon",
+     "by": null
+    },
+    {
+     "table_turn": 3,
+     "your_turn": 1,
+     "yours": false,
+     "type": "TURN",
+     "message": "Turn 3 (Bob)",
+     "by": null
+    },
+    {
+     "table_turn": 3,
+     "your_turn": 1,
+     "yours": false,
+     "type": "STACK_ADD",
+     "message": "Bob cast Doom targeting [Test Dragon (100)]",
+     "by": null
+    },
+    {
+     "table_turn": 3,
+     "your_turn": 1,
+     "yours": false,
+     "type": "ZONE_CHANGE",
+     "message": "Test Dragon (100) was put into Graveyard from Battlefield.",
+     "by": null
+    },
+    {
+     "table_turn": 4,
+     "your_turn": 2,
+     "yours": true,
+     "type": "TURN",
+     "message": "Turn 4 (Ann)",
+     "by": null
+    },
+    {
+     "table_turn": 4,
+     "your_turn": 2,
+     "yours": true,
+     "type": "STACK_ADD",
+     "message": "Ann cast Test Dragon",
+     "by": null
+    },
+    {
+     "table_turn": 4,
+     "your_turn": 2,
+     "yours": true,
+     "type": "DAMAGE",
+     "message": "Test Dragon (100) deals 5 combat damage to Bob.",
+     "by": "Ann"
+    },
+    {
+     "table_turn": 4,
+     "your_turn": 2,
+     "yours": true,
+     "type": "DAMAGE",
+     "message": "Test Dragon (100) deals 4 damage to Bear (60).",
+     "by": "Ann"
+    },
+    {
+     "table_turn": 4,
+     "your_turn": 2,
+     "yours": true,
+     "type": "DAMAGE",
+     "message": "Bear (60) deals 2 damage to Test Dragon (100).",
+     "by": "Bob"
+    },
+    {
+     "table_turn": 5,
+     "your_turn": 2,
+     "yours": false,
+     "type": "TURN",
+     "message": "Turn 5 (Bob)",
+     "by": null
+    },
+    {
+     "table_turn": 5,
+     "your_turn": 2,
+     "yours": false,
+     "type": "STACK_ADD",
+     "message": "Ann cast Quick Bolt targeting [Bob]",
+     "by": null
+    },
+    {
+     "table_turn": 5,
+     "your_turn": 2,
+     "yours": false,
+     "type": "DAMAGE",
+     "message": "Quick Bolt (52) deals 3 non-combat damage to Bob.",
+     "by": "Ann"
+    },
+    {
+     "table_turn": 5,
+     "your_turn": 2,
+     "yours": false,
+     "type": "STACK_ADD",
+     "message": "Bob cast Bounce targeting [Test Dragon (100)]",
+     "by": null
+    },
+    {
+     "table_turn": 6,
+     "your_turn": 3,
+     "yours": true,
+     "type": "TURN",
+     "message": "Turn 6 (Ann)",
+     "by": null
+    },
+    {
+     "table_turn": 6,
+     "your_turn": 3,
+     "yours": true,
+     "type": "STACK_ADD",
+     "message": "Ann cast Test Dragon",
+     "by": null
+    },
+    {
+     "table_turn": 7,
+     "your_turn": 3,
+     "yours": false,
+     "type": "TURN",
+     "message": "Turn 7 (Bob)",
+     "by": null
+    },
+    {
+     "table_turn": 7,
+     "your_turn": 3,
+     "yours": false,
+     "type": "DAMAGE",
+     "message": "Bear (60) deals 40 combat damage to Ann.",
+     "by": "Bob"
+    }
+   ]
+  },
+  "log_text": [
+   "Before the first turn",
+   "  MULLIGAN      Ann has mulliganed down to 2 cards.",
+   "  MULLIGAN      Ann has kept a hand of 3 cards",
+   "After your turn 0 (table turn 1)",
+   "  TURN          Turn 1 (Bob)",
+   "  STACK_ADD     Bob cast Bear",
+   "Your turn 1 (table turn 2)",
+   "  TURN          Turn 2 (Ann)",
+   "  LAND          Ann played Mountain (51)",
+   "  STACK_ADD     Ann cast Test Dragon",
+   "After your turn 1 (table turn 3)",
+   "  TURN          Turn 3 (Bob)",
+   "  STACK_ADD     Bob cast Doom targeting [Test Dragon (100)]",
+   "  ZONE_CHANGE   Test Dragon (100) was put into Graveyard from Battlefield.",
+   "Your turn 2 (table turn 4)",
+   "  TURN          Turn 4 (Ann)",
+   "  STACK_ADD     Ann cast Test Dragon",
+   "  DAMAGE        Test Dragon (100) deals 5 combat damage to Bob.  [Ann's]",
+   "  DAMAGE        Test Dragon (100) deals 4 damage to Bear (60).  [Ann's]",
+   "  DAMAGE        Bear (60) deals 2 damage to Test Dragon (100).  [Bob's]",
+   "After your turn 2 (table turn 5)",
+   "  TURN          Turn 5 (Bob)",
+   "  STACK_ADD     Ann cast Quick Bolt targeting [Bob]",
+   "  DAMAGE        Quick Bolt (52) deals 3 non-combat damage to Bob.  [Ann's]",
+   "  STACK_ADD     Bob cast Bounce targeting [Test Dragon (100)]",
+   "Your turn 3 (table turn 6)",
+   "  TURN          Turn 6 (Ann)",
+   "  STACK_ADD     Ann cast Test Dragon",
+   "After your turn 3 (table turn 7)",
+   "  TURN          Turn 7 (Bob)",
+   "  DAMAGE        Bear (60) deals 40 combat damage to Ann.  [Bob's]"
+  ],
+  "boards": [
+   {
+    "game": "00000000000000ab",
+    "table_turn": 1,
+    "your_turn": 0,
+    "yours": false,
+    "whose": "Bob",
+    "phase": null,
+    "players": [
+     {
+      "name": "Bob",
+      "you": false,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 0,
+      "counters": {},
+      "permanents": []
+     },
+     {
+      "name": "Ann",
+      "you": true,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 3,
+      "counters": {},
+      "permanents": []
+     }
+    ],
+    "your_hand": [
+     {
+      "card": "Mountain",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     },
+     {
+      "card": "Quick Bolt",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     },
+     {
+      "card": "Slow Wurm",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     }
+    ],
+    "your_exile": []
+   },
+   {
+    "game": "00000000000000ab",
+    "table_turn": 2,
+    "your_turn": 1,
+    "yours": true,
+    "whose": "Ann",
+    "phase": null,
+    "players": [
+     {
+      "name": "Bob",
+      "you": false,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 0,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Bear",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     },
+     {
+      "name": "Ann",
+      "you": true,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 3,
+      "counters": {},
+      "permanents": []
+     }
+    ],
+    "your_hand": [
+     {
+      "card": "Mountain",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     },
+     {
+      "card": "Quick Bolt",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     },
+     {
+      "card": "Slow Wurm",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     }
+    ],
+    "your_exile": []
+   },
+   {
+    "game": "00000000000000ab",
+    "table_turn": 3,
+    "your_turn": 1,
+    "yours": false,
+    "whose": "Bob",
+    "phase": null,
+    "players": [
+     {
+      "name": "Bob",
+      "you": false,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 0,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Bear",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     },
+     {
+      "name": "Ann",
+      "you": true,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 2,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Test Dragon",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       },
+       {
+        "card": "Mountain",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     }
+    ],
+    "your_hand": [
+     {
+      "card": "Quick Bolt",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     },
+     {
+      "card": "Slow Wurm",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     }
+    ],
+    "your_exile": []
+   },
+   {
+    "game": "00000000000000ab",
+    "table_turn": 4,
+    "your_turn": 2,
+    "yours": true,
+    "whose": "Ann",
+    "phase": null,
+    "players": [
+     {
+      "name": "Bob",
+      "you": false,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 0,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Bear",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     },
+     {
+      "name": "Ann",
+      "you": true,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 2,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Mountain",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     }
+    ],
+    "your_hand": [
+     {
+      "card": "Slow Wurm",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     },
+     {
+      "card": "Quick Bolt",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     }
+    ],
+    "your_exile": []
+   },
+   {
+    "game": "00000000000000ab",
+    "table_turn": 5,
+    "your_turn": 2,
+    "yours": false,
+    "whose": "Bob",
+    "phase": null,
+    "players": [
+     {
+      "name": "Bob",
+      "you": false,
+      "life": 35,
+      "out": false,
+      "library": 90,
+      "hand": 0,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Bear",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       },
+       {
+        "card": "Test Dragon Token",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     },
+     {
+      "name": "Ann",
+      "you": true,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 2,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Test Dragon",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       },
+       {
+        "card": "Mountain",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     }
+    ],
+    "your_hand": [
+     {
+      "card": "Slow Wurm",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     },
+     {
+      "card": "Quick Bolt",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     }
+    ],
+    "your_exile": []
+   },
+   {
+    "game": "00000000000000ab",
+    "table_turn": 6,
+    "your_turn": 3,
+    "yours": true,
+    "whose": "Ann",
+    "phase": null,
+    "players": [
+     {
+      "name": "Bob",
+      "you": false,
+      "life": 35,
+      "out": false,
+      "library": 90,
+      "hand": 0,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Bear",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       },
+       {
+        "card": "Test Dragon Token",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     },
+     {
+      "name": "Ann",
+      "you": true,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 2,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Mountain",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     }
+    ],
+    "your_hand": [
+     {
+      "card": "Slow Wurm",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     },
+     {
+      "card": "Test Dragon",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     }
+    ],
+    "your_exile": []
+   },
+   {
+    "game": "00000000000000ab",
+    "table_turn": 7,
+    "your_turn": 3,
+    "yours": false,
+    "whose": "Bob",
+    "phase": null,
+    "players": [
+     {
+      "name": "Bob",
+      "you": false,
+      "life": 35,
+      "out": false,
+      "library": 90,
+      "hand": 0,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Bear",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       },
+       {
+        "card": "Test Dragon Token",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     },
+     {
+      "name": "Ann",
+      "you": true,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 1,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Test Dragon",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       },
+       {
+        "card": "Mountain",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     }
+    ],
+    "your_hand": [
+     {
+      "card": "Slow Wurm",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     }
+    ],
+    "your_exile": []
+   }
+  ],
+  "boards_text": [
+   [
+    "After your turn 0 (table turn 1), Bob's, at its start",
+    "",
+    "Bob: 40 life, 90 in library, 0 in hand",
+    "  in play: nothing",
+    "",
+    "Ann (you): 40 life, 90 in library, 3 in hand",
+    "  in play: nothing",
+    "  hand: Mountain, Quick Bolt, Slow Wurm",
+    "  exile: nothing"
+   ],
+   [
+    "Your turn 1 (table turn 2), Ann's, at its start",
+    "",
+    "Bob: 40 life, 90 in library, 0 in hand",
+    "  in play: Bear",
+    "",
+    "Ann (you): 40 life, 90 in library, 3 in hand",
+    "  in play: nothing",
+    "  hand: Mountain, Quick Bolt, Slow Wurm",
+    "  exile: nothing"
+   ],
+   [
+    "After your turn 1 (table turn 3), Bob's, at its start",
+    "",
+    "Bob: 40 life, 90 in library, 0 in hand",
+    "  in play: Bear",
+    "",
+    "Ann (you): 40 life, 90 in library, 2 in hand",
+    "  in play: Test Dragon, Mountain",
+    "  hand: Quick Bolt, Slow Wurm",
+    "  exile: nothing"
+   ],
+   [
+    "Your turn 2 (table turn 4), Ann's, at its start",
+    "",
+    "Bob: 40 life, 90 in library, 0 in hand",
+    "  in play: Bear",
+    "",
+    "Ann (you): 40 life, 90 in library, 2 in hand",
+    "  in play: Mountain",
+    "  hand: Slow Wurm, Quick Bolt",
+    "  exile: nothing"
+   ],
+   [
+    "After your turn 2 (table turn 5), Bob's, at its start",
+    "",
+    "Bob: 35 life, 90 in library, 0 in hand",
+    "  in play: Bear, Test Dragon Token",
+    "",
+    "Ann (you): 40 life, 90 in library, 2 in hand",
+    "  in play: Test Dragon, Mountain",
+    "  hand: Slow Wurm, Quick Bolt",
+    "  exile: nothing"
+   ],
+   [
+    "Your turn 3 (table turn 6), Ann's, at its start",
+    "",
+    "Bob: 35 life, 90 in library, 0 in hand",
+    "  in play: Bear, Test Dragon Token",
+    "",
+    "Ann (you): 40 life, 90 in library, 2 in hand",
+    "  in play: Mountain",
+    "  hand: Slow Wurm, Test Dragon",
+    "  exile: nothing"
+   ],
+   [
+    "After your turn 3 (table turn 7), Bob's, at its start",
+    "",
+    "Bob: 35 life, 90 in library, 0 in hand",
+    "  in play: Bear, Test Dragon Token",
+    "",
+    "Ann (you): 40 life, 90 in library, 1 in hand",
+    "  in play: Test Dragon, Mountain",
+    "  hand: Slow Wurm",
+    "  exile: nothing"
+   ]
+  ]
+ },
+ "90": {
+  "report": {
+   "game": "00000000000000ab",
+   "format": "commander",
+   "status": "finished",
+   "you": "Ann",
+   "deck": "Dragons",
+   "winner": "Bob",
+   "won": false,
+   "your_turns": 3,
+   "table_turns": 7,
+   "undos": 1,
+   "mulligans": 1,
+   "kept_hand": [
+    "Mountain",
+    "Quick Bolt",
+    "Slow Wurm"
+   ],
+   "turns": [
+    {
+     "your_turn": 1,
+     "table_turn": 2,
+     "played": [
+      {
+       "card": "Mountain",
+       "kind": "land",
+       "commander": false
+      },
+      {
+       "card": "Test Dragon",
+       "kind": "cast",
+       "commander": true
+      }
+     ],
+     "on_others_turns": [],
+     "damage_to_opponents": 0
+    },
+    {
+     "your_turn": 2,
+     "table_turn": 4,
+     "played": [
+      {
+       "card": "Test Dragon",
+       "kind": "cast",
+       "commander": true
+      }
+     ],
+     "on_others_turns": [
+      {
+       "card": "Quick Bolt",
+       "kind": "cast",
+       "commander": false,
+       "table_turn": 5
+      }
+     ],
+     "damage_to_opponents": 8
+    },
+    {
+     "your_turn": 3,
+     "table_turn": 6,
+     "played": [
+      {
+       "card": "Test Dragon",
+       "kind": "cast",
+       "commander": true
+      }
+     ],
+     "on_others_turns": [],
+     "damage_to_opponents": 0
+    }
+   ],
+   "commanders": [
+    {
+     "name": "Test Dragon",
+     "casts": 2
+    }
+   ],
+   "commander_left": [
+    {
+     "commander": "Test Dragon",
+     "what": "died",
+     "before": [
+      "Bob cast Doom targeting [Test Dragon (100)]"
+     ],
+     "table_turn": 3,
+     "your_turn": 1,
+     "yours": false
+    },
+    {
+     "commander": "Test Dragon",
+     "what": "returned to hand",
+     "before": [
+      "Bob cast Bounce targeting [Test Dragon (100)]"
+     ],
+     "table_turn": 5,
+     "your_turn": 2,
+     "yours": false
+    }
+   ],
+   "damage": {
+    "to_opponents": 8,
+    "combat": 5,
+    "by_opponent": {
+     "Bob": 8
+    },
+    "to_permanents": 4,
+    "to_yourself": 0,
+    "unknown_source": 0,
+    "commander": [
+     {
+      "commander": "Test Dragon",
+      "to": "Bob",
+      "damage": 5
+     }
+    ]
+   },
+   "life": [
+    {
+     "name": "Bob",
+     "deck": "Bears",
+     "you": false,
+     "life": 35,
+     "out": false
+    },
+    {
+     "name": "Ann",
+     "deck": "Dragons",
+     "you": true,
+     "life": 0,
+     "out": true
+    }
+   ],
+   "hand": [
+    {
+     "card": "Mountain",
+     "opening_hand": true,
+     "drawn_table_turn": 0,
+     "drawn_your_turn": 0,
+     "your_turns_waited": 0,
+     "land": false,
+     "mana_value": 0,
+     "lands_needed": 0,
+     "your_turns_playable": 0,
+     "playable_since_your_turn": null,
+     "left_your_turn": 1,
+     "left": "played"
+    },
+    {
+     "card": "Quick Bolt",
+     "opening_hand": true,
+     "drawn_table_turn": 0,
+     "drawn_your_turn": 0,
+     "your_turns_waited": 2,
+     "land": false,
+     "mana_value": 0,
+     "lands_needed": 0,
+     "your_turns_playable": 2,
+     "playable_since_your_turn": 1,
+     "left_your_turn": 2,
+     "left": "played"
+    },
+    {
+     "card": "Slow Wurm",
+     "opening_hand": true,
+     "drawn_table_turn": 0,
+     "drawn_your_turn": 0,
+     "your_turns_waited": 3,
+     "land": false,
+     "mana_value": 0,
+     "lands_needed": 0,
+     "your_turns_playable": 3,
+     "playable_since_your_turn": 1,
+     "left_your_turn": null,
+     "left": null
+    },
+    {
+     "card": "Test Dragon",
+     "opening_hand": false,
+     "drawn_table_turn": 5,
+     "drawn_your_turn": 2,
+     "your_turns_waited": 0,
+     "land": false,
+     "mana_value": 0,
+     "lands_needed": 0,
+     "your_turns_playable": 0,
+     "playable_since_your_turn": null,
+     "left_your_turn": 3,
+     "left": "played"
+    }
+   ],
+   "lands_in_hand": [
+    0,
+    0,
+    0
+   ],
+   "cards_in_play": [
+    "Mountain",
+    "Test Dragon"
+   ]
+  },
+  "report_text": [
+   "Game 00000000000000ab (commander, finished): Bob won",
+   "You: Ann, playing Dragons. 3 turns of your own (7 at the table).",
+   "Kept 3 after 1 mulligan(s): Mountain, Quick Bolt, Slow Wurm",
+   "1 undo(s): plays that were taken back are left out.",
+   "",
+   "WHAT YOU PLAYED (a spell's copies count in its x2, x3)",
+   "  1 (table turn 2): land Mountain, Test Dragon (commander)",
+   "  2 (table turn 4): Test Dragon (commander)  [8 damage]",
+   "     on others' turns: Quick Bolt (table turn 5)",
+   "  3 (table turn 6): Test Dragon (commander)",
+   "",
+   "COMMANDER",
+   "  Test Dragon: cast 2 time(s) from the command zone",
+   "  Test Dragon died, after your turn 1 (table turn 3)",
+   "      just before: Bob cast Doom targeting [Test Dragon (100)]",
+   "  Test Dragon returned to hand, after your turn 2 (table turn 5)",
+   "      just before: Bob cast Bounce targeting [Test Dragon (100)]",
+   "",
+   "DAMAGE YOU DEALT (life lost without damage isn't here)",
+   "  8 to opponents, 5 of it combat; 4 to permanents; 0 to yourself",
+   "  Bob: 8",
+   "  commander damage: Test Dragon dealt 5 to Bob",
+   "  Life at the end: Bob 35, Ann 0 (out)",
+   "",
+   "STILL IN HAND AT THE END (1)",
+   "  Slow Wurm: opening hand, waited 3 of your turns"
+  ],
+  "log": {
+   "game": "00000000000000ab",
+   "you": "Ann",
+   "types": [
+    "DAMAGE",
+    "LAND",
+    "MULLIGAN",
+    "PHASE",
+    "STACK_ADD",
+    "TURN",
+    "ZONE_CHANGE"
+   ],
+   "log": [
+    {
+     "table_turn": 0,
+     "your_turn": 0,
+     "yours": false,
+     "type": "MULLIGAN",
+     "message": "Ann has mulliganed down to 2 cards.",
+     "by": null
+    },
+    {
+     "table_turn": 0,
+     "your_turn": 0,
+     "yours": false,
+     "type": "MULLIGAN",
+     "message": "Ann has kept a hand of 3 cards",
+     "by": null
+    },
+    {
+     "table_turn": 1,
+     "your_turn": 0,
+     "yours": false,
+     "type": "TURN",
+     "message": "Turn 1 (Bob)",
+     "by": null
+    },
+    {
+     "table_turn": 1,
+     "your_turn": 0,
+     "yours": false,
+     "type": "STACK_ADD",
+     "message": "Bob cast Bear",
+     "by": null
+    },
+    {
+     "table_turn": 2,
+     "your_turn": 1,
+     "yours": true,
+     "type": "TURN",
+     "message": "Turn 2 (Ann)",
+     "by": null
+    },
+    {
+     "table_turn": 2,
+     "your_turn": 1,
+     "yours": true,
+     "type": "LAND",
+     "message": "Ann played Mountain (51)",
+     "by": null
+    },
+    {
+     "table_turn": 2,
+     "your_turn": 1,
+     "yours": true,
+     "type": "STACK_ADD",
+     "message": "Ann cast Test Dragon",
+     "by": null
+    },
+    {
+     "table_turn": 3,
+     "your_turn": 1,
+     "yours": false,
+     "type": "TURN",
+     "message": "Turn 3 (Bob)",
+     "by": null
+    },
+    {
+     "table_turn": 3,
+     "your_turn": 1,
+     "yours": false,
+     "type": "STACK_ADD",
+     "message": "Bob cast Doom targeting [Test Dragon (100)]",
+     "by": null
+    },
+    {
+     "table_turn": 3,
+     "your_turn": 1,
+     "yours": false,
+     "type": "ZONE_CHANGE",
+     "message": "Test Dragon (100) was put into Graveyard from Battlefield.",
+     "by": null
+    },
+    {
+     "table_turn": 4,
+     "your_turn": 2,
+     "yours": true,
+     "type": "TURN",
+     "message": "Turn 4 (Ann)",
+     "by": null
+    },
+    {
+     "table_turn": 4,
+     "your_turn": 2,
+     "yours": true,
+     "type": "STACK_ADD",
+     "message": "Ann cast Test Dragon",
+     "by": null
+    },
+    {
+     "table_turn": 4,
+     "your_turn": 2,
+     "yours": true,
+     "type": "DAMAGE",
+     "message": "Test Dragon (100) deals 5 combat damage to Bob.",
+     "by": "Ann"
+    },
+    {
+     "table_turn": 4,
+     "your_turn": 2,
+     "yours": true,
+     "type": "DAMAGE",
+     "message": "Test Dragon (100) deals 4 damage to Bear (60).",
+     "by": "Ann"
+    },
+    {
+     "table_turn": 4,
+     "your_turn": 2,
+     "yours": true,
+     "type": "DAMAGE",
+     "message": "Bear (60) deals 2 damage to Test Dragon (100).",
+     "by": "Bob"
+    },
+    {
+     "table_turn": 5,
+     "your_turn": 2,
+     "yours": false,
+     "type": "TURN",
+     "message": "Turn 5 (Bob)",
+     "by": null
+    },
+    {
+     "table_turn": 5,
+     "your_turn": 2,
+     "yours": false,
+     "type": "STACK_ADD",
+     "message": "Ann cast Quick Bolt targeting [Bob]",
+     "by": null
+    },
+    {
+     "table_turn": 5,
+     "your_turn": 2,
+     "yours": false,
+     "type": "DAMAGE",
+     "message": "Quick Bolt (52) deals 3 non-combat damage to Bob.",
+     "by": "Ann"
+    },
+    {
+     "table_turn": 5,
+     "your_turn": 2,
+     "yours": false,
+     "type": "STACK_ADD",
+     "message": "Bob cast Bounce targeting [Test Dragon (100)]",
+     "by": null
+    },
+    {
+     "table_turn": 6,
+     "your_turn": 3,
+     "yours": true,
+     "type": "TURN",
+     "message": "Turn 6 (Ann)",
+     "by": null
+    },
+    {
+     "table_turn": 6,
+     "your_turn": 3,
+     "yours": true,
+     "type": "STACK_ADD",
+     "message": "Ann cast Test Dragon",
+     "by": null
+    },
+    {
+     "table_turn": 7,
+     "your_turn": 3,
+     "yours": false,
+     "type": "TURN",
+     "message": "Turn 7 (Bob)",
+     "by": null
+    },
+    {
+     "table_turn": 7,
+     "your_turn": 3,
+     "yours": false,
+     "type": "DAMAGE",
+     "message": "Bear (60) deals 40 combat damage to Ann.",
+     "by": "Bob"
+    }
+   ]
+  },
+  "log_text": [
+   "Before the first turn",
+   "  MULLIGAN      Ann has mulliganed down to 2 cards.",
+   "  MULLIGAN      Ann has kept a hand of 3 cards",
+   "After your turn 0 (table turn 1)",
+   "  TURN          Turn 1 (Bob)",
+   "  STACK_ADD     Bob cast Bear",
+   "Your turn 1 (table turn 2)",
+   "  TURN          Turn 2 (Ann)",
+   "  LAND          Ann played Mountain (51)",
+   "  STACK_ADD     Ann cast Test Dragon",
+   "After your turn 1 (table turn 3)",
+   "  TURN          Turn 3 (Bob)",
+   "  STACK_ADD     Bob cast Doom targeting [Test Dragon (100)]",
+   "  ZONE_CHANGE   Test Dragon (100) was put into Graveyard from Battlefield.",
+   "Your turn 2 (table turn 4)",
+   "  TURN          Turn 4 (Ann)",
+   "  STACK_ADD     Ann cast Test Dragon",
+   "  DAMAGE        Test Dragon (100) deals 5 combat damage to Bob.  [Ann's]",
+   "  DAMAGE        Test Dragon (100) deals 4 damage to Bear (60).  [Ann's]",
+   "  DAMAGE        Bear (60) deals 2 damage to Test Dragon (100).  [Bob's]",
+   "After your turn 2 (table turn 5)",
+   "  TURN          Turn 5 (Bob)",
+   "  STACK_ADD     Ann cast Quick Bolt targeting [Bob]",
+   "  DAMAGE        Quick Bolt (52) deals 3 non-combat damage to Bob.  [Ann's]",
+   "  STACK_ADD     Bob cast Bounce targeting [Test Dragon (100)]",
+   "Your turn 3 (table turn 6)",
+   "  TURN          Turn 6 (Ann)",
+   "  STACK_ADD     Ann cast Test Dragon",
+   "After your turn 3 (table turn 7)",
+   "  TURN          Turn 7 (Bob)",
+   "  DAMAGE        Bear (60) deals 40 combat damage to Ann.  [Bob's]"
+  ],
+  "boards": [
+   {
+    "game": "00000000000000ab",
+    "table_turn": 1,
+    "your_turn": 0,
+    "yours": false,
+    "whose": "Bob",
+    "phase": null,
+    "players": [
+     {
+      "name": "Bob",
+      "you": false,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 0,
+      "counters": {},
+      "permanents": []
+     },
+     {
+      "name": "Ann",
+      "you": true,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 3,
+      "counters": {},
+      "permanents": []
+     }
+    ],
+    "your_hand": [
+     {
+      "card": "Mountain",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     },
+     {
+      "card": "Quick Bolt",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     },
+     {
+      "card": "Slow Wurm",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     }
+    ],
+    "your_exile": []
+   },
+   {
+    "game": "00000000000000ab",
+    "table_turn": 2,
+    "your_turn": 1,
+    "yours": true,
+    "whose": "Ann",
+    "phase": null,
+    "players": [
+     {
+      "name": "Bob",
+      "you": false,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 0,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Bear",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     },
+     {
+      "name": "Ann",
+      "you": true,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 3,
+      "counters": {},
+      "permanents": []
+     }
+    ],
+    "your_hand": [
+     {
+      "card": "Mountain",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     },
+     {
+      "card": "Quick Bolt",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     },
+     {
+      "card": "Slow Wurm",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     }
+    ],
+    "your_exile": []
+   },
+   {
+    "game": "00000000000000ab",
+    "table_turn": 3,
+    "your_turn": 1,
+    "yours": false,
+    "whose": "Bob",
+    "phase": null,
+    "players": [
+     {
+      "name": "Bob",
+      "you": false,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 0,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Bear",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     },
+     {
+      "name": "Ann",
+      "you": true,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 2,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Test Dragon",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       },
+       {
+        "card": "Mountain",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     }
+    ],
+    "your_hand": [
+     {
+      "card": "Quick Bolt",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     },
+     {
+      "card": "Slow Wurm",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     }
+    ],
+    "your_exile": []
+   },
+   {
+    "game": "00000000000000ab",
+    "table_turn": 4,
+    "your_turn": 2,
+    "yours": true,
+    "whose": "Ann",
+    "phase": null,
+    "players": [
+     {
+      "name": "Bob",
+      "you": false,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 0,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Bear",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     },
+     {
+      "name": "Ann",
+      "you": true,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 2,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Mountain",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     }
+    ],
+    "your_hand": [
+     {
+      "card": "Slow Wurm",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     },
+     {
+      "card": "Quick Bolt",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     }
+    ],
+    "your_exile": []
+   },
+   {
+    "game": "00000000000000ab",
+    "table_turn": 5,
+    "your_turn": 2,
+    "yours": false,
+    "whose": "Bob",
+    "phase": null,
+    "players": [
+     {
+      "name": "Bob",
+      "you": false,
+      "life": 35,
+      "out": false,
+      "library": 90,
+      "hand": 0,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Bear",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       },
+       {
+        "card": "Test Dragon Token",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     },
+     {
+      "name": "Ann",
+      "you": true,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 2,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Test Dragon",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       },
+       {
+        "card": "Mountain",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     }
+    ],
+    "your_hand": [
+     {
+      "card": "Slow Wurm",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     },
+     {
+      "card": "Quick Bolt",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     }
+    ],
+    "your_exile": []
+   },
+   {
+    "game": "00000000000000ab",
+    "table_turn": 6,
+    "your_turn": 3,
+    "yours": true,
+    "whose": "Ann",
+    "phase": null,
+    "players": [
+     {
+      "name": "Bob",
+      "you": false,
+      "life": 35,
+      "out": false,
+      "library": 90,
+      "hand": 0,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Bear",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       },
+       {
+        "card": "Test Dragon Token",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     },
+     {
+      "name": "Ann",
+      "you": true,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 2,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Mountain",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     }
+    ],
+    "your_hand": [
+     {
+      "card": "Slow Wurm",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     },
+     {
+      "card": "Test Dragon",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     }
+    ],
+    "your_exile": []
+   },
+   {
+    "game": "00000000000000ab",
+    "table_turn": 7,
+    "your_turn": 3,
+    "yours": false,
+    "whose": "Bob",
+    "phase": null,
+    "players": [
+     {
+      "name": "Bob",
+      "you": false,
+      "life": 35,
+      "out": false,
+      "library": 90,
+      "hand": 0,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Bear",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       },
+       {
+        "card": "Test Dragon Token",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     },
+     {
+      "name": "Ann",
+      "you": true,
+      "life": 40,
+      "out": false,
+      "library": 90,
+      "hand": 1,
+      "counters": {},
+      "permanents": [
+       {
+        "card": "Test Dragon",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       },
+       {
+        "card": "Mountain",
+        "size": null,
+        "tapped": false,
+        "token": false,
+        "counters": {}
+       }
+      ]
+     }
+    ],
+    "your_hand": [
+     {
+      "card": "Slow Wurm",
+      "size": null,
+      "tapped": false,
+      "token": false,
+      "counters": {}
+     }
+    ],
+    "your_exile": []
+   }
+  ],
+  "boards_text": [
+   [
+    "After your turn 0 (table turn 1), Bob's, at its start",
+    "",
+    "Bob: 40 life, 90 in library, 0 in hand",
+    "  in play: nothing",
+    "",
+    "Ann (you): 40 life, 90 in library, 3 in hand",
+    "  in play: nothing",
+    "  hand: Mountain, Quick Bolt, Slow Wurm",
+    "  exile: nothing"
+   ],
+   [
+    "Your turn 1 (table turn 2), Ann's, at its start",
+    "",
+    "Bob: 40 life, 90 in library, 0 in hand",
+    "  in play: Bear",
+    "",
+    "Ann (you): 40 life, 90 in library, 3 in hand",
+    "  in play: nothing",
+    "  hand: Mountain, Quick Bolt, Slow Wurm",
+    "  exile: nothing"
+   ],
+   [
+    "After your turn 1 (table turn 3), Bob's, at its start",
+    "",
+    "Bob: 40 life, 90 in library, 0 in hand",
+    "  in play: Bear",
+    "",
+    "Ann (you): 40 life, 90 in library, 2 in hand",
+    "  in play: Test Dragon, Mountain",
+    "  hand: Quick Bolt, Slow Wurm",
+    "  exile: nothing"
+   ],
+   [
+    "Your turn 2 (table turn 4), Ann's, at its start",
+    "",
+    "Bob: 40 life, 90 in library, 0 in hand",
+    "  in play: Bear",
+    "",
+    "Ann (you): 40 life, 90 in library, 2 in hand",
+    "  in play: Mountain",
+    "  hand: Slow Wurm, Quick Bolt",
+    "  exile: nothing"
+   ],
+   [
+    "After your turn 2 (table turn 5), Bob's, at its start",
+    "",
+    "Bob: 35 life, 90 in library, 0 in hand",
+    "  in play: Bear, Test Dragon Token",
+    "",
+    "Ann (you): 40 life, 90 in library, 2 in hand",
+    "  in play: Test Dragon, Mountain",
+    "  hand: Slow Wurm, Quick Bolt",
+    "  exile: nothing"
+   ],
+   [
+    "Your turn 3 (table turn 6), Ann's, at its start",
+    "",
+    "Bob: 35 life, 90 in library, 0 in hand",
+    "  in play: Bear, Test Dragon Token",
+    "",
+    "Ann (you): 40 life, 90 in library, 2 in hand",
+    "  in play: Mountain",
+    "  hand: Slow Wurm, Test Dragon",
+    "  exile: nothing"
+   ],
+   [
+    "After your turn 3 (table turn 7), Bob's, at its start",
+    "",
+    "Bob: 35 life, 90 in library, 0 in hand",
+    "  in play: Bear, Test Dragon Token",
+    "",
+    "Ann (you): 40 life, 90 in library, 1 in hand",
+    "  in play: Test Dragon, Mountain",
+    "  hand: Slow Wurm",
+    "  exile: nothing"
+   ]
+  ]
+ }
+}
