@@ -216,16 +216,39 @@ def test_moves_between_zones_the_replay_does_not_show_whole():
     assert g.moves("Never Seen") == []
 
 
-def test_a_cast_that_was_called_off_is_no_move():
+@pytest.mark.parametrize("through", [[None], ["stack"], [None, "stack"], ["stack", None]])
+@pytest.mark.parametrize("undo", [False, True])
+def test_a_cast_that_was_called_off_is_no_move(through, undo):
+    """By an undo too, which has no log line to take back then."""
     t = Table()
     t.card(SPELL, "Quick Bolt", "hand")
     t.send(full=True)
     t.begin(1, "Ann")
-    t.move(SPELL, None)
+    before = t.saved()
+    for zone in through:
+        t.move(SPELL, zone)
+        t.send()
+    if undo:
+        t.rewind(before)
+    else:
+        t.move(SPELL, "hand")
+        t.send()
+    assert game(t).moves() == []
+
+
+def test_a_spell_returned_from_the_stack_did_move():
+    t = Table()
+    t.card(SPELL, "Quick Bolt", "hand")
+    t.send(full=True)
+    t.begin(1, "Ann")
+    t.move(SPELL, "stack")
+    t.say("STACK_ADD", "Ann cast Quick Bolt")
     t.send()
+    t.say("STACK_ADD", "Bob cast Remand targeting [Quick Bolt]")
+    t.say("STACK_RESOLVE", "Return target spell to its owner's hand.")
     t.move(SPELL, "hand")
     t.send()
-    assert game(t).moves() == []
+    assert path(game(t).moves()) == [("hand", "stack"), ("stack", "hand")]
 
 
 def test_a_name_finds_the_card_and_not_what_copies_it():

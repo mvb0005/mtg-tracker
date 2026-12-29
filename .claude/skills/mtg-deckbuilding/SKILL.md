@@ -288,6 +288,7 @@ for e in g.log(my_round=7, type=["STACK_ADD", "DAMAGE"]):
         print(e)
 ```
 
+- The first example counts activations as they are announced. One made while the card's last trigger was still waiting counts too, so the number can be higher than the counters it had. Cards exiled in other ways (hideaway) are in the list as well.
 - **`g`** has `id`, `me` (your name), `status`, `winner`, and four questions. Each returns a list in the order things happened:
   - `g.states()`: the table after every message, hundreds a turn, so take `[0]` or `[-1]`. A state has `me`, `opponents`, `players` and `stack` (texts, the top first).
   - `g.moves(card)`: each zone change, with `card`, `from_zone` and `to_zone`. `card` is a name (every copy) or one card's `id`; without it, every card.
@@ -303,6 +304,7 @@ for e in g.log(my_round=7, type=["STACK_ADD", "DAMAGE"]):
   - `power`, `toughness` and `loyalty` are `None` on a card without them. `mana_value` is `None` when the card shows no cost (a back face), and counts X as 0.
   - `keywords` is only the ones the table marks (flying, trample, haste...), on creatures in play. Read `text` for the rest.
   - `from_zone` or `to_zone` is `None` where the replay shows no zone: a draw is `None -> hand`, a shuffle `-> None`, a token `None -> battlefield` and back to `None`.
+  - When a player goes out, all their cards move to `None` at once. The same happens to yours if you lose.
   - Two messages can have several things between them. A card that left and came back in between (a blink) shows no move.
 - **Log types:** `TURN`, `PHASE`, `MULLIGAN`, `LAND`, `MANA`, `STACK_ADD` (cast, activated or triggered), `STACK_RESOLVE`, `COMBAT`, `DAMAGE`, `LIFE`, `DISCARD`, `ZONE_CHANGE` (only from the battlefield to the graveyard or exile), `EFFECT_REPLACED`, `INFORMATION`, `PLAYER_CONTROL`, `GAME_OUTCOME` and `MATCH_RESULTS` (both only at the very end; the "Turn N" there is half the table's number). Draws and counters aren't logged.
 - A downloaded file: `replay.Game(replay.read(open(FILE, "rb").read()))`.

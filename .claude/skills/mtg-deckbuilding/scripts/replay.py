@@ -1012,25 +1012,29 @@ class Game:
 
     def _follow_cards(self) -> None:
         """Every move. Between two zones a card can be in none for a few boards: it is in "other", or not
-        there at all while it is being paid for. That is one move, or none if it went back."""
-        latest: dict[tuple, tuple] = {}  # (card, undone) -> its latest move, and where that is in `moves`
+        there at all while it is being paid for. That is one move, and a cast that was called off, back
+        from there or from the stack before anything happened, is none."""
+        trails: dict[tuple, list[tuple]] = {}  # (card, undone) -> its moves, and where they are in `moves`
         moves: list[tuple | None] = []
         for table in self._tables:
             if table["after"] is None:
                 continue
             was, now = table["after"]["cards"], table["cards"]
             for i in _moved(was, now):
-                start, end, key = _zone(was, i), _zone(now, i), (i, table["undone"])
-                at, (left, came_from, to) = latest.get(key, (None, (None, None, None)))
-                if at is not None and start == to and (start == "other" or (start is None and not any(
-                        e["type"] in ("TURN", "PHASE", "STACK_RESOLVE")
-                        for e in table["log"][len(left["after"]["log"]):]))):
+                start, end = _zone(was, i), _zone(now, i)
+                trail = trails.setdefault((i, table["undone"]), [])
+                while trail and start != end:
+                    at, left, came_from, to = trail[-1]
+                    quiet = not any(e["type"] in ("TURN", "PHASE", "STACK_RESOLVE")
+                                    for e in table["log"][len(left["after"]["log"]):])
+                    called_off = start == "stack" and end == came_from
+                    if start != to or not (start == "other" or (quiet and (start is None or called_off))):
+                        break
+                    trail.pop()
                     moves[at], start = None, came_from
-                if start == end:
-                    latest.pop(key)
-                    continue
-                latest[key] = len(moves), (table, start, end)
-                moves.append((table, i, start, end))
+                if start != end:
+                    trail.append((len(moves), table, start, end))
+                    moves.append((table, i, start, end))
         for table, i, start, end in filter(None, moves):
             start, end = (None if zone == "other" else zone for zone in (start, end))
             if start != end:
