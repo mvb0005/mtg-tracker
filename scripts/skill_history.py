@@ -63,7 +63,7 @@ def main() -> None:
                 text = shown.stdout.replace(b"\r\n", b"\n")
                 found[hashlib.sha256(text).hexdigest()] = text.decode()
     OUT.write_text(json.dumps({p: dict(sorted(h.items())) for p, h in sorted(history.items())},
-                              indent=1, ensure_ascii=False) + "\n")
+                              indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     total = sum(len(h) for h in history.values())
     print(f"{OUT.relative_to(REPO)}: {total} versions of {len(history)} files")
 

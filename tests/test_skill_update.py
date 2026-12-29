@@ -5,6 +5,7 @@ update.py: a downloaded copy brings itself up to date and keeps its token."""
 import hashlib
 import io
 import json
+import os
 import subprocess
 import sys
 import zipfile
@@ -426,6 +427,25 @@ def test_the_history_file_knows_every_current_file():
     earlier = skillpack.earlier()
     stale = [e["path"] for e in skillpack.manifest() if e["sha256"] not in earlier.get(e["path"], ())]
     assert not stale, f"run .venv/bin/python scripts/skill_history.py ({', '.join(stale)})"
+
+
+def test_the_history_is_written_in_utf8_whatever_the_systems_encoding(tmp_path):
+    """On Windows, Python writes text files in the ANSI code page and with CRLF unless told not to."""
+    out = tmp_path / "history.json"
+    code = """if True:
+        import runpy, sys
+        from pathlib import Path
+        out = Path(sys.argv[1])
+        script = runpy.run_path("scripts/skill_history.py")["main"].__globals__
+        script.update(OUT=out, REPO=out.parent, git=lambda *args: b"")  # the working tree's files only
+        script["main"]()"""
+    repo = Path(__file__).resolve().parent.parent
+    subprocess.run([sys.executable, "-X", "utf8=0", "-c", code, str(out)], cwd=repo, check=True,
+                   env={**os.environ, "PYTHONUTF8": "0", "LC_ALL": "C", "PYTHONCOERCECLOCALE": "0"})
+    data = out.read_bytes()
+    assert b"\r" not in data
+    text = json.loads(data.decode("utf-8"))["SKILL.md"]
+    assert (skillpack.SKILL_DIR / "SKILL.md").read_text(encoding="utf-8") in text.values()
 
 
 class _Fixed:
