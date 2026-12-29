@@ -38,6 +38,13 @@ TURN = re.compile(r"Turn (\d+) \((.*)\)")
 ENTITY = re.compile(r"(.*) \((\w+)\)")
 DAMAGE = re.compile(r"(?P<source>.+) deals (?P<n>\d+) (?:(?P<kind>combat|non-combat) )?damage"
                     r"(?: \([^)]*\))? to (?P<target>.+)\.")
+PHASES = {  # how a PHASE line of the log ends -> what the boards call it
+    "Untap step": "UNTAP", "Upkeep step": "UPKEEP", "Draw step": "DRAW", "Main phase, precombat": "MAIN1",
+    "Beginning of Combat Step": "COMBAT_BEGIN", "Declare Attackers Step": "COMBAT_DECLARE_ATTACKERS",
+    "Declare Blockers Step": "COMBAT_DECLARE_BLOCKERS",
+    "First Strike Damage Step": "COMBAT_FIRST_STRIKE_DAMAGE", "Combat Damage Step": "COMBAT_DAMAGE",
+    "End of Combat Step": "COMBAT_END", "Main phase, postcombat": "MAIN2", "End step": "END_OF_TURN",
+    "Cleanup step": "CLEANUP"}
 
 
 # --- reading the replay -------------------------------------------------------------
@@ -76,9 +83,79 @@ def merge(log: list[dict], window: list[dict]) -> tuple[list[dict], int]:
     return log[:kept] + [dict(e) for e in window[kept - at:]], kept
 
 
+def _is_land(c: dict) -> bool:
+    return "Land" in (c.get("typeLine") or "").split(" // ")[0]
+
+
 def _id_of(entity: str) -> int | None:
     match = ENTITY.fullmatch(entity)
     return int(match[2]) if match and match[2].isdigit() else None
+
+
+def _me(lines: list[dict]) -> tuple[int, str]:
+    """The player this replay was recorded for: their id and name."""
+    me, names = None, {}
+    for line in lines[1:]:
+        m = line.get("m") or {}
+        if m.get("t") == "state":
+            local = (m.get("game") or {}).get("localPlayerIds")
+            me = local[0] if local else me
+            names |= {p["id"]: p["name"] for p in m.get("players") or []}
+    if me is None or me not in names:
+        raise SystemExit("replay: this replay isn't from a seat at the table; pass --seat")
+    return me, names[me]
+
+
+def walk(lines: list[dict]):
+    """Lay each state message onto the ones before it and yield the table after each: `ms`, `phase`,
+    `players` and `cards` by id, `stack`, the `log` without what was taken back by then, `known` (how much
+    of the log before still stands), `new` (its entries since) and `changed` (the cards this message sent).
+    Nothing yielded changes later. Every log entry gets its time, turn and phase, and `by`: who controlled
+    what dealt the damage or made the mana."""
+    name = _me(lines)[1]
+    log, stack, phase = [], [], None
+    players: dict[int, dict] = {}
+    cards: dict[int, dict] = {}
+    control: dict[int, int] = {}  # of cards that have left too
+    for line in lines[1:]:
+        m = line.get("m") or {}
+        if m.get("t") != "state":
+            continue
+        phase = (m.get("game") or {}).get("phase", phase)
+        stack = m.get("stack", stack)
+        # someone who is out may drop from the list: keep their last
+        players = players | {p["id"]: p for p in m.get("players") or []}
+        changed, before = m.get("cards") or [], control
+        gone = set(m.get("removedCards") or [])
+        cards = ({} if m.get("full") else cards) | {c["id"]: c for c in changed}
+        cards = {i: c for i, c in cards.items() if i not in gone} if gone else cards
+        control = control | {c["id"]: c.get("controllerId") for c in changed}
+
+        known, window = len(log), m.get("logAppend") or []
+        if m.get("logReset"):
+            log, known = merge(log, window)
+        else:
+            log = log + [dict(e) for e in window]
+        last = log[known - 1] if known else {"table_turn": 0, "your_turn": 0, "yours": False, "phase": None}
+        for entry in log[known:]:
+            entry |= {k: last[k] for k in ("table_turn", "your_turn", "yours", "phase")}
+            entry["ms"] = line.get("ms")
+            text = entry["message"]
+            if entry["type"] == "TURN" and (turn := TURN.fullmatch(text)):
+                yours = turn[2] == name
+                entry |= {"table_turn": int(turn[1]), "your_turn": last["your_turn"] + yours,
+                          "yours": yours, "phase": "UNTAP"}
+            elif entry["type"] == "PHASE":
+                entry["phase"] = next((p for step, p in PHASES.items() if text.endswith(step)), last["phase"])
+            elif entry["type"] == "DAMAGE" and (hit := DAMAGE.fullmatch(text)):
+                source = _id_of(hit["source"])
+                entry["by"] = before.get(source, control.get(source))
+            elif entry["type"] == "MANA":
+                source = _id_of(text.partition(" - ")[0])
+                entry["by"] = before.get(source, control.get(source))
+            last = entry
+        yield {"ms": line.get("ms"), "phase": phase, "players": players, "cards": cards, "stack": stack,
+               "log": log, "known": known, "new": log[known:], "changed": changed}
 
 
 def track(lines: list[dict]) -> dict:
@@ -87,89 +164,56 @@ def track(lines: list[dict]) -> dict:
     hand, the lands in play I control, my own cards in play or on the stack,
     where my commanders were, and whether I was out. `boards` has the first
     board of each turn."""
+    me, _ = _me(lines)
     log: list[dict] = []
     boards: list[dict] = []
-    cards: dict[int, dict] = {}
     steps: list[dict] = []
     players: dict[int, dict] = {}
     names: dict[int, str] = {}  # the face first seen, so a double-faced commander's front
     texts: dict[str, str] = {}  # a card's rules text, as first seen
     faces: dict[int, set[str]] = {}  # what it may have been cast as; not what it copies on the battlefield
-    zones: dict[int, str] = {}
-    control: dict[int, int] = {}
-    owner: dict[int, int] = {}
     costs: dict[int, str | None] = {}  # as first seen; None for a land
-    lands: set[int] = set()  # what is a land just now
+    control: dict[int, int] = {}
     tokens: set[int] = set()
     commanders: set[int] = set()
-    me, rewinds, phase = None, 0, None
-    for line in lines[1:]:
-        m = line.get("m") or {}
-        if m.get("t") == "notice" and m.get("title") == "Rewound":
-            rewinds += 1
-        if m.get("t") != "state":
-            continue
-        local = (m.get("game") or {}).get("localPlayerIds")
-        me = local[0] if local else me
-        before = dict(control) if m.get("logAppend") else control
-        phase = (m.get("game") or {}).get("phase", phase)
-        if m.get("full"):
-            zones, cards = {}, {}
-        for p in m.get("players") or []:
-            players[p["id"]] = p  # someone who is out may drop from the list: keep their last
-        for c in m.get("cards") or []:
-            cards[c["id"]] = c
-            zones[c["id"]] = c.get("zone")
-            control[c["id"]], owner[c["id"]] = c.get("controllerId"), c.get("ownerId")
-            is_land = "Land" in (c.get("typeLine") or "").split(" // ")[0]
-            (lands.add if is_land else lands.discard)(c["id"])
+    for table in walk(lines):
+        log, players, cards, known = table["log"], table["players"], table["cards"], table["known"]
+        for c in table["changed"]:
+            control[c["id"]] = c.get("controllerId")
             if c.get("token"):
                 tokens.add(c["id"])
             if c.get("name") and not c.get("hidden"):
                 names.setdefault(c["id"], c["name"])
-                costs.setdefault(c["id"], None if is_land else c.get("manaCost") or "")
+                costs.setdefault(c["id"], None if _is_land(c) else c.get("manaCost") or "")
                 if c.get("text"):
                     texts.setdefault(c["name"], c["text"])
                 if c.get("zone") != "battlefield":
                     faces.setdefault(c["id"], set()).add(c["name"])
-        for gone in m.get("removedCards") or []:
-            zones.pop(gone, None)
-            cards.pop(gone, None)
-
-        known = len(log)
-        if m.get("logReset"):
-            log, known = merge(log, m.get("logAppend") or [])
-            while steps and steps[-1]["n"] > known:
-                steps.pop()
-            while boards and boards[-1]["at"] >= known:
-                boards.pop()
-        else:
-            log += [dict(e) for e in m.get("logAppend") or []]
-        for i, entry in enumerate(log[known:], known):
+        while steps and steps[-1]["n"] > known:
+            steps.pop()
+        while boards and boards[-1]["at"] >= known:
+            boards.pop()
+        for i, entry in enumerate(table["new"], known):
             if entry["type"] == "TURN" and (turn := TURN.fullmatch(entry["message"])):
-                boards.append({"at": i, "table_turn": int(turn[1]), "whose": turn[2], "phase": phase,
-                               "players": dict(players), "cards": dict(cards)})
-            if entry["type"] == "DAMAGE" and (hit := DAMAGE.fullmatch(entry["message"])):
-                source = _id_of(hit["source"])
-                entry["by"] = before.get(source, control.get(source))
-            elif entry["type"] == "MANA":
-                source = _id_of(entry["message"].partition(" - ")[0])
-                entry["by"] = before.get(source, control.get(source))
+                boards.append({"at": i, "table_turn": int(turn[1]), "whose": turn[2], "phase": table["phase"],
+                               "players": players, "cards": cards})
 
         mine = players.get(me) or {}
         commanders |= {c["cardId"] for c in mine.get("commanders") or []}
         hand = list((mine.get("zones") or {}).get("hand") or [])
         was = steps[-1]["hand"] if steps else []
+        zones = {i: c.get("zone") for i, c in cards.items()}
         steps.append({
             "n": len(log), "hand": hand, "out": bool(mine.get("hasLost")),
-            "lands": sum(zones.get(c) == "battlefield" and control.get(c) == me for c in lands),
-            "in_play": {c for c, zone in zones.items()
-                        if zone in ("battlefield", "stack") and owner.get(c) == me and c not in tokens},
+            "lands": sum(c.get("zone") == "battlefield" and c.get("controllerId") == me and _is_land(c)
+                         for c in cards.values()),
+            "in_play": {i for i, c in cards.items() if c.get("zone") in ("battlefield", "stack")
+                        and c.get("ownerId") == me and i not in tokens},
             "left": {c: zones.get(c) for c in was if c not in hand},
             "commanders": {c: (zones.get(c), control.get(c)) for c in commanders},
         })
-    if me is None or me not in players:
-        raise SystemExit("replay: this replay isn't from a seat at the table; pass --seat")
+    rewinds = sum((line.get("m") or {}).get("t") == "notice" and line["m"].get("title") == "Rewound"
+                  for line in lines[1:])
     return {"log": log, "steps": steps, "boards": boards, "players": players, "names": names, "faces": faces,
             "texts": texts, "me": me, "costs": costs,
             "commanders": sorted(commanders), "rewinds": rewinds}
@@ -181,23 +225,19 @@ class Turns:
     """Whose turn it was at a place in the log, and which of my turns."""
 
     def __init__(self, log: list[dict], name: str):
-        self.starts = []  # (index in the log, game turn, whose, my turns so far)
-        own = 0
-        for i, entry in enumerate(log):
-            if entry["type"] == "TURN" and (match := TURN.fullmatch(entry["message"])):
-                own += match[2] == name
-                self.starts.append((i, int(match[1]), match[2], own))
-        self.name, self.own = name, own
+        # (index in the log, game turn, whose, my turns so far)
+        self.starts = [(i, int(match[1]), match[2], entry["your_turn"]) for i, entry in enumerate(log)
+                       if entry["type"] == "TURN" and (match := TURN.fullmatch(entry["message"]))]
+        self.log, self.name = log, name
+        self.own = self.starts[-1][3] if self.starts else 0
         self.own_ends = [after[0] for turn, after in zip(self.starts, self.starts[1:], strict=False)
                          if turn[2] == name]
 
     def at(self, i: int) -> dict:
-        found = {"table_turn": 0, "your_turn": 0, "yours": False}
-        for start, number, who, own in self.starts:
-            if start > i:
-                break
-            found = {"table_turn": number, "your_turn": own, "yours": who == self.name}
-        return found
+        if not self.log:
+            return {"table_turn": 0, "your_turn": 0, "yours": False}
+        entry = self.log[min(i, len(self.log) - 1)]
+        return {k: entry[k] for k in ("table_turn", "your_turn", "yours")}
 
 
 def plays(log: list[dict], name: str) -> list[tuple[int, str, str]]:
