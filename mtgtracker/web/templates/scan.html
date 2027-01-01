@@ -42,7 +42,7 @@
       <label class="field">Save to
         <select data-where>
           <option value="new">A new pile</option>
-          {% if piles %}<optgroup label="On top of a pile">{% for p in piles %}<option value="pile-{{ p.id }}"{% if p.id == to_pile %} selected{% endif %}>{{ p.name }} ({{ p.cards }})</option>{% endfor %}</optgroup>{% endif %}
+          {% if piles %}<optgroup label="On top of a pile" data-piles>{% for p in piles %}<option value="pile-{{ p.id }}"{% if p.id == to_pile %} selected{% endif %}>{{ p.name }} ({{ p.cards }})</option>{% endfor %}</optgroup>{% endif %}
           {% if decks %}<optgroup label="Into a deck">{% for d in decks %}<option value="deck-{{ d.id }}"{% if d.id == to_deck %} selected{% endif %}>{{ d.name }}</option>{% endfor %}</optgroup>{% endif %}
         </select>
       </label>

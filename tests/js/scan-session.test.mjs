@@ -1,7 +1,7 @@
 // When a scanned card counts, the list it goes on (web/static/scan-session.js) and the buzz (scan-signal.js).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { finishes, sameplace, session, watcher } from './scan-session.mjs';
+import { finishes, pickPile, sameplace, session, watcher } from './scan-session.mjs';
 import { signals } from './scan-signal.mjs';
 
 const QUAD = [[100, 100], [400, 100], [400, 520], [100, 520]];
@@ -175,6 +175,47 @@ test('storage that is broken, full or blocked does not stop a scan', () => {
   const list = open({ getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('full'); } });
   list.add({ card: 'a', name: 'A' });
   assert.equal(list.size, 1);
+});
+
+// A <select> just big enough for pickPile.
+function select(piles) {
+  const node = (tag) => ({
+    tag, kids: [], data: false,
+    setAttribute(name) { this.data = name === 'data-piles'; },
+    prepend(kid) { this.kids.unshift(kid); },
+    after(kid) { top.kids.splice(top.kids.indexOf(this) + 1, 0, kid); },
+  });
+  const option = (value, textContent) => Object.assign(node('option'), { value, textContent });
+  const top = {
+    ...node('select'),
+    value: 'new',
+    ownerDocument: { createElement: node },
+    get options() { return this.kids.flatMap((k) => (k.tag === 'option' ? [k] : k.kids)); },
+    querySelector() { return this.kids.find((k) => k.data) ?? null; },
+  };
+  top.kids.push(option('new', 'A new pile'));
+  if (piles.length) top.kids.push(Object.assign(node('optgroup'), { data: true, kids: piles.map((p) => option(...p)) }));
+  top.kids.push(Object.assign(node('optgroup'), { kids: [option('deck-1', 'Dragons')] }));
+  return top;
+}
+const shown = (s) => s.options.map((o) => `${o.value} ${o.textContent}`);
+
+test('a pile just made is picked for the next save, in a list that had none or some', () => {
+  const box = { pile_id: 3, pile_name: 'Box', pile_cards: 5 };
+  const none = select([]);
+  pickPile(none, box);
+  assert.deepEqual(shown(none), ['new A new pile', 'pile-3 Box (5)', 'deck-1 Dragons']);
+  assert.equal(none.value, 'pile-3');
+  const some = select([['pile-2', 'Old (9)']]);
+  pickPile(some, box);
+  assert.deepEqual(shown(some), ['new A new pile', 'pile-3 Box (5)', 'pile-2 Old (9)', 'deck-1 Dragons']);
+});
+
+test('a pile already in the list only gets its new size', () => {
+  const list = select([['pile-3', 'Box (5)']]);
+  pickPile(list, { pile_id: 3, pile_name: 'Box', pile_cards: 8 });
+  assert.deepEqual(shown(list), ['new A new pile', 'pile-3 Box (8)', 'deck-1 Dragons']);
+  assert.equal(list.value, 'pile-3');
 });
 
 test('a buzz for a card, another for a failure', () => {

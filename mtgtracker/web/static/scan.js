@@ -3,7 +3,7 @@
 // from Scryfall by card id, like the rest of the site's.
 const root = document.getElementById('scan');
 const load = (name) => import(root.dataset[name]);
-const [core, camera, { outlines }, { AWAY_MS, session, watcher }, { signals }, api] = await Promise.all(
+const [core, camera, { outlines }, { AWAY_MS, pickPile, session, watcher }, { signals }, api] = await Promise.all(
   ['core', 'camera', 'outline', 'session', 'signal', 'api'].map(load));
 const $ = (name) => root.querySelector(`[data-${name}]`);
 const video = root.querySelector('video');
@@ -348,6 +348,10 @@ function place() {
   return { pile_name: $('pile-name').value };
 }
 
+function showNameField() {
+  $('name-field').hidden = where.value !== 'new';
+}
+
 let checked = false;
 function confirming(on, text = '') {
   checked = on;
@@ -370,6 +374,8 @@ async function save(event) {
       return;
     }
     done(answer.notice, answer.deck_id ? `/decks/${answer.deck_id}` : `/piles/${answer.pile_id}`);
+    if (answer.pile_id) pickPile(where, answer);
+    showNameField();
   } catch (error) {
     if (error.code === 'already_saved') done(error.message, '/cards');
     else confirming(false, `Not saved: ${error.message}`);
@@ -379,6 +385,7 @@ async function save(event) {
 }
 
 function done(notice, href) {
+  $('pile-name').value = ''; // or the next save would make a second pile of that name
   list.saved(); // the top card still lies there: `watch` remembers it, so it won't start the next list
   drawList();
   const item = el('li');
@@ -407,8 +414,8 @@ $('pick-close').addEventListener('click', () => dialog.close());
 $('save').addEventListener('submit', save);
 $('save').addEventListener('input', () => confirming(false));
 $('cancel').addEventListener('click', () => confirming(false));
-where.addEventListener('change', () => { $('name-field').hidden = where.value !== 'new'; });
-$('name-field').hidden = where.value !== 'new';
+where.addEventListener('change', showNameField);
+showNameField();
 // Phones put the flash out, and let the screen sleep again, when the page is hidden.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || !video.srcObject) return;

@@ -85,7 +85,8 @@ def test_scanning_onto_a_pile_goes_on_top_and_moves_nothing(conn, names):
     a, b, c = names[:3]
     pile = save(conn, [a, b])["pile_id"]
     before = {lot["id"]: lot["pile_position"] for lot in scans.pile_cards(conn, pile)}
-    save(conn, [c, a], "session-2", pile_id=pile)
+    more = save(conn, [c, a], "session-2", pile_id=pile)
+    assert (more["pile_id"], more["pile_name"], more["pile_cards"]) == (pile, "Box", 4)
     assert pile_names(conn, pile) == [a, c, b, a]
     after = {lot["id"]: lot["pile_position"] for lot in scans.pile_cards(conn, pile)}
     assert before.items() <= after.items()

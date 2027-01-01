@@ -197,7 +197,8 @@ def _save(conn, owner_id, cards, sha256, deck_id, pile_id, pile_name, all_new, i
     added = len(lots) - matched
     conn.execute("UPDATE collection_imports SET card_count = ? WHERE id = ?", (added, import_id))
     result = {"cards": len(cards), "new": added, "matched": matched, "already_in_deck": already,
-              "import_id": import_id, "deck_id": deck_id, "pile_id": None, "version": None}
+              "import_id": import_id, "deck_id": deck_id, "version": None,
+              "pile_id": None, "pile_name": None, "pile_cards": None}
     counts = f"{added} new to your collection, {matched} you already had"
     if deck_id is not None:
         if lots:
@@ -212,6 +213,9 @@ def _save(conn, owner_id, cards, sha256, deck_id, pile_id, pile_name, all_new, i
                            (result["pile_id"],)).fetchone()[0]
         conn.executemany("UPDATE lots SET pile_id = ?, pile_position = ? WHERE id = ?",
                          [(result["pile_id"], top + i, lot) for i, lot in enumerate(lots, 1)])
+        result["pile_name"] = name
+        result["pile_cards"] = conn.execute("SELECT COUNT(*) FROM lots WHERE pile_id = ?",
+                                            (result["pile_id"],)).fetchone()[0]
         result["notice"] = f"{_cards(len(lots))} on the pile {name}: {counts}."
     return result
 

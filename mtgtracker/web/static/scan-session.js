@@ -1,5 +1,5 @@
-// A scanning session, with no DOM: when a card counts (`watcher`), and the list of what was scanned, which is kept in
-// the browser's storage so that a reload loses nothing. Tested by tests/js/scan-session.test.mjs.
+// A scanning session: when a card counts (`watcher`), the list of what was scanned, which is kept in the browser's
+// storage so that a reload loses nothing, and the pile a save went to (`pickPile`). Tested by tests/js/scan-session.test.mjs.
 
 const AGREE = 2; // frames in a row that must name a card before it counts
 export const AWAY_MS = 350; // how long a card must be out of sight before the same name can count again
@@ -166,6 +166,26 @@ export function session(storage, newId = () => crypto.randomUUID()) {
       ...where,
     }),
   };
+}
+
+// After a save to a pile: the "Save to" list has that pile, new or not, with its size now, and it is the one picked. So
+// the next save goes on top of it, and isn't a second new pile of the same name.
+export function pickPile(select, { pile_id: id, pile_name: name, pile_cards: cards }) {
+  const make = (tag, props) => Object.assign(select.ownerDocument.createElement(tag), props);
+  const value = `pile-${id}`;
+  let option = [...select.options].find((o) => o.value === value);
+  if (!option) {
+    let group = select.querySelector('[data-piles]');
+    if (!group) {
+      group = make('optgroup', { label: 'On top of a pile' });
+      group.setAttribute('data-piles', '');
+      select.options[0].after(group);
+    }
+    option = make('option', { value });
+    group.prepend(option); // newest first
+  }
+  option.textContent = `${name} (${cards})`;
+  select.value = value;
 }
 
 // The finishes a printing comes in, the likeliest first. The camera can't see foil.
