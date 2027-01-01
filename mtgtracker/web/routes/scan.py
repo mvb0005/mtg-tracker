@@ -16,8 +16,10 @@ from mtgtracker.web.deps import form_int, get_conn, me, redirect, render
 
 router = APIRouter()
 
-# No other host to connect to, and no form to send: a script here can't get a picture out.
-CSP = "connect-src 'self'; form-action 'none'"
+# A script here can connect to no other host, send no form, and load images only from this site and Scryfall
+# (the cards' own pictures), so it has nowhere else to put a picture.
+CSP = ("connect-src 'self'; form-action 'none';"
+       " img-src 'self' https://cards.scryfall.io https://svgs.scryfall.io")
 
 
 def available(request: Request) -> bool:

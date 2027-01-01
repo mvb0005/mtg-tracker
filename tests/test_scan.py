@@ -48,7 +48,8 @@ def test_the_page(client, table):
         assert f'data-{name}="/static/scan-{name}.js?v=' in page.text
     assert 'src="/static/scan.js?v=' in page.text
     assert "data-start disabled>" in page.text  # scan.js enables it: a tap before that would do nothing
-    assert page.headers["content-security-policy"] == scan.CSP == "connect-src 'self'; form-action 'none'"
+    assert page.headers["content-security-policy"] == scan.CSP == (
+        "connect-src 'self'; form-action 'none'; img-src 'self' https://cards.scryfall.io https://svgs.scryfall.io")
     assert re.findall(r'<option value="deck-(\d+)" selected>', page.text) == ["2"]
     assert 'href="/scan"' in client.get("/cards").text
     assert 'href="/scan?deck=1"' in client.get("/decks/1").text
@@ -56,8 +57,9 @@ def test_the_page(client, table):
 
 
 def test_there_is_nothing_to_send_a_picture_to(client, table):
-    """The page can only reach this site (its CSP), only one script sends anything, and what the site takes is
-    fingerprints (at most 3,840 bytes: test_scan_table.py) and JSON with no field for a picture."""
+    """The page can only reach this site (its CSP), only one of its scripts sends anything, and what the site
+    takes is fingerprints (at most 3,840 bytes: test_scan_table.py) and JSON with no field for a picture.
+    telemetry.js, which every page loads, sends load times and script errors (test_telemetry.py)."""
     assert {m for r in scan.router.routes for m in r.methods if "scan" in r.path} == {"GET"}
     assert {r.path for r in api.router.routes if "POST" in r.methods} == {"/scan/lookup", "/scan/sessions"}
     assert scantable.MOST * scantable.PRINT < 4_000
