@@ -11,6 +11,7 @@ from mtgtracker.services import ServiceError, collection, scans
 from mtgtracker.services.scans import Scanned
 from mtgtracker.web.app import create_app
 
+PILES = 23  # the migration
 CARDS = {c["name"]: c for c in json.loads(
     (Path(__file__).parent / "fixtures" / "scryfall_fdc.json").read_text(encoding="utf-8"))}
 
@@ -42,6 +43,32 @@ def save(conn, names_or_cards, session="session-1", all_new=True, **where):
     cards = [Scanned(c) if isinstance(c, str) else c for c in names_or_cards]
     return scans.save(conn, 1, session=session, cards=cards, all_new=all_new,
                       **(where or {"pile_name": "Box"}))
+
+
+# --- the migration ---------------------------------------------------------
+
+def test_migration_0023_on_a_populated_db(tmp_path):
+    conn = db.connect(tmp_path / "v22.db")
+    db.migrate(conn, target_version=PILES - 1)
+    insert = "INSERT INTO lots (owner_id, card_name, acquired_date) VALUES (1, ?, '2026-01-01')"
+    conn.execute(insert, ("Sol Ring",))
+    conn.execute(insert, ("Island",))
+    conn.commit()
+    before = [tuple(r) for r in conn.execute("SELECT * FROM lots ORDER BY id")]
+
+    assert db.migrate(conn, target_version=PILES) == PILES
+    after = [tuple(r) for r in conn.execute("SELECT * FROM lots ORDER BY id")]
+    assert after == [(*r, None, None) for r in before]
+    assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    # What the previous release does still works: its inserts name their columns, and deletes are plain.
+    conn.execute(insert, ("Forest",))
+    deck = decks.create_deck(conn, "New", "2026-12-22")
+    decks.add_to_deck(conn, deck, 1, equipped=True)
+    conn.execute("DELETE FROM lots WHERE card_name = 'Forest'")
+    logged = conn.execute(
+        "SELECT before_json FROM changelog WHERE tbl = 'lots' ORDER BY seq DESC").fetchone()[0]
+    assert json.loads(logged)["pile_position"] is None
+    conn.close()
 
 
 # --- piles -----------------------------------------------------------------
