@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from mtgtracker import db, scantable
+from mtgtracker import db, scantable, scryfall
 from mtgtracker.web.app import create_app
 from tests.conftest import install_transport
 
@@ -196,16 +196,18 @@ def test_it_goes_on_where_it_stopped(script, monkeypatch, capsys):
         return httpx.Response(answers.get(asked[-1], 200), content=jpeg.getvalue())
 
     install_transport(monkeypatch, httpx.MockTransport(handler))
-    monkeypatch.setattr(script, "APART", 0)
     conn = sqlite3.connect(":memory:")
     released = {"1": "2021-01-01", "3": "2020-06-01", "2": "2020-01-01"}
     script.catalogue(conn, [card(id, released_at=day) for id, day in released.items()])
     with httpx.Client() as client:
-        with pytest.raises(httpx.HTTPStatusError):  # told to slow down: it stops at once
+        with pytest.raises(scryfall.RateLimited):  # told to slow down: it stops at once
+            script.fill(conn, client)
+        with pytest.raises(scryfall.RateLimited):  # and asks for nothing more until the wait is over
             script.fill(conn, client)
         assert asked == ["1", "3", "2"]
         assert "NO PICTURE" in capsys.readouterr().out
         answers.clear()
+        monkeypatch.setattr(scryfall, "_cooldown_until", 0.0)
         script.fill(conn, client, "set_code = ?", ("aaa",))
     assert asked[3:] == ["3", "2"]
     prints = [p for (p,) in conn.execute("SELECT print FROM faces")]

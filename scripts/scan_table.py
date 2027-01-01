@@ -14,7 +14,8 @@ fingerprint yet, or that Scryfall replaced. Run it again for new sets. --sets an
 printing is in the table either way, so the scanner knows which ones it can't
 tell apart yet.
 
-Pictures come from cards.scryfall.io, one at a time and at most 10 a second. Only
+Pictures come from cards.scryfall.io through scryfall._send, one at a time and at
+most 10 a second; a 429 stops the run, to be started again later. Only
 the fingerprint is kept, unless --pictures names a folder to keep them in (and to
 look in first). The fingerprint is the one web/static/scan-core.js describes, and
 the two must change together.
@@ -43,7 +44,6 @@ from mtgtracker.scantable import SCHEMA
 
 USER_AGENT = "card-scanner-table/0.1"
 BULK = "https://api.scryfall.com/bulk-data/default-cards"
-APART = 0.1  # seconds between pictures
 GRID, LOW = 64, 16
 CELL = (5, 7)  # pixels of a 320x448 card in each of the 64x64 cells
 # Not cards you'd scan: oversized, or with no rules side.
@@ -140,15 +140,10 @@ def refresh(conn: sqlite3.Connection, client: httpx.Client) -> None:
 def picture(client: httpx.Client, url: str, kept: Path | None) -> bytes:
     if kept and kept.exists():
         return kept.read_bytes()
-    time.sleep(max(0.0, picture.next - time.monotonic()))
-    picture.next = time.monotonic() + APART
-    data = client.get(url).raise_for_status().content
+    data = scryfall._send(client, "GET", url).raise_for_status().content
     if kept:
         kept.write_bytes(data)
     return data
-
-
-picture.next = 0.0
 
 
 def fill(conn: sqlite3.Connection, client: httpx.Client, where: str = "1", params: tuple = (),
@@ -166,7 +161,7 @@ def fill(conn: sqlite3.Connection, client: httpx.Client, where: str = "1", param
             print_ = fingerprint(Image.open(io.BytesIO(data)))
             conn.execute("UPDATE faces SET print = ? WHERE n = ?", (print_, n))
         except httpx.HTTPStatusError as exc:
-            if exc.response.status_code != 404:  # asked to slow down, or broken: stop, and run it again later
+            if exc.response.status_code != 404:  # broken: stop, and run it again later
                 raise
             print(f"NO PICTURE: {url}")
         if done % 100 == 0 or done == len(todo):
